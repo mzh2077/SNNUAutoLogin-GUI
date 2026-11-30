@@ -1370,6 +1370,7 @@
                                                         BorderThickness="1"
                                                         MinHeight="32"
                                                         MinWidth="0"
+                                                        Minimum="1"
                                                         SpinButtonPlacementMode="Compact" />
                                                     <ComboBox
                                                         x:Name="ReauthenticateUnitBox"

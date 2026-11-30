@@ -240,9 +240,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
 
             return LoginResult.Fail("未认证");
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return LoginResult.Fail("连接超时");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -295,9 +299,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
             Note($"DEVICE parse port={port} status={(int)frameResp.StatusCode} bytes={frameBytes.Length} devices={devices.Count}");
             return DeviceListResult.Ok(devices, frameUrl);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return DeviceListResult.Fail("连接超时");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -325,9 +333,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                 .GetAsync(url, ct).ConfigureAwait(false);
             return resp.IsSuccessStatusCode;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return false;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
@@ -349,9 +361,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
             using var resp = await ClientFor(port).GetAsync(url, ct).ConfigureAwait(false);
             return resp.IsSuccessStatusCode;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return false;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
@@ -419,9 +435,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                 ? challenge
                 : await LoadLoginPageAsync(port, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return LoginResult.Fail("连接超时");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -489,7 +509,8 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                     return LoginResult.Ok("登录成功", acc, ip, time);
                 }
 
-                lastError = ExtractError(html) ?? lastError;
+                var extractedError = ExtractError(html);
+                if (extractedError is not null) lastError = extractedError;
 
                 // 还要求填验证码 => 上一次的码不对或已过期
                 var again = ParseLoginPage(html, resp.RequestMessage?.RequestUri);
@@ -501,13 +522,21 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                         : lastError);
                 }
 
+                // 门户已明确返回认证错误 => 无需向其他备用端点重复提交，避免叠加失败次数
+                if (extractedError is not null)
+                    break;
+
                 // 表单仍在 => 该端点不是登录处理入口，试下一个
                 if (!Regex.IsMatch(html, @"name\s*=\s*[""']?password", RegexOptions.IgnoreCase))
                     break;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 return LoginResult.Fail("连接超时");
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -544,6 +573,10 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                 return null;
 
             return new CaptchaImage(bytes, "看不清可以点「换一张」");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
@@ -597,16 +630,16 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                 attrs.TryGetValue("name", out var name);
                 attrs.TryGetValue("type", out var type);
 
+                // 隐藏域在下面统一收集，不参与密码框或可见验证码输入框识别
+                if (string.Equals(type, "hidden", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 if (string.Equals(name, "password", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(type, "password", StringComparison.OrdinalIgnoreCase))
                     hasPassword = true;
 
                 if (captchaField is null && !string.IsNullOrWhiteSpace(name) && LooksLikeCaptcha(name))
                     captchaField = name;
-
-                if (string.Equals(type, "hidden", StringComparison.OrdinalIgnoreCase)
-                    && !string.IsNullOrWhiteSpace(name))
-                    continue;   // 隐藏域在下面统一收
                 continue;
             }
 

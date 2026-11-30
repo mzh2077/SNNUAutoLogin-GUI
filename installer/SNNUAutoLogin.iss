@@ -9,8 +9,12 @@
 
 #define AppName        "SNNU 校园网助手"
 #define AppNameEn      "SNNUAutoLogin"
-#define AppVer         "2.0.2"
-#define AppVerFull     "2.0.2.0"
+#ifndef AppVer
+  #define AppVer       "2.0.2"
+#endif
+#ifndef AppVerFull
+  #define AppVerFull   "2.0.2.0"
+#endif
 #ifndef AppExe
   #define AppExe       "SNNUAutoLogin.exe"
 #endif
@@ -347,8 +351,12 @@ begin
   begin
     HadDesktopIcon := FileExists(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
     if HadDesktopIcon then DeleteFile(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
-    DeleteStaleFiles(ExpandConstant('{app}'));
-    CleanupStaleDirs;
+    { 仅当目标目录里已有旧版安装时才清理残留文件与目录，避免误选已有目录时误删用户的其他文件 }
+    if FileExists(ExpandConstant('{app}\{#AppExe}')) then
+    begin
+      DeleteStaleFiles(ExpandConstant('{app}'));
+      CleanupStaleDirs;
+    end;
     DeleteStaleShortcuts;
     Exit;
   end;

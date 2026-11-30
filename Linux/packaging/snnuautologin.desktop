@@ -6,4 +6,5 @@ Exec=snnuautologin-desktop
 Icon=snnuautologin
 Terminal=false
 Categories=Network;
+StartupWMClass=cn.edu.snnu.SNNUAutoLogin
 

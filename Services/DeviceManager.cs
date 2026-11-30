@@ -171,7 +171,7 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
                 snapshot = _snapshot;
                 _canOperate = false;
             }
-            device.Status = "下线中";
+            SetDeviceStatus(device, "下线中");
             RaiseChanged();
 
             bool ok;
@@ -180,25 +180,35 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
             if (device.IsCurrent || !device.CanForceOffline)
             {
                 // 本机这条连接：走 logoff 断开
-                if (version != Volatile.Read(ref _networkVersion)) return false;
+                if (version != Volatile.Read(ref _networkVersion))
+                {
+                    SetDeviceStatus(device, "在线");
+                    return false;
+                }
                 ok = await _client.DisconnectAsync(snapshot.Port, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
                 message = ok ? "已断开本机连接" : "断开失败";
             }
             else
             {
                 if (snapshot.FrameUrl is null)
                 {
-                    device.Status = "在线";
+                    SetDeviceStatus(device, "在线");
                     SetState(DeviceListState.Failed, "在线控制页地址失效，请刷新列表", version);
                     return false;
                 }
 
-                if (version != Volatile.Read(ref _networkVersion)) return false;
+                if (version != Volatile.Read(ref _networkVersion))
+                {
+                    SetDeviceStatus(device, "在线");
+                    return false;
+                }
                 ok = await _client.ForceOfflineAsync(snapshot.Port, snapshot.FrameUrl, device.SessionId!, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
                 message = ok ? $"{device.DisplayName} 已下线" : "下线失败";
             }
 
-            device.Status = ok ? "已下线" : "在线";
+            SetDeviceStatus(device, ok ? "已下线" : "在线");
 
             // 下线后端口的在线控制页地址会变，重新拉一次列表
             await ReloadAsync(snapshot.Port, version, ct).ConfigureAwait(false);
@@ -209,13 +219,13 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
-            device.Status = "在线";
-            RaiseChanged();
+            SetDeviceStatus(device, "在线");
+            SetState(DeviceListState.Idle, "", version);
             return false;
         }
         catch (Exception ex)
         {
-            device.Status = "在线";
+            SetDeviceStatus(device, "在线");
             SetState(DeviceListState.Failed, ex.Message, version);
             return false;
         }
@@ -254,6 +264,7 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
 
             if (version != Volatile.Read(ref _networkVersion)) return false;
             var ok = await _client.DisconnectAsync(port, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
 
             if (!ok)
             {
@@ -328,6 +339,23 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
             Error = error;
         }
         RaiseChanged();
+    }
+
+    private void SetDeviceStatus(OnlineDevice device, string status)
+    {
+        if (_disposed) return;
+
+        if (_dispatcher.HasThreadAccess)
+        {
+            try { device.Status = status; } catch { }
+        }
+        else
+        {
+            _dispatcher.TryEnqueue(() =>
+            {
+                try { device.Status = status; } catch { }
+            });
+        }
     }
 
     private void RaiseChanged()

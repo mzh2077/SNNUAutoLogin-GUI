@@ -46,6 +46,7 @@ public sealed class NetworkAccessService : INetworkAccessService
 
     private readonly object _gate = new();
     private NetworkAccessInfo? _cached;
+    private string? _cachedInterfaceId;
 
     /// <summary>上次真正向 WLAN 服务读 SSID 的时间（默认值表示还没读过）。</summary>
     private DateTime _ssidAt;
@@ -58,6 +59,7 @@ public sealed class NetworkAccessService : INetworkAccessService
         lock (_gate)
         {
             _cached = null;
+            _cachedInterfaceId = null;
             _ssidAt = default;
             _cachedHasSsid = false;
         }
@@ -83,28 +85,29 @@ public sealed class NetworkAccessService : INetworkAccessService
                 if (_cachedHasSsid && now - _ssidAt < SsidCacheTtl) return _cached;
             }
 
-            var info = Detect(withSsid);
+            var (info, interfaceId, hasSsid) = Detect(withSsid, now);
             _cached = info;
-            _cachedHasSsid = withSsid && info.Kind == NetworkAccessKind.Wireless;
+            _cachedInterfaceId = interfaceId;
+            _cachedHasSsid = hasSsid;
             return info;
         }
     }
 
-    private NetworkAccessInfo Detect(bool withSsid)
+    private (NetworkAccessInfo Info, string? InterfaceId, bool HasSsid) Detect(bool withSsid, DateTime now)
     {
         var candidates = PhysicalCandidates();
 
         if (candidates.Count == 0)
         {
-            return new NetworkAccessInfo
+            return (new NetworkAccessInfo
             {
                 Kind = NetworkAccessKind.Unknown,
-                At = DateTime.Now,
+                At = now,
                 InterfaceDescription = ""
-            };
+            }, null, false);
         }
 
-        NetworkInterface? chosen = candidates.Count == 1 ? candidates[0] : ChooseByRoute(candidates);
+        NetworkInterface chosen = candidates.Count == 1 ? candidates[0] : ChooseByRoute(candidates);
 
         var kind = chosen.NetworkInterfaceType == NetworkInterfaceType.Wireless80211
             ? NetworkAccessKind.Wireless
@@ -113,17 +116,45 @@ public sealed class NetworkAccessService : INetworkAccessService
         var info = new NetworkAccessInfo
         {
             Kind = kind,
-            At = DateTime.Now,
+            At = now,
             InterfaceDescription = chosen.Description
         };
 
         // 不是无线、或者调用方不需要 SSID（没有按 SSID 匹配的规则）时，
         // 完全不去碰 wlanapi —— 那是最容易被安全软件记成「读取位置信息」的一步。
-        if (kind != NetworkAccessKind.Wireless || !withSsid) return info;
+        if (kind != NetworkAccessKind.Wireless || !withSsid)
+        {
+            // 若仍是同一张无线网卡且 SSID 仍在 SsidCacheTtl 内，顺带保留已缓存的 SSID 避免丢弃缓存
+            if (kind == NetworkAccessKind.Wireless && _cached is not null && _cachedHasSsid
+                && string.Equals(_cachedInterfaceId, chosen.Id, StringComparison.OrdinalIgnoreCase)
+                && now - _ssidAt < SsidCacheTtl)
+            {
+                return (info with
+                {
+                    Ssid = _cached.Ssid,
+                    SsidReliable = _cached.SsidReliable,
+                    SsidAccessDenied = _cached.SsidAccessDenied
+                }, chosen.Id, true);
+            }
+            return (info, chosen.Id, false);
+        }
+
+        // 网卡缓存（5s）过期但仍在 SSID 缓存期（15s）内且是同一张无线网卡：复用 SSID，不必每轮巡检都敲 WLAN 服务
+        if (_cached is not null && _cachedHasSsid
+            && string.Equals(_cachedInterfaceId, chosen.Id, StringComparison.OrdinalIgnoreCase)
+            && now - _ssidAt < SsidCacheTtl)
+        {
+            return (info with
+            {
+                Ssid = _cached.Ssid,
+                SsidReliable = _cached.SsidReliable,
+                SsidAccessDenied = _cached.SsidAccessDenied
+            }, chosen.Id, true);
+        }
 
         var (ssid, reliable, accessDenied) = ReadSsid(chosen.Id);
         _ssidAt = DateTime.Now;
-        return info with { Ssid = ssid, SsidReliable = reliable, SsidAccessDenied = accessDenied };
+        return (info with { Ssid = ssid, SsidReliable = reliable, SsidAccessDenied = accessDenied }, chosen.Id, true);
     }
 
     /// <summary>
@@ -224,9 +255,9 @@ public sealed class NetworkAccessService : INetworkAccessService
         }
         catch { }
 
-        // 退化路径：按 IPv4 接口度量择优（度量越小越优先）
+        // 退化路径：按 IPv4 接口实际路由度量择优（度量越小越优先）
         NetworkInterface? fallback = null;
-        int bestMetric = int.MaxValue;
+        uint bestMetric = uint.MaxValue;
 
         foreach (var ni in candidates)
         {
@@ -234,9 +265,10 @@ public sealed class NetworkAccessService : INetworkAccessService
             {
                 var v4 = ni.GetIPProperties().GetIPv4Properties();
                 if (v4 is null) continue;
-                if (v4.Index < bestMetric)
+                uint metric = GetInterfaceMetric((uint)v4.Index) ?? (ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet ? 1000u : 2000u);
+                if (metric < bestMetric)
                 {
-                    bestMetric = v4.Index;
+                    bestMetric = metric;
                     fallback = ni;
                 }
             }
@@ -244,6 +276,22 @@ public sealed class NetworkAccessService : INetworkAccessService
         }
 
         return fallback ?? candidates[0];
+    }
+
+    private static uint? GetInterfaceMetric(uint interfaceIndex)
+    {
+        try
+        {
+            var row = new MibIpInterfaceRow();
+            InitializeIpInterfaceEntry(ref row);
+            row.Family = 2; // AF_INET
+            row.InterfaceIndex = interfaceIndex;
+            return GetIpInterfaceEntry(ref row) == 0 ? row.Metric : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -296,11 +344,9 @@ public sealed class NetworkAccessService : INetworkAccessService
             uint rc = WlanOpenHandle(2, IntPtr.Zero, out negotiated, out client);
             if (rc != 0) return ("", false, rc == ErrorAccessDenied);
 
-            uint count;
-            rc = WlanEnumInterfaces(client, IntPtr.Zero, out list, out count);
+            rc = WlanEnumInterfaces(client, IntPtr.Zero, out list);
             if (rc != 0 || list == IntPtr.Zero) return ("", false, rc == ErrorAccessDenied);
 
-            // 接口条数只能从链表头读：出参里的个数在这台机器上会读回 0
             int items = Marshal.ReadInt32(list, 0);
             if (items <= 0) return ("", false, false);
 
@@ -390,24 +436,26 @@ public sealed class NetworkAccessService : INetworkAccessService
     /// 规范偏移失败时再全缓冲扫描兜底 —— 只接受「长度合理 + 全是可打印 ASCII」的组合，
     /// 宁可取不到也不让垃圾字节变成 SSID 去参与规则匹配。
     /// </summary>
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     internal static (string Ssid, bool Reliable) ParseSsid(byte[] buffer)
     {
         if (buffer is null || buffer.Length < 16) return ("", false);
 
-        // 规范位置：DOT11_SSID.uSSIDLength
-        if (TryReadSsidAt(buffer, SsidLengthOffset, out var ssid)) return (ssid, true);
+        // 规范位置：DOT11_SSID.uSSIDLength（允许合法 UTF-8，支持中文 SSID）
+        if (TryReadSsidAt(buffer, SsidLengthOffset, allowUtf8: true, out var ssid)) return (ssid, true);
 
-        // 兜底：全缓冲扫描
+        // 兜底：全缓冲扫描（仅接受可打印 ASCII，避免把任意二进制片段误判为 SSID）
         for (int off = 4; off + 4 <= buffer.Length; off += 4)
         {
             if (off == SsidLengthOffset) continue;
-            if (TryReadSsidAt(buffer, off, out var alt)) return (alt, true);
+            if (TryReadSsidAt(buffer, off, allowUtf8: false, out var alt)) return (alt, true);
         }
 
         return ("", false);
     }
 
-    private static bool TryReadSsidAt(byte[] buffer, int lengthOffset, out string ssid)
+    private static bool TryReadSsidAt(byte[] buffer, int lengthOffset, bool allowUtf8, out string ssid)
     {
         ssid = "";
 
@@ -422,12 +470,26 @@ public sealed class NetworkAccessService : INetworkAccessService
         for (int i = 0; i < len; i++)
         {
             byte b = buffer[start + i];
-            // SSID 理论上是任意字节，但合法值不会包含控制字符
-            if (b < 0x20 || b > 0x7E) return false;
+            // 合法 SSID 不包含 ASCII 控制字符
+            if (b < 0x20 || b == 0x7F) return false;
+            if (!allowUtf8 && b > 0x7E) return false;
         }
 
-        ssid = Encoding.ASCII.GetString(buffer, start, len);
-        return true;
+        if (!allowUtf8)
+        {
+            ssid = Encoding.ASCII.GetString(buffer, start, len);
+            return true;
+        }
+
+        try
+        {
+            ssid = StrictUtf8.GetString(buffer, start, len);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
     }
 
     // ────────────────────────── P/Invoke ──────────────────────────
@@ -456,7 +518,6 @@ public sealed class NetworkAccessService : INetworkAccessService
 
         IntPtr client = IntPtr.Zero;
         IntPtr list = IntPtr.Zero;
-        IntPtr data = IntPtr.Zero;
 
         try
         {
@@ -465,9 +526,9 @@ public sealed class NetworkAccessService : INetworkAccessService
             sb.AppendLine($"WlanOpenHandle rc={rc} negotiated={negotiated}");
             if (rc != 0) return sb.ToString();
 
-            uint count;
-            rc = WlanEnumInterfaces(client, IntPtr.Zero, out list, out count);
-            sb.AppendLine($"WlanEnumInterfaces rc={rc} count(out)={count}");
+            rc = WlanEnumInterfaces(client, IntPtr.Zero, out list);
+            sb.AppendLine($"WlanEnumInterfaces rc={rc}");
+            if (rc != 0 || list == IntPtr.Zero) return sb.ToString();
 
             int items = Marshal.ReadInt32(list, 0);
             sb.AppendLine($"链表头条数={items}");
@@ -507,7 +568,7 @@ public sealed class NetworkAccessService : INetworkAccessService
         }
         finally
         {
-            if (data != IntPtr.Zero) { try { WlanFreeMemory(data); } catch { } }
+            if (list != IntPtr.Zero) { try { WlanFreeMemory(list); } catch { } }
             if (client != IntPtr.Zero) { try { WlanCloseHandle(client, IntPtr.Zero); } catch { } }
         }
     }
@@ -521,69 +582,47 @@ public sealed class NetworkAccessService : INetworkAccessService
             uint size;
             uint outOpcode;
 
-            // 第一遍：只要长度
             uint rc = WlanQueryInterface(client, ref guid, opcode, IntPtr.Zero, out size, out data, out outOpcode);
-            sb.AppendLine($"   [{label}] 第一遍 rc={rc} size={size}");
-            if (rc != 0 || size == 0)
+            sb.AppendLine($"   [{label}] rc={rc} size={size} outOpcode={outOpcode}");
+            if (rc != 0 || size == 0 || data == IntPtr.Zero) return;
+
+            var bytes = new byte[(int)size];
+            Marshal.Copy(data, bytes, 0, (int)size);
+
+            sb.AppendLine($"   [{label}] 十六进制（前 64 字节）:");
+            sb.AppendLine($"      {BitConverter.ToString(bytes, 0, Math.Min(64, bytes.Length))}");
+
+            sb.AppendLine($"   [{label}] 按长度字段扫描（找 uSSIDLength=1..32 的位置）:");
+            for (int off = 0; off + 4 <= bytes.Length; off += 4)
             {
-                if (data != IntPtr.Zero) { try { WlanFreeMemory(data); } catch { } }
-                data = IntPtr.Zero;
-                return;
-            }
-
-            // 第二遍：自己分配缓冲，交给 API 去填
-            IntPtr buffer = Marshal.AllocHGlobal((int)size);
-            try
-            {
-                IntPtr ppData = buffer;
-                uint size2 = size;
-                rc = WlanQueryInterface(client, ref guid, opcode, IntPtr.Zero, out size2, out ppData, out outOpcode);
-                sb.AppendLine($"   [{label}] 第二遍(自带缓冲) rc={rc} size={size2} outOpcode={outOpcode} ppData={(ppData == buffer ? "=buffer" : "≠buffer")}");
-
-                if (rc != 0) return;
-
-                var bytes = new byte[(int)size2];
-                Marshal.Copy(ppData, bytes, 0, (int)size2);
-
-                sb.AppendLine($"   [{label}] 十六进制（前 64 字节）:");
-                sb.AppendLine($"      {BitConverter.ToString(bytes, 0, Math.Min(64, bytes.Length))}");
-
-                sb.AppendLine($"   [{label}] 按长度字段扫描（找 uSSIDLength=1..32 的位置）:");
-                for (int off = 0; off + 4 <= bytes.Length; off += 4)
+                int len = BitConverter.ToInt32(bytes, off);
+                if (len is < 1 or > 32) continue;
+                if (off + 4 + len > bytes.Length) continue;
+                bool printable = true;
+                for (int k = 0; k < len; k++)
                 {
-                    int len = BitConverter.ToInt32(bytes, off);
-                    if (len is < 1 or > 32) continue;
-                    if (off + 4 + len > bytes.Length) continue;
-                    bool printable = true;
-                    for (int k = 0; k < len; k++)
-                    {
-                        byte b = bytes[off + 4 + k];
-                        if (b < 0x20 || b > 0x7E) { printable = false; break; }
-                    }
-                    if (!printable) continue;
-                    sb.AppendLine($"      offset {off}: len={len} value=\"{Encoding.ASCII.GetString(bytes, off + 4, len)}\"");
+                    byte b = bytes[off + 4 + k];
+                    if (b < 0x20 || b > 0x7E) { printable = false; break; }
                 }
-
-                sb.AppendLine($"   [{label}] 全部可打印 ASCII 片段（长度>=3）:");
-                {
-                    int run = 0;
-                    for (int k = 0; k < bytes.Length; k++)
-                    {
-                        byte b = bytes[k];
-                        if (b >= 0x20 && b <= 0x7E) { run++; continue; }
-                        if (run >= 3) sb.AppendLine($"      offset {k - run}: \"{Encoding.ASCII.GetString(bytes, k - run, run)}\"");
-                        run = 0;
-                    }
-                    if (run >= 3) sb.AppendLine($"      offset {bytes.Length - run}: \"{Encoding.ASCII.GetString(bytes, bytes.Length - run, run)}\"");
-                }
-
-                var (ssid, ok) = ParseSsid(bytes);
-                sb.AppendLine($"   [{label}] ParseSsid -> ssid=\"{ssid}\" reliable={ok}");
+                if (!printable) continue;
+                sb.AppendLine($"      offset {off}: len={len} value=\"{Encoding.ASCII.GetString(bytes, off + 4, len)}\"");
             }
-            finally
+
+            sb.AppendLine($"   [{label}] 全部可打印 ASCII 片段（长度>=3）:");
             {
-                Marshal.FreeHGlobal(buffer);
+                int run = 0;
+                for (int k = 0; k < bytes.Length; k++)
+                {
+                    byte b = bytes[k];
+                    if (b >= 0x20 && b <= 0x7E) { run++; continue; }
+                    if (run >= 3) sb.AppendLine($"      offset {k - run}: \"{Encoding.ASCII.GetString(bytes, k - run, run)}\"");
+                    run = 0;
+                }
+                if (run >= 3) sb.AppendLine($"      offset {bytes.Length - run}: \"{Encoding.ASCII.GetString(bytes, bytes.Length - run, run)}\"");
             }
+
+            var (ssid, ok) = ParseSsid(bytes);
+            sb.AppendLine($"   [{label}] ParseSsid -> ssid=\"{ssid}\" reliable={ok}");
         }
         catch (Exception ex)
         {
@@ -594,6 +633,20 @@ public sealed class NetworkAccessService : INetworkAccessService
             if (data != IntPtr.Zero) { try { WlanFreeMemory(data); } catch { } }
         }
     }
+
+    [StructLayout(LayoutKind.Explicit, Size = 176)]
+    private struct MibIpInterfaceRow
+    {
+        [FieldOffset(0)] public ushort Family;
+        [FieldOffset(16)] public uint InterfaceIndex;
+        [FieldOffset(148)] public uint Metric;
+    }
+
+    [DllImport("iphlpapi.dll")]
+    private static extern void InitializeIpInterfaceEntry(ref MibIpInterfaceRow row);
+
+    [DllImport("iphlpapi.dll")]
+    private static extern uint GetIpInterfaceEntry(ref MibIpInterfaceRow row);
 
     [DllImport("iphlpapi.dll", SetLastError = true)]
     private static extern uint GetBestInterfaceEx(byte[] pDestinationAddress, out uint pdwBestIfIndex);
@@ -607,7 +660,7 @@ public sealed class NetworkAccessService : INetworkAccessService
 
     [DllImport("wlanapi.dll")]
     private static extern uint WlanEnumInterfaces(IntPtr hClientHandle, IntPtr pReserved,
-        out IntPtr ppInterfaceList, out uint pdwNumberOfItems);
+        out IntPtr ppInterfaceList);
 
     [DllImport("wlanapi.dll")]
     private static extern uint WlanQueryInterface(IntPtr hClientHandle, ref Guid pInterfaceGuid,

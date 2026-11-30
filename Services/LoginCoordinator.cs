@@ -35,7 +35,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private bool _disposed;
     private bool _suppressAuto;
     private int _failures;
-    private bool _portalDown;
+    private volatile bool _portalDown;
     private string? _idleReason;
     private int _pendingCheck;
     private TaskCompletionSource<object?>? _wake;
@@ -43,9 +43,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private int _networkVersion;
     private int _captchaNetworkVersion;
     private EffectiveProfile? _captchaProfile;
-    private EffectiveProfile? _outletProfile;
-    private EffectiveProfile? _outletSource;
-    private int _outletNetwork;
+    private sealed record OutletOverride(EffectiveProfile Profile, EffectiveProfile Source, int Network);
+    private OutletOverride? _outletOverride;
 
     /// <summary>有守卫要求强制重新认证：下一轮不能走「已在线」的快捷路径。</summary>
     private int _forceRelogin;
@@ -224,15 +223,19 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private async Task RunAsync(CancellationToken ct)
     {
         bool first = true;
+        bool woken = true;
 
         while (!ct.IsCancellationRequested)
         {
             TimeSpan delay;
             try
             {
-                var (ok, portalDown) = await TickAsync(ct).ConfigureAwait(false);
-                _portalDown = portalDown;
-                _failures = ok ? 0 : _failures + 1;
+                if (!_periodicPaused || woken)
+                {
+                    var (ok, portalDown) = await TickAsync(ct).ConfigureAwait(false);
+                    _portalDown = portalDown;
+                    _failures = ok ? 0 : _failures + 1;
+                }
 
                 delay = NextDelay(first);
                 first = false;
@@ -247,7 +250,9 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 delay = TimeSpan.FromSeconds(15);
             }
 
-            if (!await SleepAsync(delay, ct).ConfigureAwait(false)) return;
+            var (shouldContinue, wasWoken) = await SleepAsync(delay, ct).ConfigureAwait(false);
+            if (!shouldContinue) return;
+            woken = wasWoken;
         }
     }
 
@@ -295,12 +300,12 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// 睡到下一轮；期间若有人 RequestImmediateCheck 会被立刻唤醒。
-    /// 返回 false 表示已取消（退出）。
+    /// 返回 (是否继续, 是否被显式唤醒)。
     /// </summary>
-    private async Task<bool> SleepAsync(TimeSpan delay, CancellationToken ct)
+    private async Task<(bool Continue, bool Woken)> SleepAsync(TimeSpan delay, CancellationToken ct)
     {
-        if (Interlocked.Exchange(ref _pendingCheck, 0) == 1) return true;
-        if (delay <= TimeSpan.Zero) return true;
+        if (Interlocked.Exchange(ref _pendingCheck, 0) == 1) return (true, true);
+        if (delay <= TimeSpan.Zero) return (true, false);
 
         var tcs = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
         Volatile.Write(ref _wake, tcs);
@@ -309,28 +314,31 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         if (Interlocked.Exchange(ref _pendingCheck, 0) == 1)
         {
             Volatile.Write(ref _wake, null);
-            return true;
+            return (true, true);
         }
 
+        using var sleepCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
-            var delayTask = Task.Delay(delay, ct);
+            var delayTask = Task.Delay(delay, sleepCts.Token);
             var done = await Task.WhenAny(delayTask, tcs.Task).ConfigureAwait(false);
 
-            if (done == tcs.Task)
+            bool woken = done == tcs.Task;
+            if (woken)
             {
                 Interlocked.Exchange(ref _pendingCheck, 0);
                 LogLine("网络状态变化，立即重新检测");
             }
-            return !ct.IsCancellationRequested;
+            return (!ct.IsCancellationRequested, woken);
         }
         catch (OperationCanceledException)
         {
-            return false;
+            return (false, false);
         }
         finally
         {
             Volatile.Write(ref _wake, null);
+            try { sleepCts.Cancel(); } catch { }
         }
     }
 
@@ -341,11 +349,11 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private EffectiveProfile CurrentProfile()
     {
         var profile = _resolver?.Resolve() ?? DefaultProfile();
-        var source = _outletSource;
-        return source is not null && _outletNetwork == Volatile.Read(ref _networkVersion)
-            && source.Account == profile.Account && source.Rule?.Id == profile.Rule?.Id
-            && source.Operator.Equals(profile.Operator) && _outletProfile is { } outlet
-            ? profile with { Operator = outlet.Operator, Account = outlet.Account }
+        var active = Volatile.Read(ref _outletOverride);
+        return active is not null && active.Network == Volatile.Read(ref _networkVersion)
+            && active.Source.Account == profile.Account && active.Source.Rule?.Id == profile.Rule?.Id
+            && active.Source.Operator.Equals(profile.Operator)
+            ? profile with { Operator = active.Profile.Operator, Account = active.Profile.Account }
             : profile;
     }
 
@@ -394,109 +402,132 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            int networkVersion = Volatile.Read(ref _networkVersion);
-            if (_awaitingCaptcha && _captchaNetworkVersion != networkVersion) ClearCaptcha();
-            var profile = await ResolveProfileAsync(ct).ConfigureAwait(false);
-            if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
-            int port = profile.Port;
-
-            bool periodic = PeriodicReauthenticationDue();
-            bool force = Interlocked.Exchange(ref _forceRelogin, 0) == 1 || periodic;
-
-            var status = await _client.GetStatusAsync(port, ct).ConfigureAwait(false);
-            if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
-            LastCheckAt = DateTime.Now;
-
-            if (status.Success && !force)
-            {
-                _startupLoginPending = false;
-                NoteIdleReason(null);
-                if (_awaitingCaptcha) ClearCaptcha();   // 用户在浏览器里登上了，面板该收起来
-                SetState(ConnState.Online, status);
-                return (true, false);
-            }
-
-            if (periodic && status.Success && !_awaitingCaptcha)
-            {
-                LogLine("定时重新认证到期，正在断开原连接…");
-                if (!await _client.DisconnectAsync(port, ct).ConfigureAwait(false))
-                {
-                    SetState(ConnState.Failed, LoginResult.Fail("断开原连接失败，未执行定时重新认证"));
-                    return (false, false);
-                }
-                if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
-            }
-
-            if (force)
-            {
-                // 守卫刚把本机连接断掉了：即使状态查询还看到旧的在线会话，也按重新认证处理
-                LogLine("收到重新认证请求，正在重新登录…");
-                NoteIdleReason(null);
-            }
-
-            bool portalDown = status.Message.Contains("Portal", StringComparison.Ordinal)
-                              || status.Message.Contains("超时", StringComparison.Ordinal);
-
-            if (portalDown)
-            {
-                NoteIdleReason("portal");
-                SetState(ConnState.Failed, status);
-                return (false, true);
-            }
-
-            // 已经在等用户填验证码：别再自动提交，否则会把用户手里的验证码刷掉
-            if (_awaitingCaptcha)
-            {
-                SetState(ConnState.CaptchaRequired, LastResult);
-                return (true, false);
-            }
-
-            // 离线：是否允许自动登录
-            var account = profile.Account;
-            var password = profile.Password;
-
-            if (_suppressAuto || (!AutoLoginAllowed && !force)
-                || string.IsNullOrWhiteSpace(account) || string.IsNullOrEmpty(password))
-            {
-                NoteIdleReason("idle");
-                SetState(ConnState.Offline, status);
-                return (true, false);
-            }
-
-            NoteIdleReason(null);
-            SetState(ConnState.Connecting, status);
-            LogLine("检测到未认证，正在自动登录…");
-
-            var r = await _client
-                .LoginAsync(port, account, password, profile.Operator, ct, force)
-                .ConfigureAwait(false);
-            if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
-
-            if (r.Success)
-            {
-                ClearCaptcha();
-                _startupLoginPending = false;
-                _periodicAnchor = DateTimeOffset.UtcNow;
-                SetState(ConnState.Online, r);
-                LogLine($"登录成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
-                return (true, false);
-            }
-
-            if (r.NeedCaptcha)
-            {
-                await EnterCaptchaAsync(r, profile, networkVersion, ct).ConfigureAwait(false);
-                return (true, false);
-            }
-
-            SetState(ConnState.Failed, r);
-            LogLine($"登录失败：{r.Message}");
-            return (false, false);
+            return await TickCoreAsync(ct).ConfigureAwait(false);
         }
         finally
         {
             _gate.Release();
         }
     }
+
+    private async Task<(bool ok, bool portalDown)> TickCoreAsync(CancellationToken ct)
+    {
+        int networkVersion = Volatile.Read(ref _networkVersion);
+        if (_awaitingCaptcha && _captchaNetworkVersion != networkVersion) ClearCaptcha();
+        var profile = await ResolveProfileAsync(ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
+        int port = profile.Port;
+
+        bool periodic = PeriodicReauthenticationDue();
+        bool force = Interlocked.Exchange(ref _forceRelogin, 0) == 1 || periodic;
+
+        var status = await _client.GetStatusAsync(port, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
+        LastCheckAt = DateTime.Now;
+
+        if (status.Success && !force)
+        {
+            _startupLoginPending = false;
+            NoteIdleReason(null);
+            if (_awaitingCaptcha) ClearCaptcha();   // 用户在浏览器里登上了，面板该收起来
+            _portalDown = false;
+            SetState(ConnState.Online, status);
+            return (true, false);
+        }
+
+        if (periodic && status.Success && !_awaitingCaptcha)
+        {
+            LogLine("定时重新认证到期，正在断开原连接…");
+            bool disconnected = await _client.DisconnectAsync(port, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (!disconnected)
+            {
+                _portalDown = false;
+                SetState(ConnState.Failed, LoginResult.Fail("断开原连接失败，未执行定时重新认证"));
+                return (false, false);
+            }
+            if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
+        }
+
+        if (force)
+        {
+            // 守卫刚把本机连接断掉了：即使状态查询还看到旧的在线会话，也按重新认证处理
+            LogLine("收到重新认证请求，正在重新登录…");
+            NoteIdleReason(null);
+        }
+
+        bool portalDown = status.Message.Contains("Portal", StringComparison.Ordinal)
+                          || status.Message.Contains("超时", StringComparison.Ordinal);
+
+        if (portalDown)
+        {
+            NoteIdleReason("portal");
+            _portalDown = true;
+            SetState(ConnState.Failed, status);
+            return (false, true);
+        }
+
+        _portalDown = false;
+
+        // 已经在等用户填验证码：别再自动提交，否则会把用户手里的验证码刷掉
+        if (_awaitingCaptcha)
+        {
+            SetState(ConnState.CaptchaRequired, LastResult);
+            return (true, false);
+        }
+
+        // 离线：是否允许自动登录
+        var account = profile.Account;
+        var password = profile.Password;
+
+        if (_suppressAuto || (!AutoLoginAllowed && !force)
+            || string.IsNullOrWhiteSpace(account) || string.IsNullOrEmpty(password))
+        {
+            NoteIdleReason("idle");
+            SetState(ConnState.Offline, status);
+            return (true, false);
+        }
+
+        NoteIdleReason(null);
+        SetState(ConnState.Connecting, status);
+        LogLine("检测到未认证，正在自动登录…");
+
+        var r = await _client
+            .LoginAsync(port, account, password, profile.Operator, ct, force)
+            .ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
+
+        if (r.Success)
+        {
+            ClearCaptcha();
+            _startupLoginPending = false;
+            _periodicAnchor = DateTimeOffset.UtcNow;
+            _portalDown = false;
+            SetState(ConnState.Online, r);
+            LogLine($"登录成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
+            return (true, false);
+        }
+
+        if (r.NeedCaptcha)
+        {
+            _portalDown = false;
+            await EnterCaptchaAsync(r, profile, networkVersion, ct).ConfigureAwait(false);
+            return (true, false);
+        }
+
+        bool loginPortalDown = IsPortalDownMessage(r.Message);
+        _portalDown = loginPortalDown;
+        SetState(ConnState.Failed, r);
+        LogLine($"登录失败：{r.Message}");
+        return (false, loginPortalDown);
+    }
+
+    private static bool IsPortalDownMessage(string message) =>
+        message.Contains("Portal", StringComparison.Ordinal)
+        || message.Contains("超时", StringComparison.Ordinal);
 
     /// <summary>同一个原因只写一条日志，避免慢速巡检把日志刷满。</summary>
     private void NoteIdleReason(string? reason)
@@ -545,7 +576,9 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             SetState(ConnState.Connecting, null);
             if (reconnect || switchOutlet is not null)
             {
-                if (!await _client.DisconnectAsync(port, ct).ConfigureAwait(false))
+                bool disconnected = await _client.DisconnectAsync(port, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                if (!disconnected)
                 {
                     string message = switchOutlet is null ? "断开原连接失败，未重新登录" : "断开原连接失败，未切换出口";
                     SetState(ConnState.Failed, LoginResult.Fail(message));
@@ -556,9 +589,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 ClearCaptcha();
                 if (switchOutlet is not null)
                 {
-                    _outletProfile = profile;
-                    _outletNetwork = networkVersion;
-                    _outletSource = source;
+                    Volatile.Write(ref _outletOverride, new OutletOverride(profile, source, networkVersion));
                 }
             }
             LogLine("正在登录…");
@@ -571,6 +602,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             {
                 _startupLoginPending = false;
                 _failures = 0;
+                _portalDown = false;
                 ClearCaptcha();
                 _periodicAnchor = DateTimeOffset.UtcNow;
                 SetState(ConnState.Online, r);
@@ -578,10 +610,12 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             }
             else if (r.NeedCaptcha)
             {
+                _portalDown = false;
                 await EnterCaptchaAsync(r, profile, networkVersion, ct).ConfigureAwait(false);
             }
             else
             {
+                _portalDown = IsPortalDownMessage(r.Message);
                 SetState(ConnState.Failed, r);
                 LogLine($"登录失败：{r.Message}");
             }
@@ -610,12 +644,17 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 .FetchCaptchaAsync(profile.Port, ct)
                 .ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            ClearCaptcha();
+            throw;
+        }
         catch
         {
             PendingCaptcha = null;
         }
 
-        if (networkVersion != Volatile.Read(ref _networkVersion))
+        if (ct.IsCancellationRequested || networkVersion != Volatile.Read(ref _networkVersion))
         {
             ClearCaptcha();
             return;
@@ -664,6 +703,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             {
                 _startupLoginPending = false;
                 _failures = 0;
+                _portalDown = false;
                 ClearCaptcha();
                 _periodicAnchor = DateTimeOffset.UtcNow;
                 SetState(ConnState.Online, r);
@@ -676,8 +716,16 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 // 码错/过期：换一张，继续等输入
                 _awaitingCaptcha = true;
                 try { PendingCaptcha = await _client.FetchCaptchaAsync(profile.Port, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch { PendingCaptcha = null; }
 
+                if (ct.IsCancellationRequested || _captchaNetworkVersion != Volatile.Read(ref _networkVersion))
+                {
+                    ClearCaptcha();
+                    return LoginResult.Fail("网络已切换，请重新登录");
+                }
+
+                _portalDown = false;
                 SetState(ConnState.CaptchaRequired, r);
                 PushCaptcha();
                 LogLine($"验证码未通过：{r.Message}");
@@ -685,6 +733,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             }
 
             ClearCaptcha();
+            _portalDown = IsPortalDownMessage(r.Message);
             SetState(ConnState.Failed, r);
             LogLine($"登录失败：{r.Message}");
             return r;
@@ -719,9 +768,19 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             {
                 PendingCaptcha = await _client.FetchCaptchaAsync(profile.Port, operation.Token).ConfigureAwait(false);
             }
+            catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
+            {
+                return;
+            }
             catch
             {
                 PendingCaptcha = null;
+            }
+
+            if (operation.Token.IsCancellationRequested || _captchaNetworkVersion != Volatile.Read(ref _networkVersion))
+            {
+                ClearCaptcha();
+                return;
             }
 
             PushCaptcha();
@@ -751,13 +810,18 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             RequestImmediateCheck();
             return;
         }
-        _gate.Release();
 
         try
         {
-            await TickAsync(operation.Token).ConfigureAwait(false);
+            var (ok, portalDown) = await TickCoreAsync(operation.Token).ConfigureAwait(false);
+            _portalDown = portalDown;
+            _failures = ok ? 0 : _failures + 1;
         }
         catch (OperationCanceledException) { }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task<string?> RefreshStatusAsync()
@@ -792,6 +856,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 return $"刷新失败：{status.Message}";
 
             LastCheckAt = DateTime.Now;
+            _portalDown = false;
             SetState(status.Success ? ConnState.Online : ConnState.Offline, status);
             return null;
         }
