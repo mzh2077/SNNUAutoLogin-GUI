@@ -108,12 +108,16 @@ try
         Check(afterWrite.LoadPassword() == "new-global", "新全局密码可读");
         Check(File.Exists(secretBin), "旧文件仍在（降级后仍能用）");
 
-        // 迁移失败回退：secrets.json 写坏时仍能读旧文件
+        // 迁移失败回退：secrets.json 写坏时仍能读旧文件，且写入不会静默覆写现有文件
         string goodSecrets = File.ReadAllText(secretsJson, Encoding.UTF8);
         File.WriteAllText(secretsJson, "{broken");
         var broken = new CredentialStore(root2);
         broken.Load();
         Check(broken.LoadPassword().Length > 0, "多凭据文件损坏时回退读旧文件");
+        Check(!broken.SaveRulePassword("rule-x", "pwd-x"), "多凭据文件损坏时拒绝覆盖写入规则密码");
+        Check(File.ReadAllText(secretsJson, Encoding.UTF8) == "{broken", "损坏的多凭据文件未被覆写清空");
+        File.WriteAllText(secretsJson, "{\"SchemaVersion\":99,\"Global\":\"\",\"Rules\":{}}");
+        Check(!broken.SaveRulePassword("rule-x", "pwd-x"), "未知 SchemaVersion 的多凭据文件只读不改");
         File.WriteAllText(secretsJson, goodSecrets);
 
         // 新字段的越界回落

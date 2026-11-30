@@ -118,8 +118,11 @@ class MainWindow(Adw.ApplicationWindow):
         self._devices_dirty = True
         self._rule_rows: list[Gtk.Widget] = []
         self._timer = 0
+        self._banner_is_transport = False
 
         self._banner = Adw.Banner()
+        self._banner.set_button_label("关闭")
+        self._banner.connect("button-clicked", lambda *_: self._dismiss_banner())
         self._toasts = Adw.ToastOverlay()
         self._stack = Adw.ViewStack()
 
@@ -504,7 +507,7 @@ class MainWindow(Adw.ApplicationWindow):
         automation.add(self._switch_autostart)
         self._switch_reconnect = Adw.SwitchRow(title="断线自动重连")
         automation.add(self._switch_reconnect)
-        self._spin_interval = Adw.SpinRow.new_with_range(3, 3600, 1)
+        self._spin_interval = Adw.SpinRow.new_with_range(4, 120, 1)
         self._spin_interval.set_title("巡检间隔（秒）")
         automation.add(self._spin_interval)
 
@@ -523,7 +526,7 @@ class MainWindow(Adw.ApplicationWindow):
         )
         guard.add(self._switch_guard)
 
-        self._spin_threshold = Adw.SpinRow.new_with_range(0, 20, 1)
+        self._spin_threshold = Adw.SpinRow.new_with_range(1, 50, 1)
         self._spin_threshold.set_title("在线设备数阈值")
         guard.add(self._spin_threshold)
 
@@ -532,7 +535,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._entry_external = Adw.EntryRow(title="校外探测地址")
         guard.add(self._entry_external)
 
-        self._spin_timeout = Adw.SpinRow.new_with_range(1, 60, 1)
+        self._spin_timeout = Adw.SpinRow.new_with_range(1, 30, 1)
         self._spin_timeout.set_title("探测超时（秒）")
         guard.add(self._spin_timeout)
 
@@ -577,7 +580,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._settings_version = reply.get("settingsVersion") or ""
         self._fill_settings(settings)
         self._apply_status(reply.get("status"))
-        self._banner.set_revealed(False)
+        if self._banner_is_transport:
+            self._dismiss_banner()
         if announce:
             self._toast("设置已重新加载")
 
@@ -638,16 +642,25 @@ class MainWindow(Adw.ApplicationWindow):
         self._worker.submit(lambda: client.send({"command": "status"}), self._on_poll, self._on_error)
         return True
 
-    def _on_poll(self, reply: dict) -> None:
+    def _show_banner(self, message: str, *, transport: bool = False) -> None:
+        self._banner_is_transport = transport
+        self._banner.set_title(message)
+        self._banner.set_revealed(True)
+
+    def _dismiss_banner(self) -> None:
+        self._banner_is_transport = False
         self._banner.set_revealed(False)
+
+    def _on_poll(self, reply: dict) -> None:
+        if self._banner_is_transport:
+            self._dismiss_banner()
         self._apply_status(reply.get("status"))
         if self._settings is None:
             self._reload_settings()
 
     def _on_error(self, exc: BaseException) -> None:
         message = str(exc) or type(exc).__name__
-        self._banner.set_title(message)
-        self._banner.set_revealed(True)
+        self._show_banner(message, transport=True)
 
     def _toast(self, message: str) -> None:
         if message:
@@ -660,10 +673,10 @@ class MainWindow(Adw.ApplicationWindow):
         def finished(reply: dict) -> None:
             self._apply_status(reply.get("status"))
             if reply.get("success"):
+                self._dismiss_banner()
                 self._toast(reply.get("message") or done)
             else:
-                self._banner.set_title(reply.get("message") or "操作失败")
-                self._banner.set_revealed(True)
+                self._show_banner(reply.get("message") or "操作失败")
 
         self._worker.submit(task, finished, self._on_error)
 
@@ -684,27 +697,29 @@ class MainWindow(Adw.ApplicationWindow):
         mutate(settings)
         version = self._settings_version
 
-        def task() -> dict:
+        def task() -> tuple[bool, dict]:
             reply = client.send(
                 {"command": "save-settings", "settings": settings, "settingsVersion": version}
             )
-            if reply.get("success") and extra is not None:
+            settings_saved = bool(reply.get("success"))
+            if settings_saved and extra is not None:
                 follow = extra(settings)
                 if follow:
                     reply = client.send(follow)
-            return reply
+            return settings_saved, reply
 
-        def finished(reply: dict) -> None:
+        def finished(outcome: tuple[bool, dict]) -> None:
+            settings_saved, reply = outcome
             if not reply.get("success"):
                 message = reply.get("message") or "保存失败"
-                self._banner.set_title(message)
-                self._banner.set_revealed(True)
-                if "重新加载" in message:
+                self._show_banner(message)
+                if settings_saved or "重新加载" in message:
                     self._reload_settings()
                 return
+            self._dismiss_banner()
             if after is not None:
                 after()
-            self._toast(done)
+            self._toast(reply.get("message") or done)
             self._reload_settings()
 
         self._worker.submit(task, finished, self._on_error)
@@ -818,7 +833,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._toast(reply.get("message") or ("验证码已提交" if reply.get("success") else "验证码不正确"))
             self._captcha_entry.set_text("")
             if self._captcha_group.get_visible():
-                self._load_captcha(refresh=True)
+                self._load_captcha(refresh=False)
 
         self._worker.submit(task, finished, self._on_error)
 
@@ -834,7 +849,7 @@ class MainWindow(Adw.ApplicationWindow):
             or bool(self._entry_password.get_text())
         )
 
-    def _save_account(self) -> None:
+    def _save_account(self, *, after_saved: Callable[[], None] | None = None) -> None:
         secret = self._entry_password.get_text()
         save = self._switch_save_secret.get_active()
         account = self._entry_account.get_text().strip()
@@ -849,9 +864,12 @@ class MainWindow(Adw.ApplicationWindow):
                 return {}
             return {"command": "password", "password": secret, "save": save}
 
-        self._post_settings(
-            mutate, "账号设置已保存", extra, after=lambda: self._entry_password.set_text("")
-        )
+        def after() -> None:
+            self._entry_password.set_text("")
+            if after_saved is not None:
+                after_saved()
+
+        self._post_settings(mutate, "账号设置已保存", extra, after=after)
 
     def _save_automation(self) -> None:
         autostart = self._switch_autostart.get_active()
@@ -882,21 +900,29 @@ class MainWindow(Adw.ApplicationWindow):
         self._post_settings(mutate, "守卫设置已保存")
 
     def _login(self) -> None:
+        def send_login() -> None:
+            def task() -> dict:
+                return client.send({"command": "login"})
+
+            def finished(reply: dict) -> None:
+                status = reply.get("status")
+                self._apply_status(status)
+                if reply.get("success"):
+                    self._dismiss_banner()
+                    self._toast(reply.get("message") or "已登录")
+                elif isinstance(status, dict) and status.get("awaitingCaptcha"):
+                    self._dismiss_banner()
+                    self._toast(reply.get("message") or "请输入验证码")
+                else:
+                    self._show_banner(reply.get("message") or "登录失败")
+
+            self._worker.submit(task, finished, self._on_error)
+
         if self._account_dirty():
-            self._save_account()
+            self._save_account(after_saved=send_login)
+            return
 
-        def task() -> dict:
-            return client.send({"command": "login"})
-
-        def finished(reply: dict) -> None:
-            self._apply_status(reply.get("status"))
-            if reply.get("success"):
-                self._toast(reply.get("message") or "已登录")
-            else:
-                self._banner.set_title(reply.get("message") or "登录失败")
-                self._banner.set_revealed(True)
-
-        self._worker.submit(task, finished, self._on_error)
+        send_login()
 
     # ------------------------------------------------------------ 规则
 
@@ -1044,8 +1070,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self._device_rows.append(row)
 
             if not reply.get("success"):
-                self._banner.set_title(reply.get("message") or "设备列表可能不是最新的")
-                self._banner.set_revealed(True)
+                self._show_banner(reply.get("message") or "设备列表可能不是最新的")
 
         self._worker.submit(task, finished, self._on_error)
 
@@ -1078,10 +1103,10 @@ class MainWindow(Adw.ApplicationWindow):
         def finished(reply: dict) -> None:
             self._apply_status(reply.get("status"))
             if reply.get("success"):
+                self._dismiss_banner()
                 self._toast("已把该设备下线")
             else:
-                self._banner.set_title(reply.get("message") or "下线失败，先刷新列表")
-                self._banner.set_revealed(True)
+                self._show_banner(reply.get("message") or "下线失败，先刷新列表")
             self._refresh_devices()
 
         self._worker.submit(task, finished, self._on_error)

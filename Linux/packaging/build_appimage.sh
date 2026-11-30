@@ -90,6 +90,7 @@ DESKTOP
 cp "$appdir/$desktop_id.desktop" "$appdir/usr/share/applications/"
 install -m644 "$icon" "$appdir/$desktop_id.png"
 install -m644 "$icon" "$appdir/usr/share/icons/hicolor/256x256/apps/$desktop_id.png"
+install -m644 "$icon" "$appdir/usr/share/icons/hicolor/256x256/apps/snnuautologin.png"
 # appimagetool 认 AppDir 根目录下这个软链
 ln -s "$desktop_id.png" "$appdir/.DirIcon"
 
@@ -134,9 +135,21 @@ if [ ! -x "$agent/snnuautologin" ]; then
     chmod +x "$staging/snnuautologin"
     rm -rf "$agent"
     mv "$staging" "$agent"
-    # 旧版本占着一百多兆，没用了
-    find "$data" -mindepth 1 -maxdepth 1 -type d -name 'agent-*' ! -name "agent-$version" \
-        -exec rm -rf {} + 2>/dev/null || true
+    # 旧版本占着一百多兆，清理时避开当前仍在执行的旧后台目录
+    for old_dir in "$data"/agent-*; do
+        [ -d "$old_dir" ] || continue
+        [ "$old_dir" = "$agent" ] && continue
+        in_use=0
+        for exe in /proc/[0-9]*/exe; do
+            target="$(readlink "$exe" 2>/dev/null || true)"
+            case "$target" in
+                "$old_dir"/*) in_use=1; break ;;
+            esac
+        done
+        if [ "$in_use" -eq 0 ]; then
+            rm -rf "$old_dir" 2>/dev/null || true
+        fi
+    done
 fi
 
 if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
@@ -194,6 +207,7 @@ if ! agent_ready; then
     done
 fi
 
+export XDG_DATA_DIRS="$here/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export PYTHONPATH="$here/usr/lib/snnuautologin/desktop${PYTHONPATH:+:$PYTHONPATH}"
 exec python3 -m snnuautologin_desktop "$@"
 APPRUN

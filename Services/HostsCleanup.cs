@@ -60,19 +60,29 @@ public static class HostsCleanup
     public static int CountLegacyEntries()
     {
         if (!ReadRaw(out var raw)) return 0;
+        return RemoveAllBlocks(raw, out _).RemovedEntries;
+    }
 
-        var block = FindBlock(raw);
-        if (!block.Found) return 0;
-
-        int count = 0;
-        foreach (var line in Encoding.ASCII.GetString(raw, block.BodyStart, block.BodyLength).Split('\n'))
+    private static (byte[] Cleaned, int RemovedBlocks, int RemovedEntries) RemoveAllBlocks(byte[] raw, out bool foundAny)
+    {
+        var current = raw;
+        int blocks = 0;
+        int entries = 0;
+        while (true)
         {
-            var t = line.Trim();
-            if (t.Length == 0 || t[0] == '#') continue;
-            count++;
+            var block = FindBlock(current);
+            if (!block.Found) break;
+            blocks++;
+            foreach (var line in Encoding.ASCII.GetString(current, block.BodyStart, block.BodyLength).Split('\n'))
+            {
+                var t = line.Trim();
+                if (t.Length == 0 || t[0] == '#') continue;
+                entries++;
+            }
+            current = RemoveBlock(current, block);
         }
-
-        return count;
+        foundAny = blocks > 0;
+        return (current, blocks, entries);
     }
 
     private static bool ReadRaw(out byte[] raw)
@@ -101,30 +111,26 @@ public static class HostsCleanup
         if (!ReadRaw(out var raw))
             return new(HostsCleanStatus.Failed, 0, "读不到系统 hosts 文件");
 
-        var block = FindBlock(raw);
-        if (!block.Found)
+        var (cleaned, _, removed) = RemoveAllBlocks(raw, out bool foundAny);
+        if (!foundAny)
             return new(HostsCleanStatus.NothingToDo, 0, "hosts 里没有旧版本写入的条目");
-
-        int removed = CountLegacyEntries();
-        var cleaned = RemoveBlock(raw, block);
 
         // 已经是管理员（或自检时指向了可写副本）：直接落盘
         if (TryWrite(cleaned)) return new(HostsCleanStatus.Cleaned, removed, $"已还原 {removed} 条解析记录");
 
-        string tmp = Path.Combine(Path.GetTempPath(), $"snnu_hosts_{Guid.NewGuid():N}.tmp");
         try
         {
-            await File.WriteAllBytesAsync(tmp, cleaned, ct).ConfigureAwait(false);
-
             string? exe = Environment.ProcessPath;
             if (string.IsNullOrEmpty(exe))
                 return new(HostsCleanStatus.Failed, 0, "取不到程序路径，无法提权");
 
+            // 不把临时文件路径传给提权子进程：子进程在管理员权限下直接读取最新 hosts 并移除标记块，
+            // 避免 UAC 等待期间的 TOCTOU 覆盖以及任意文件写入风险。
             var psi = new ProcessStartInfo(exe)
             {
                 UseShellExecute = true,
                 Verb = "runas",
-                Arguments = $"--clean-hosts \"{tmp}\"",
+                Arguments = "--clean-hosts",
                 WindowStyle = ProcessWindowStyle.Hidden
             };
 
@@ -140,6 +146,7 @@ public static class HostsCleanup
             {
                 0 => new(HostsCleanStatus.Cleaned, removed, $"已还原 {removed} 条解析记录"),
                 1 => new(HostsCleanStatus.Failed, 0, "写入 hosts 被系统拒绝"),
+                3 => new(HostsCleanStatus.NothingToDo, 0, "hosts 里没有旧版本写入的条目"),
                 _ => new(HostsCleanStatus.Failed, 0, $"还原未完成（退出码 {proc.ExitCode}）")
             };
         }
@@ -159,23 +166,20 @@ public static class HostsCleanup
         {
             return new(HostsCleanStatus.Failed, 0, "还原时发生异常");
         }
-        finally
-        {
-            try { File.Delete(tmp); } catch { }
-        }
     }
 
-    /// <summary>提权子进程入口：把已经算好的 hosts 内容原样覆盖过去。成功返回 0。</summary>
-    public static int RunCleanMode(string sourcePath)
+    /// <summary>提权子进程入口：直接读取当前 hosts、清除全部旧标记块并原子写回。成功返回 0，无残留返回 3。</summary>
+    public static int RunCleanMode()
     {
         try
         {
-            if (!File.Exists(sourcePath)) return 2;
+            if (!ReadRaw(out var raw)) return 2;
 
-            var bytes = File.ReadAllBytes(sourcePath);
-            if (!TryWrite(bytes)) return 1;
+            var (cleaned, _, _) = RemoveAllBlocks(raw, out bool foundAny);
+            if (!foundAny) return 3;
 
-            FlushDnsCache();
+            if (!TryWrite(cleaned)) return 1;
+
             return 0;
         }
         catch
@@ -251,7 +255,7 @@ public static class HostsCleanup
 
         if (block.Found)
         {
-            var cleaned = RemoveBlock(raw, block);
+            var (cleaned, _, _) = RemoveAllBlocks(raw, out _);
             var outPath = HostsPath + ".cleaned";
             File.WriteAllBytes(outPath, cleaned);
 

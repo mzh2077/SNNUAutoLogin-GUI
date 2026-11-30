@@ -1124,6 +1124,8 @@ public sealed partial class MainWindow : Window
 
     private async Task ProbeNowAsync()
     {
+        if (!_uiBuilt) return;
+        var root = Root;
         DeviceGuardProbeNowBtn.IsEnabled = false;
         DeviceGuardStateText.Text = "正在检测…";
         SetGuardDetail(null);
@@ -1132,17 +1134,23 @@ public sealed partial class MainWindow : Window
         {
             UpdateGuardProbeSettings();
             var result = await _rt.Guard.ProbeNowAsync();
+            if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
             DeviceGuardStateText.Text = result.Success ? "网络正常" : "网络不通";
             SetGuardDetail(result.Detail);
         }
         catch (Exception ex)
         {
+            if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
             DeviceGuardStateText.Text = "检测失败";
             SetGuardDetail(ex.Message);
         }
         finally
         {
-            UpdateGuardUiEnabledState();
+            if (_uiBuilt && ReferenceEquals(root, Root))
+            {
+                DeviceGuardProbeNowBtn.IsEnabled = true;
+                UpdateGuardUiEnabledState();
+            }
         }
     }
 
@@ -1206,14 +1214,24 @@ public sealed partial class MainWindow : Window
 
     private async Task AddRuleAsync()
     {
-        var rule = await ShowRuleDialogAsync(null);
-        if (rule is null) return;
+        var dialogResult = await ShowRuleDialogAsync(null);
+        if (dialogResult is not { } added) return;
 
-        var rules = _rt.Store.Settings.ConnectionRules;
-        rules.Add(rule);
-        if (!SaveRules()) return;
+        var nextRules = new List<ConnectionRule>(_rt.Store.Settings.ConnectionRules) { added.Rule };
+        if (!string.IsNullOrEmpty(added.NewPassword)
+            && !_rt.Store.SaveRulePassword(added.Rule.CredentialKey, added.NewPassword))
+        {
+            _rt.AddLog("规则密码保存失败，请检查本地配置目录的写入权限");
+            return;
+        }
 
-        _rt.AddLog($"已添加连接规则：{DescribeRule(rule)}");
+        if (!SaveRules(nextRules))
+        {
+            _rt.Store.DeleteRulePassword(added.Rule.CredentialKey);
+            return;
+        }
+
+        _rt.AddLog($"已添加连接规则：{DescribeRule(added.Rule)}");
         RefreshRulesUi();
     }
 
@@ -1224,17 +1242,35 @@ public sealed partial class MainWindow : Window
     {
         if (sender is not FrameworkElement fe || fe.Tag is not ConnectionRule target) return;
 
-        var edited = await ShowRuleDialogAsync(target);
-        if (edited is null) return;
+        var dialogResult = await ShowRuleDialogAsync(target);
+        if (dialogResult is not { } edited) return;
 
-        var rules = _rt.Store.Settings.ConnectionRules;
-        int index = rules.FindIndex(r => string.Equals(r.Id, target.Id, StringComparison.Ordinal));
+        var current = _rt.Store.Settings.ConnectionRules;
+        int index = current.FindIndex(r => string.Equals(r.Id, target.Id, StringComparison.Ordinal));
         if (index < 0) return;
 
-        rules[index] = edited;
-        if (!SaveRules()) return;
+        var nextRules = new List<ConnectionRule>(current);
+        nextRules[index] = edited.Rule;
 
-        _rt.AddLog($"已修改连接规则：{DescribeRule(edited)}");
+        string? previousPassword = null;
+        bool passwordChanged = !string.IsNullOrEmpty(edited.NewPassword);
+        if (passwordChanged)
+        {
+            previousPassword = _rt.Store.LoadRulePassword(edited.Rule.CredentialKey);
+            if (!_rt.Store.SaveRulePassword(edited.Rule.CredentialKey, edited.NewPassword))
+            {
+                _rt.AddLog("规则密码保存失败，请检查本地配置目录的写入权限");
+                return;
+            }
+        }
+
+        if (!SaveRules(nextRules))
+        {
+            if (passwordChanged) _rt.Store.SaveRulePassword(edited.Rule.CredentialKey, previousPassword);
+            return;
+        }
+
+        _rt.AddLog($"已修改连接规则：{DescribeRule(edited.Rule)}");
         RefreshRulesUi();
     }
 
@@ -1257,30 +1293,33 @@ public sealed partial class MainWindow : Window
 
         if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
 
-        var rules = _rt.Store.Settings.ConnectionRules;
-        rules.RemoveAll(r => string.Equals(r.Id, target.Id, StringComparison.Ordinal));
+        var nextRules = _rt.Store.Settings.ConnectionRules
+            .Where(r => !string.Equals(r.Id, target.Id, StringComparison.Ordinal))
+            .ToList();
+
+        if (!SaveRules(nextRules)) return;
 
         // 凭据的删除失败只记日志，不阻断删除
         if (!_rt.Store.DeleteRulePassword(target.CredentialKey))
             _rt.AddLog("该规则的密码清理失败，请稍后重试");
 
-        if (!SaveRules()) return;
-
         _rt.AddLog($"已删除连接规则：{DescribeRule(target)}");
         RefreshRulesUi();
     }
 
-    /// <summary>规则增删改之后统一落盘。</summary>
-    private bool SaveRules()
+    /// <summary>规则增删改之后统一落盘（不原地修改旧列表，避免后台线程枚举冲突）。</summary>
+    private bool SaveRules(List<ConnectionRule> candidateRules)
     {
         var s = _rt.Store.Settings;
-        var valid = ConnectionRuleSet.ValidateSet(s.ConnectionRules, out var dropped);
+        var previous = s.ConnectionRules;
+        var valid = ConnectionRuleSet.ValidateSet(candidateRules, out var dropped);
 
         foreach (var d in dropped) _rt.AddLog($"有一条连接规则未生效：{d}");
 
         s.ConnectionRules = valid;
         if (!_rt.Store.Save())
         {
+            s.ConnectionRules = previous;
             _rt.AddLog("连接规则保存失败，请检查本地配置目录的写入权限");
             return false;
         }
@@ -1298,7 +1337,7 @@ public sealed partial class MainWindow : Window
     };
 
     /// <summary>规则编辑对话框。返回 null 表示用户取消。</summary>
-    private async Task<ConnectionRule?> ShowRuleDialogAsync(ConnectionRule? existing)
+    private async Task<(ConnectionRule Rule, string? NewPassword)?> ShowRuleDialogAsync(ConnectionRule? existing)
     {
         bool editing = existing is not null;
 
@@ -1398,7 +1437,7 @@ public sealed partial class MainWindow : Window
 
         AddRow("匹配方式", "按当前接入方式决定这条规则何时生效", matchBox);
         AddRow("SSID", "无线网络的名称，只在「无线（指定 SSID）」时生效", ssidBox);
-        AddRow("账号", "登录校园网用的学号，留空则沿用默认账号", accountBox);
+        AddRow("账号", "登录校园网用的学号", accountBox);
         AddRow("密码", "该学号对应的密码，编辑时留空表示不修改", pwdBox);
         AddRow("出口", "运营商出口，决定这段流量从哪条链路出去", operatorBox);
         panel.Children.Add(errorText);
@@ -1413,6 +1452,8 @@ public sealed partial class MainWindow : Window
             DefaultButton = ContentDialogButton.Primary
         };
 
+        string? confirmedPassword = null;
+
         dialog.PrimaryButtonClick += (_, args) =>
         {
             rule.MatchType = (ConnectionMatchType)Math.Max(0, matchBox.SelectedIndex);
@@ -1420,6 +1461,14 @@ public sealed partial class MainWindow : Window
             rule.Account = accountBox.Text.Trim();
             rule.Operator = operatorBox.SelectedIndex >= 0
                 ? operators[operatorBox.SelectedIndex] : Operator.Campus;
+
+            if (!editing && _rt.Store.Settings.ConnectionRules.Count >= ConnectionRuleSet.MaxRules)
+            {
+                errorText.Text = $"最多只能配置 {ConnectionRuleSet.MaxRules} 条连接规则";
+                errorText.Visibility = Visibility.Visible;
+                args.Cancel = true;
+                return;
+            }
 
             // 唯一性校验：把别的规则都算上（自己除外）
             var others = new List<ConnectionRule>();
@@ -1438,27 +1487,20 @@ public sealed partial class MainWindow : Window
             }
 
             string password = pwdBox.Password;
-            if (!string.IsNullOrEmpty(password))
-            {
-                if (!_rt.Store.SaveRulePassword(rule.CredentialKey, password))
-                {
-                    errorText.Text = "密码保存失败，请检查本地配置目录的写入权限";
-                    errorText.Visibility = Visibility.Visible;
-                    args.Cancel = true;
-                    return;
-                }
-            }
-            else if (!editing)
+            if (string.IsNullOrEmpty(password) && !editing)
             {
                 // 新建时密码必填：编辑留空是「不改」，新建留空是「没填」
                 errorText.Text = "请填写密码";
                 errorText.Visibility = Visibility.Visible;
                 args.Cancel = true;
+                return;
             }
+
+            confirmedPassword = password;
         };
 
         var result = await ShowDialogAsync(dialog);
-        return result == ContentDialogResult.Primary ? rule : null;
+        return result == ContentDialogResult.Primary ? (rule, confirmedPassword) : null;
     }
 
     /// <summary>规则列表的一行（供界面绑定）。</summary>
@@ -1510,6 +1552,7 @@ public sealed partial class MainWindow : Window
 
         // 设置页三张输入卡：窗口窄于 440 才把输入框换到标题下方
         Root.SizeChanged += (_, _) => UpdateSettingsInputLayout();
+        Root.ActualThemeChanged += (_, _) => OnThemeChanged();
 
         AccountBox.TextChanged += (_, _) =>
         {
@@ -1517,7 +1560,18 @@ public sealed partial class MainWindow : Window
             if (_uiReady) UpdateGuideCard();
         };
         PwdBox.PasswordChanged += (_, _) => ScheduleSave();
-        DefaultOperatorBox.SelectionChanged += (_, _) => ScheduleSave();
+        DefaultOperatorBox.SelectionChanged += (_, _) =>
+        {
+            if (!_uiReady || _syncing) return;
+            int index = DefaultOperatorBox.SelectedIndex;
+            if (index >= 0)
+            {
+                _syncing = true;
+                try { QuickOperatorBox.SelectedIndex = index; } catch { }
+                _syncing = false;
+            }
+            ScheduleSave();
+        };
         ReauthenticateSwitch.Toggled += (_, _) =>
         {
             UpdateReauthenticateControls();
@@ -1525,31 +1579,34 @@ public sealed partial class MainWindow : Window
             ScheduleSave();
         };
         ReauthenticateValueBox.ValueChanged += (_, _) => ScheduleSave();
+        ReauthenticateValueBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
+            (_, _) => ScheduleSave());
         ReauthenticateUnitBox.SelectionChanged += (_, _) => { UpdateReauthenticateControls(); ScheduleSave(); };
 
         AutoStartSwitch.Toggled += (_, _) =>
         {
-            if (!_uiReady) return;
+            if (!_uiReady || _syncing) return;
             MirrorToggle(AutoStartSwitch, QuickAutoStartSwitch);
             SyncToggleLabels();
             PersistToStore();
         };
         QuickAutoStartSwitch.Toggled += (_, _) =>
         {
-            if (!_uiReady) return;
+            if (!_uiReady || _syncing) return;
             MirrorToggle(QuickAutoStartSwitch, AutoStartSwitch);
             SyncToggleLabels();
             PersistToStore();
         };
         AutoReconnectSwitch.Toggled += (_, _) =>
         {
+            if (!_uiReady || _syncing) return;
             MirrorToggle(AutoReconnectSwitch, QuickReconnectSwitch);
             SyncToggleLabels();
             ScheduleSave();
         };
         QuickReconnectSwitch.Toggled += (_, _) =>
         {
-            if (!_uiReady) return;
+            if (!_uiReady || _syncing) return;
             MirrorToggle(QuickReconnectSwitch, AutoReconnectSwitch);
             SyncToggleLabels();
             ScheduleSave();
@@ -2307,8 +2364,9 @@ public sealed partial class MainWindow : Window
 
     private async void OnLegacyCleanClicked()
     {
-        if (_legacyCleaning) return;
+        if (!_uiBuilt || _legacyCleaning) return;
 
+        var root = Root;
         _legacyCleaning = true;
         LegacyCleanBtn.IsEnabled = false;
         LegacyCleanBtn.Content = "还原中…";
@@ -2317,7 +2375,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var r = await _rt.CleanLegacyHostsAsync();
-            if (!_uiBuilt) return;
+            if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
 
             if (r.Status is HostsCleanStatus.Cleaned or HostsCleanStatus.NothingToDo)
             {
@@ -2325,7 +2383,7 @@ public sealed partial class MainWindow : Window
                 LegacyCleanBtn.Visibility = Visibility.Collapsed;
 
                 await Task.Delay(2200);
-                if (!_uiBuilt) return;
+                if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
                 Fx.Conceal(LegacyHostsBar);
             }
             else
@@ -2333,13 +2391,18 @@ public sealed partial class MainWindow : Window
                 LegacyHostsText.Text = r.Message;
                 LegacyCleanBtn.Content = "重试";
                 LegacyCleanBtn.IsEnabled = true;
+                if (LegacyHostsBar.Visibility != Visibility.Visible)
+                    Fx.Reveal(LegacyHostsBar, 6f, Fx.NormalMs);
             }
         }
         catch (Exception ex)
         {
+            if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
             LegacyHostsText.Text = "还原失败：" + ex.Message;
             LegacyCleanBtn.Content = "重试";
             LegacyCleanBtn.IsEnabled = true;
+            if (LegacyHostsBar.Visibility != Visibility.Visible)
+                Fx.Reveal(LegacyHostsBar, 6f, Fx.NormalMs);
         }
         finally
         {
@@ -2488,14 +2551,26 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(profile.Account))
         {
             _rt.AddLog("请先填写学号");
-            AccountBox.Focus(FocusState.Programmatic);
+            StatusNotice.Text = "请先填写学号后再连接";
+            StatusNotice.Visibility = Visibility.Visible;
+            Navigate(NavPage.Settings);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_uiBuilt) try { AccountBox.Focus(FocusState.Programmatic); } catch { }
+            });
             return;
         }
 
         if (string.IsNullOrEmpty(profile.Password))
         {
             _rt.AddLog("请先填写密码");
-            PwdBox.Focus(FocusState.Programmatic);
+            StatusNotice.Text = "请先填写密码后再连接";
+            StatusNotice.Visibility = Visibility.Visible;
+            Navigate(NavPage.Settings);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_uiBuilt) try { PwdBox.Focus(FocusState.Programmatic); } catch { }
+            });
             return;
         }
 
@@ -2606,7 +2681,9 @@ public sealed partial class MainWindow : Window
         s.Account = AccountBox.Text.Trim();
         var operators = new[] { Operator.Campus, Operator.Mobile, Operator.Unicom, Operator.Telecom };
         if (DefaultOperatorBox.SelectedIndex >= 0) s.Operator = operators[DefaultOperatorBox.SelectedIndex];
-        double interval = ReauthenticateValueBox.Value;
+        double interval = double.TryParse(ReauthenticateValueBox.Text, out double parsedInterval)
+            ? parsedInterval
+            : ReauthenticateValueBox.Value;
         int multiplier = ReauthenticateUnitBox.SelectedIndex == 1 ? 24 : 1;
         s.ReauthenticateIntervalHours = ReauthenticateSwitch.IsOn
             ? (int)Math.Clamp(double.IsFinite(interval) ? Math.Round(interval) * multiplier : 24, 1, 8760)
@@ -2638,6 +2715,12 @@ public sealed partial class MainWindow : Window
 
         UpdateAutoPill();
         RefreshDeviceSummary();
+        if (_lastState != ConnState.Online)
+        {
+            var effective = _rt.Profiles.Resolve();
+            AccText.Text = ShortAccount(effective.Account);
+            CurrentOperatorText.Text = OperatorName(_rt.Coordinator.ActiveOperator);
+        }
         _rt.ApplyLockPolicy();
         _rt.RefreshTray();
     }

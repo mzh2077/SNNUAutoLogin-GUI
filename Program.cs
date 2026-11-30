@@ -18,9 +18,7 @@ public static class Program
         int cleanIndex = Array.IndexOf(args, "--clean-hosts");
         if (cleanIndex >= 0)
         {
-            return cleanIndex + 1 < args.Length
-                ? Services.HostsCleanup.RunCleanMode(args[cleanIndex + 1])
-                : 5;
+            return Services.HostsCleanup.RunCleanMode();
         }
 
         // 开发自检：只算「清理后的 hosts 应该长什么样」，不落盘、不弹 UAC

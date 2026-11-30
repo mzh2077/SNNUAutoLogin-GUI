@@ -117,6 +117,8 @@ def send(request: dict, *, timeout: float = 80.0, connect: Connector | None = No
         reply = decode(read_frame(sock))
     except socket.timeout as exc:
         raise AgentError("后台响应超时。") from exc
+    except OSError as exc:
+        raise AgentUnavailable("后台连接已断开。") from exc
     finally:
         sock.close()
 

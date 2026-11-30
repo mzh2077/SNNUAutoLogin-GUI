@@ -12,14 +12,15 @@ internal static class ReleaseUpdateCheck
 
     public static async Task<string?> FindUpdateAsync(Version installed)
     {
+        var normalizedInstalled = Normalize(installed);
         using var request = new HttpRequestMessage(HttpMethod.Get,
             $"https://api.github.com/repos/{Repository}/releases?per_page=20");
-        request.Headers.UserAgent.ParseAdd("SNNUAutoLogin/" + installed.ToString(3));
+        request.Headers.UserAgent.ParseAdd("SNNUAutoLogin/" + normalizedInstalled.ToString(3));
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var response = await Client.SendAsync(request).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode) return null;
         string json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-        return FindNewerTag(json, installed);
+        return FindNewerTag(json, normalizedInstalled);
     }
 
     internal static string? FindNewerTag(string json, Version installed)
@@ -27,7 +28,7 @@ internal static class ReleaseUpdateCheck
         using var document = JsonDocument.Parse(json);
         if (document.RootElement.ValueKind != JsonValueKind.Array) return null;
 
-        Version newest = installed;
+        Version newest = Normalize(installed);
         string? newestTag = null;
         foreach (var release in document.RootElement.EnumerateArray())
         {
@@ -50,6 +51,9 @@ internal static class ReleaseUpdateCheck
         }
         return newestTag;
     }
+
+    private static Version Normalize(Version version) =>
+        new(version.Major, version.Minor, Math.Max(0, version.Build), Math.Max(0, version.Revision));
 
     public static string ReleaseUrl(string tag) =>
         $"https://github.com/{Repository}/releases/tag/{Uri.EscapeDataString(tag)}";
