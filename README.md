@@ -4,7 +4,7 @@
 
 # SNNUAutoLogin-GUI
 
-陕师大校园网自动登录客户端。可以在 Windows 托盘后台运行，支持断线重连，也可以按宿舍 Wi-Fi、其他无线网络和有线网络分别配置账号。另有 Linux 桌面与命令行预览版。
+SNNU 校园网助手客户端。可以在 Windows 托盘后台运行，支持断线重连，也可以按宿舍 Wi-Fi、其他无线网络和有线网络分别配置账号。另有 Linux 桌面与命令行预览版。
 
 <p>
   <img src="https://img.shields.io/badge/Windows-10%202004%2B%20%7C%2011-0078D4" alt="Windows 10 2004 及以上或 Windows 11">
@@ -27,11 +27,15 @@ Windows 版支持 Windows 10 2004 及以上和 Windows 11（x64）。安装版�
 3. 点击「立即登录」。如果门户要求图形验证码，在窗口中输入后继续。
 4. 按需打开「开机自动登录」「断线自动重连」和「关闭时驻留托盘」。想结束后台运行，可从托盘菜单退出。
 
-## 连接规则和设备数守卫
+窗口贴近屏幕左、右或上边缘后，移开鼠标会自动收起；移到边缘露出的细条即可展开。拖离边缘可保持展开，编辑输入框、拖动或打开弹窗时暂停收起。任务栏占用的边缘和两块显示器之间的接缝不收起。
+
+设置中的认证门户地址可以直接打开。下线和断开操作超过 8 秒未获确认时会提示核对结果，界面仍可使用；刷新列表后再决定是否重试。
+
+## 连接规则和同时在线设备监测
 
 - **连接规则**可按有线、任意 Wi-Fi 或指定 Wi-Fi 名称选择账号和运营商。无线网络优先匹配指定名称，没命中规则时用默认账号。
 - **在线设备**列出当前账号的会话。可下线其他设备，也可断开本机。开启自动重连后，本机断开后可能再次登录。
-- **设备数守卫**默认关闭。在线设备超过设定阈值后，才会检查指定目标的连通性。探测失败时，守卫会尝试断开本机并重新认证。
+- **同时在线设备监测**默认关闭。在线设备超过设定阈值后，才会检查指定目标的连通性。探测失败时，守卫会尝试断开本机并重新认证。
 
 ### 浏览器能上网，守卫为什么仍显示异常？
 
@@ -39,7 +43,7 @@ Windows 版支持 Windows 10 2004 及以上和 Windows 11（x64）。安装版�
 
 ## Linux 预览版
 
-Linux 1.6.0 面向 Ubuntu 24.04 和 Debian 13（x64）。桌面和命令行共用后台服务。安装桌面 `.deb` 前，先安装同版本的命令行与服务包，也可以下载同时包含两种入口的便携包。登录后自启需要自行启用。 [Linux 安装与命令说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Linux/README.md)
+Linux 1.7.0 面向 Ubuntu 24.04 和 Debian 13（x64）。桌面端是 GTK4 + libadwaita 写的，跟系统原生控件一致，只依赖发行版自带的 `python3-gi`，桌面包本身只有几十 KB。桌面和命令行共用后台服务，安装桌面 `.deb` 前先安装同版本的命令行与服务包，也可以下载同时包含两种入口的便携包。登录后自启需要自行启用。 [Linux 安装与命令说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Linux/README.md)
 
 ## 本地数据与排障
 
@@ -59,6 +63,11 @@ dotnet run --project tests/DeviceListTests -c Release
 dotnet run --project tests/GuardTests -c Release
 ```
 
-安装 Inno Setup 6 后运行 `./tools/build_release.ps1` 可生成 Windows 安装版和 ZIP 便携版。Linux 使用 .NET 10 SDK，构建和打包步骤见 [Linux 开发说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Linux/README.md)。
+安装 Inno Setup 6 后运行 `./tools/build_release.ps1` 可生成 Windows 安装版和 ZIP 便携版。Linux 后台用 .NET 10 SDK 构建，桌面端是 Python + GTK4，构建和打包步骤见 [Linux 开发说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Linux/README.md)。
 
 本项目为非官方客户端。请在自己的设备上使用，并遵守学校的网络使用规定。 [贡献者](https://github.com/mzh2077/SNNUAutoLogin-GUI/graphs/contributors)
+
+## 许可证
+
+本项目按 [PolyForm Noncommercial License 1.0.0](LICENSE) 授权。主要作者为 [mzh2077](https://github.com/mzh2077) 和 [marike86](https://github.com/marike86)，分发时请保留 [NOTICE](NOTICE) 中的署名声明。
+

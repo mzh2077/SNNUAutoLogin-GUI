@@ -1,5 +1,5 @@
 ﻿; ============================================================================
-;  陕师大校园网自动登录 —— 安装包构建脚本（Inno Setup 6）
+;  SNNU 校园网助手 —— 安装包构建脚本（Inno Setup 6）
 ;
 ;  构建：  build_installer.bat
 ;  或手工：ISCC.exe SNNUAutoLogin.iss
@@ -7,14 +7,19 @@
 ;  产物：  installer\Output\SNNUAutoLogin-Setup-<版本>.exe
 ; ============================================================================
 
-#define AppName        "陕师大校园网自动登录"
+#define AppName        "SNNU 校园网助手"
 #define AppNameEn      "SNNUAutoLogin"
-#define AppVer         "1.6.2"
-#define AppVerFull     "1.6.2.0"
+#ifndef AppVer
+  #define AppVer       "2.0.2"
+#endif
+#ifndef AppVerFull
+  #define AppVerFull   "2.0.2.0"
+#endif
 #ifndef AppExe
   #define AppExe       "SNNUAutoLogin.exe"
 #endif
 #define AppPublisher   "SNNU"
+#define ShellIconFile "app-" + GetSHA256OfFile(SourcePath + "\..\Assets\app.ico") + ".ico"
 #define AppURL         "https://www.snnu.edu.cn"
 #ifndef SrcDir
   #define SrcDir       "..\release"
@@ -59,7 +64,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=Output
 OutputBaseFilename={#AppNameEn}-Setup-{#AppVer}
 SetupIconFile=..\Assets\app.ico
-UninstallDisplayIcon={app}\{#AppExe}
+UninstallDisplayIcon={app}\Assets\{#ShellIconFile}
 UninstallDisplayName={#AppName}
 Compression=lzma2/ultra64
 SolidCompression=yes
@@ -82,11 +87,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; A content-specific path bypasses stale EXE icon cache entries after an icon update.
+Source: "..\Assets\app.ico"; DestDir: "{app}\Assets"; DestName: "{#ShellIconFile}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{autoprograms}\卸载 {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\Assets\{#ShellIconFile}"; Check: CanCreateStartMenuIcon
+Name: "{autoprograms}\卸载 {#AppName}"; Filename: "{uninstallexe}"; Check: CanCreateUninstallIcon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\Assets\{#ShellIconFile}"; Check: CanCreateDesktopIcon
 
 [Registry]
 ; 卸载时顺带清掉开机自启项（ValueType=none 表示安装阶段不写入，只登记删除动作）
@@ -110,6 +117,54 @@ const
 
 var
   WasRunning: Boolean;   { 安装前程序是否在运行，用来决定装完要不要拉起来 }
+  HadDesktopIcon: Boolean;
+
+procedure NotifyIconUpdated(Event: Integer; Flags: Cardinal; Path: String; Unused: Integer);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+{ Update only existing links targeting this installation. Never add/remove taskbar pins. }
+procedure RefreshLinksIn(Dir: String);
+var
+  FindRec: TFindRec;
+  Shell, Folder, Item, Link: Variant;
+  Path, Target: String;
+begin
+  if not DirExists(Dir) then Exit;
+  try
+    Shell := CreateOleObject('Shell.Application');
+    Folder := Shell.NameSpace(Dir);
+  except
+    Log('SNNU: shortcut automation unavailable: ' + GetExceptionMessage);
+    Exit;
+  end;
+  Target := ExpandConstant('{app}\{#AppExe}');
+  if not FindFirst(AddBackslash(Dir) + '*.lnk', FindRec) then Exit;
+  try
+    repeat
+      Path := AddBackslash(Dir) + FindRec.Name;
+      try
+        Item := Folder.ParseName(FindRec.Name);
+        Link := Item.GetLink;
+        if CompareText(GetShortName(Link.Path), GetShortName(Target)) <> 0 then Continue;
+        Link.SetIconLocation(ExpandConstant('{app}\Assets\{#ShellIconFile}'), 0);
+        Link.Save;
+        NotifyIconUpdated($00002000, $00003005, Path, 0);
+        Log('SNNU: refreshed shortcut icon ' + Path);
+      except
+        Log('SNNU: could not refresh shortcut icon ' + Path + ': ' + GetExceptionMessage);
+      end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
+procedure RefreshShellIcons;
+begin
+  RefreshLinksIn(ExpandConstant('{autodesktop}'));
+  RefreshLinksIn(ExpandConstant('{autoprograms}'));
+  RefreshLinksIn(ExpandConstant('{userappdata}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'));
+end;
 
 { 程序是否还在运行（托盘驻留时没有主窗口，只能靠单实例互斥量判断） }
 function RunningInstance: Boolean;
@@ -231,6 +286,60 @@ begin
   end;
 end;
 
+{ 覆盖升级时先删掉开始菜单里的旧快捷方式。
+  Inno 更新已存在的 .lnk 是走 IShellLink 的 IPersistFile::Save，如果 shell 或安全软件
+  正占着这个文件，会报「IPersistFile::Save 失败；错误码 0x80070005」。静默安装下这条
+  消息被 SUPPRESSMSGBOXES 吞掉，表现为快捷方式停在旧时间戳、内容却没更新。
+  先删再建走的是新建路径，不碰覆盖，就没有这个问题。 }
+procedure DeleteStaleShortcuts;
+var
+  Dirs: array[0..1] of String;
+  I: Integer;
+begin
+  Dirs[0] := ExpandConstant('{userprograms}');
+  Dirs[1] := ExpandConstant('{commonprograms}');
+  for I := 0 to 1 do
+  begin
+    if Dirs[I] = '' then Continue;
+    DeleteFile(AddBackslash(Dirs[I]) + '{#AppName}.lnk');
+    DeleteFile(AddBackslash(Dirs[I]) + '卸载 {#AppName}.lnk');
+  end;
+end;
+
+{ 快捷方式能否改写：安全软件 / shell 有时会把 .lnk 独占住，
+  这时 Inno 更新它走 IPersistFile::Save 会报 0x80070005「拒绝访问」并中断整个安装。
+  探测方式是独占打开一次；打不开就跳过创建，旧快捷方式仍指向同一个 exe，功能不受影响。 }
+function ShortcutWritable(Path: String): Boolean;
+var
+  S: TFileStream;
+begin
+  Result := True;
+  if not FileExists(Path) then Exit;
+  try
+    S := TFileStream.Create(Path, fmOpenReadWrite or fmShareDenyNone);
+    S.Free;
+  except
+    Result := False;
+    Log('SNNU: 快捷方式被占用，跳过重建 ' + Path);
+  end;
+end;
+
+function CanCreateStartMenuIcon: Boolean;
+begin
+  Result := ShortcutWritable(ExpandConstant('{autoprograms}\{#AppName}.lnk'));
+end;
+
+function CanCreateUninstallIcon: Boolean;
+begin
+  Result := ShortcutWritable(ExpandConstant('{autoprograms}\卸载 {#AppName}.lnk'));
+end;
+
+function CanCreateDesktopIcon: Boolean;
+begin
+  Result := (HadDesktopIcon or WizardIsTaskSelected('desktopicon')) and
+    ShortcutWritable(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
+end;
+
 { 覆盖升级时把开机自启改指到安装目录：
   旧版本可能是便携版（自启写的是别的路径），不改的话升级完还在启动旧程序。 }
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -240,12 +349,20 @@ var
 begin
   if CurStep = ssInstall then
   begin
-    DeleteStaleFiles(ExpandConstant('{app}'));
-    CleanupStaleDirs;
+    HadDesktopIcon := FileExists(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
+    if HadDesktopIcon then DeleteFile(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
+    { 仅当目标目录里已有旧版安装时才清理残留文件与目录，避免误选已有目录时误删用户的其他文件 }
+    if FileExists(ExpandConstant('{app}\{#AppExe}')) then
+    begin
+      DeleteStaleFiles(ExpandConstant('{app}'));
+      CleanupStaleDirs;
+    end;
+    DeleteStaleShortcuts;
     Exit;
   end;
 
   if CurStep <> ssPostInstall then Exit;
+  RefreshShellIcons;
   if not RegQueryStringValue(HKCU, RunKey, RunValue, OldValue) then Exit;
   if OldValue = '' then Exit;
 
@@ -254,3 +371,4 @@ begin
 
   RegWriteStringValue(HKCU, RunKey, RunValue, '"' + InstallExe + '" --tray');
 end;
+

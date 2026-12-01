@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -14,6 +15,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Dispatching;
 using Windows.Storage.Streams;
+using Windows.ApplicationModel.DataTransfer;
 using SNNUAutoLogin.Services;
 using Windows.Graphics;
 using Windows.UI;
@@ -28,11 +30,18 @@ public sealed partial class MainWindow : Window
 {
     private const int MaxLogLines = 40;
 
+    /// <summary>运行日志里最多留几条「事件」（原始日志另有上限）。</summary>
+    private const int MaxEvents = 12;
+
     private readonly AppRuntime _rt;
     private readonly ThemeColors _theme;
     private readonly ObservableCollection<LogEntry> Logs = new();
+    private readonly ObservableCollection<LogEntry> RawLogs = new();
+    private readonly ObservableCollection<UiLog> Events = new();
+    private readonly List<UiLog> _eventSource = new(MaxEvents + 2);
     private readonly Queue<LogEntry> _pendingLogs = new();
     private DispatcherQueueTimer? _logFlush;
+    private DispatcherQueueTimer? _uiClock;
 
     private AppWindow? _appWindow;
     private WindowCloseHook? _closeHook;
@@ -40,7 +49,21 @@ public sealed partial class MainWindow : Window
     private bool _uiReady;
     private bool _uiBuilt;
     private bool _hiddenToTray;
+    private bool _windowClosed;
+    private bool _closeQueued;
+    private bool _displayLayoutQueued;
+    private bool _manualConnecting;
+    private bool _rawLogRefreshQueued;
+    private Operator? _requestedOperator;
+    private Task? _deviceRefreshTask;
+    private bool _deviceRefreshAgain;
     private bool _startHidden;
+    private bool _settingsOpen;
+    private bool _syncing;
+    private bool _guardStatusSeen;
+    private string _titleBarRegion = "unset";
+    private double _titleBarInset = 146;
+    private string _titleBarInsetText = "unset";
     private bool _logScrollQueued;
     private bool _legacyDismissed;
     private bool _legacyCleaning;
@@ -51,10 +74,6 @@ public sealed partial class MainWindow : Window
     private const int MinIntervalSeconds = 4;
     private const int MaxIntervalSeconds = 120;
 
-    /// <summary>「关于」卡片里的两个链接。</summary>
-    private const string RepoUrl = "https://github.com/mzh2077/SNNUAutoLogin-GUI";
-    private const string IssueUrl = "https://github.com/mzh2077/SNNUAutoLogin-GUI/issues/new";
-
     public MainWindow(AppRuntime runtime)
     {
         _rt = runtime;
@@ -62,7 +81,7 @@ public sealed partial class MainWindow : Window
 
         BuildUi();
 
-        Title = "陕师大校园网自动登录";
+        Title = "SNNU 校园网助手";
         ConfigureWindow();
 
         _saveTimer.Tick += (_, _) =>
@@ -75,6 +94,7 @@ public sealed partial class MainWindow : Window
         _rt.StateChanged += OnRuntimeState;
         _rt.Coordinator.CaptchaChanged += OnCaptchaChanged;
         _rt.Logged += OnRuntimeLog;
+        _rt.RawLogged += OnRuntimeRawLog;
         _rt.UpdateAvailable += ShowUpdateLink;
         _rt.SettingsChanged += OnRuntimeSettings;
         _rt.LegacyHostsChanged += OnLegacyHostsChanged;
@@ -94,6 +114,10 @@ public sealed partial class MainWindow : Window
         var appWindow = AppWindow.GetFromWindowId(id);
         _appWindow = appWindow;
 
+        // ApplicationIcon sets the executable resource; WinUI's HWND needs its own icon.
+        try { appWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico")); }
+        catch (Exception ex) { _rt.AddLog("窗口图标加载失败：" + ex.Message); }
+
         try
         {
             SystemBackdrop = new MicaBackdrop();
@@ -104,13 +128,20 @@ public sealed partial class MainWindow : Window
         }
 
         appWindow.Changed += OnAppWindowChanged;
-        _closeHook = new WindowCloseHook(hwnd) { InterceptClose = OnCloseRequested };
+        _closeHook = new WindowCloseHook(hwnd)
+        {
+            InterceptClose = OnCloseRequested,
+            DisplayChanged = QueueDisplayLayoutRefresh
+        };
+        InitializeEdgeDock(hwnd);
 
         double scale = GetDpiForWindow(hwnd) / 96.0;
         if (scale <= 0) scale = 1.0;
 
-        int targetW = (int)(1040 * scale);
-        int targetH = (int)(840 * scale);
+        int targetW = (int)(520 * scale);
+
+        // 左侧 48 紧凑栏 + 内容最宽 640：520 宽时内容占满，拉宽到 700 以上才开始留白。
+        int targetH = (int)(680 * scale);
 
         var area = DisplayArea.GetFromWindowId(id, DisplayAreaFallback.Primary);
         var work = area.WorkArea;
@@ -126,10 +157,57 @@ public sealed partial class MainWindow : Window
         {
             try
             {
-                presenter.PreferredMinimumWidth = (int)(900 * scale);
-                presenter.PreferredMinimumHeight = (int)(620 * scale);            }
+                presenter.PreferredMinimumWidth = Math.Min(work.Width, (int)(420 * scale));
+                presenter.PreferredMinimumHeight = Math.Min(work.Height, (int)(560 * scale));
+            }
             catch { }
         }
+    }
+
+    private void QueueDisplayLayoutRefresh()
+    {
+        if (_windowClosed || _rt.Exiting || _displayLayoutQueued) return;
+        _displayLayoutQueued = true;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            _displayLayoutQueued = false;
+            RefreshDisplayLayout();
+        })) _displayLayoutQueued = false;
+    }
+
+    private void RefreshDisplayLayout(DockRect? workOverride = null)
+    {
+        if (_windowClosed || _rt.Exiting || _appWindow is null) return;
+        try
+        {
+            var area = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+            var work = workOverride ?? new DockRect(area.X, area.Y, area.Width, area.Height);
+            double scale = Math.Max(96, GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this))) / 96.0;
+            _rt.AddDiagnostic($"DISPLAY scale={scale:F2} work={work} position={_appWindow.Position} size={_appWindow.Size}");
+            if (_appWindow.Presenter is OverlappedPresenter presenter)
+            {
+                presenter.PreferredMinimumWidth = Math.Min(work.Width, (int)(420 * scale));
+                presenter.PreferredMinimumHeight = Math.Min(work.Height, (int)(560 * scale));
+                if (presenter.State == OverlappedPresenterState.Restored)
+                {
+                    var position = _appWindow.Position;
+                    var size = _appWindow.Size;
+                    var current = new DockRect(position.X, position.Y, size.Width, size.Height);
+                    var fitted = EdgeDockGeometry.Fit(current, work);
+                    if (fitted.Width != current.Width || fitted.Height != current.Height)
+                        _appWindow.Resize(new SizeInt32(fitted.Width, fitted.Height));
+                    if (fitted.X != current.X || fitted.Y != current.Y)
+                        _appWindow.Move(new PointInt32(fitted.X, fitted.Y));
+                }
+            }
+            if (!_uiBuilt) return;
+            _titleBarInset = double.NaN;
+            ApplyTitleBarMetrics();
+            UpdateTitleBarInset();
+            UpdateTitleBarInteractiveRegion();
+            UpdateSettingsInputLayout();
+        }
+        catch (Exception ex) { _rt.AddLog("显示布局更新失败：" + ex.Message); }
     }
 
     /// <summary>自定义标题栏。内容树重建后必须重新挂一次（元素实例已换）。</summary>
@@ -140,20 +218,319 @@ public sealed partial class MainWindow : Window
             ExtendsContentIntoTitleBar = true;
             AppTitleBar.Background = new SolidColorBrush(Colors.Transparent);
             SetTitleBar(AppTitleBar);
+            ApplyTitleBarMetrics();
         }
         catch { }
+
+        // 右侧留白必须问系统要：caption 按钮宽度随 DPI 变化，写死 146 在 150%/200% 下会错位
+        UpdateTitleBarInset();
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            ApplyTitleBarMetrics();
+            UpdateTitleBarInset();
+            UpdateTitleBarInteractiveRegion();
+        });
+    }
+
+    private bool _heightOptionTried;
+
+    /// <summary>
+    /// 标题栏行高跟着系统给的真实标题栏高度走。
+    ///
+    /// 用 Standard：32 逻辑像素，系统的 caption 按钮也是 46×32 贴右沿排，
+    /// 行高与按钮同高同中线，不需要再靠 ±3 像素的偏移去凑。
+    /// （Tall 会把三枚按钮拉到 41 逻辑像素高，与 Fluent 的 32 规格不符。）
+    /// </summary>
+    private void ApplyTitleBarMetrics()
+    {
+        if (_appWindow is null || TitleBarRow is null) return;
+
+        if (!_heightOptionTried)
+        {
+            _heightOptionTried = true;
+            try
+            {
+                var tb = _appWindow.TitleBar;
+                tb.PreferredHeightOption = TitleBarHeightOption.Standard;
+                Trace($"标题栏高度：opt={tb.PreferredHeightOption} 物理高={tb.Height} " +
+                      $"inset={tb.RightInset}");
+            }
+            catch (Exception ex) { Trace("Standard 设置失败：" + ex.Message); }
+        }
+
+        // ⚠ TitleBar.Height 与 RightInset 一样是【物理像素】，XAML 用逻辑像素。
+        // 不除 DPI 的话 175% 下会把 72 当成 72 逻辑像素，齿轮比系统按钮低一截。
+        double h;
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            double scale = GetDpiForWindow(hwnd) / 96.0;
+            if (scale <= 0) scale = 1.0;
+
+            double px = _appWindow.TitleBar.Height;
+            h = px > 0 ? px / scale : 32;
+            if (h < 20 || h > 120) h = 32;
+        }
+        catch { h = 32; }
+
+        if (Math.Abs(TitleBarRow.Height.Value - h) > 0.5)
+            TitleBarRow.Height = new GridLength(h);
+    }
+
+    /// <summary>
+    /// 把标题栏右侧让给系统的三枚按钮。
+    ///
+    /// RightInset 是物理像素，除以 DPI 就是客户区里那一栏的宽度——caption 按钮
+    /// 本来就贴着客户区右沿排，不用再补窗口边框（补了齿轮会压到最小化身上）。
+    /// 齿轮自己的宽度也按 caption 按钮的真实宽度算，跟它们一样宽才对得上。
+    /// </summary>
+    private void UpdateTitleBarInset()
+    {
+        if (_appWindow is null || AppTitleBar is null) return;
+
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            double scale = GetDpiForWindow(hwnd) / 96.0;
+            if (scale <= 0) scale = 1.0;
+
+            int insetPx = _appWindow.TitleBar.RightInset;
+            double inset = insetPx > 0 ? insetPx / scale : 138.0;
+            if (inset <= 0 || inset > 400) inset = 138.0;
+
+            if (Math.Abs(inset - _titleBarInset) < 0.5) return;
+
+            _titleBarInset = inset;
+            _titleBarInsetText =
+                $"raw={insetPx} scale={scale:F2} logical={inset:F1} " +
+                $"tbH={_appWindow.TitleBar.Height} opt={_appWindow.TitleBar.PreferredHeightOption}";
+            AppTitleBar.Margin = new Thickness(0, 0, inset, 0);
+        }
+        catch (Exception ex)
+        {
+            _titleBarRegion = "inset-err:" + ex.GetType().Name;
+        }
+    }
+
+    /// <summary>
+    /// 标题栏上已经没有自定义按钮了（设置入口收到左侧导航里），
+    /// 这里只需保证直通区域是空的，整条标题栏都归系统拖动。
+    /// </summary>
+    private void UpdateTitleBarInteractiveRegion()
+    {
+        if (_appWindow is null) return;
+
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            var id = Win32Interop.GetWindowIdFromWindow(hwnd);
+            InputNonClientPointerSource.GetForWindowId(id)
+                .SetRegionRects(NonClientRegionKind.Passthrough, Array.Empty<RectInt32>());
+            _titleBarRegion = "none";
+        }
+        catch (Exception ex)
+        {
+            _titleBarRegion = "err:" + ex.GetType().Name;
+        }
+    }
+
+    // ────────────────────────── 页面导航（NavigationView） ──────────────────────────
+
+    private enum NavPage
+    {
+        Home,
+        Settings,
+        Advanced,
+        About
+    }
+
+    private NavPage _page = NavPage.Home;
+    private bool _navSyncing;
+
+    /// <summary>只切可见性，不动动画。重建内容树后恢复停留页面也走这里。</summary>
+    private void ApplyPageVisibility(NavPage page)
+    {
+        if (!_uiBuilt) return;
+
+        HomePage.Visibility = page == NavPage.Home ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPage.Visibility = page == NavPage.Settings ? Visibility.Visible : Visibility.Collapsed;
+        AdvancedPage.Visibility = page == NavPage.Advanced ? Visibility.Visible : Visibility.Collapsed;
+        AboutPage.Visibility = page == NavPage.About ? Visibility.Visible : Visibility.Collapsed;
+
+        _page = page;
+        _settingsOpen = page != NavPage.Home;
+
+        SyncNavSelection(page);
+
+        // 隐藏页里的开关还没量过尺寸，切过来之后补量几拍（模板铺开有先后）
+        ScheduleFitToggles();
+
+        if (page == NavPage.Settings) UpdateSettingsInputLayout();
+
+        // 齿轮显隐变了，标题栏的直通区域要跟着重报
+        DispatcherQueue.TryEnqueue(UpdateTitleBarInteractiveRegion);
+    }
+
+    private void ScheduleFitToggles()
+    {
+        FitToggleWidths();
+        DispatcherQueue.TryEnqueue(FitToggleWidths);
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, FitToggleWidths);
+    }
+
+    // ────────────────────────── 设置页输入卡自适应 ──────────────────────────
+
+    private bool? _inputsStacked;
+
+    /// <summary>
+    /// 学号 / 密码 / 出口运营商三张卡：窗口够宽时输入框与标题同一行、固定 240 靠右；
+    /// 窗口窄于 440 逻辑像素才换到标题下方并铺满。
+    ///
+    /// 用 Root 的实际宽度判断（含左侧导航栏），是因为 520 宽时卡片内宽只有 426，
+    /// 按卡片宽度卡 440 会让默认窗口也换行。
+    /// </summary>
+    private void UpdateSettingsInputLayout()
+    {
+        if (!_uiBuilt) return;
+
+        double width = Root.ActualWidth;
+        if (width <= 0) return;
+
+        bool stacked = width < 440;
+        if (_inputsStacked == stacked) return;
+        _inputsStacked = stacked;
+
+        ApplyInputRow(AccountIcon, AccountBox, AccountColumn, stacked);
+        ApplyInputRow(PwdIcon, PasswordInputHost, PasswordColumn, stacked);
+        ApplyInputRow(OperatorIcon, DefaultOperatorBox, OperatorColumn, stacked);
+        ApplyInputRow(ProbeInternalIcon, DeviceGuardProbeTargetBox, ProbeInternalColumn, stacked);
+        ApplyInputRow(ProbeExternalIcon, DeviceGuardExternalProbeTargetBox, ProbeExternalColumn, stacked);
+    }
+
+    private static void ApplyInputRow(FontIcon icon, FrameworkElement input, ColumnDefinition column, bool stacked)
+    {
+        Grid.SetRow(input, stacked ? 1 : 0);
+        Grid.SetColumn(input, stacked ? 1 : 2);
+        Grid.SetColumnSpan(input, stacked ? 2 : 1);
+        input.Width = stacked ? double.NaN : 240;
+        input.MaxWidth = stacked ? double.PositiveInfinity : 240;
+        input.HorizontalAlignment = stacked ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        input.Margin = stacked ? new Thickness(0, 8, 0, 0) : new Thickness(0);
+
+        // 图标始终跟标题那一行对齐；换行后控件在下一行，图标不跟着往下沉
+        Grid.SetRowSpan(icon, 1);
+        column.Width = new GridLength(stacked ? 0 : 240);
+    }
+
+    /// <summary>代码里跳页时把左栏选中项拉回来，别让导航和内容对不上。</summary>
+    private void SyncNavSelection(NavPage page)
+    {
+        var item = page switch
+        {
+            NavPage.Settings => NavSettings,
+            NavPage.Advanced => NavAdvanced,
+            NavPage.About => NavAbout,
+            _ => NavHome
+        };
+
+        if (ReferenceEquals(Nav.SelectedItem, item)) return;
+
+        _navSyncing = true;
+        try { Nav.SelectedItem = item; } catch { }
+        _navSyncing = false;
+    }
+
+    private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (!_uiBuilt || _navSyncing) return;
+
+        var tag = (args.SelectedItemContainer as NavigationViewItem)?.Tag as string;
+        var page = tag switch
+        {
+            "settings" => NavPage.Settings,
+            "advanced" => NavPage.Advanced,
+            "about" => NavPage.About,
+            _ => NavPage.Home
+        };
+
+        Navigate(page);
+    }
+
+    /// <summary>整页切换。内容多的页给它一段和首帧一致的入场。</summary>
+    private void Navigate(NavPage page, bool animate = true)
+    {
+        if (!_uiBuilt) return;
+
+        bool changed = _page != page;
+        ApplyPageVisibility(page);
+
+        if (!animate || !changed) return;
+
+        switch (page)
+        {
+            case NavPage.Settings:
+                SettingsPage.ChangeView(null, 0, null, true);
+                Reenter(AccountCard, 0);
+                Reenter(BehaviorCard, 30);
+                break;
+
+            case NavPage.Advanced:
+                AdvancedPage.ChangeView(null, 0, null, true);
+                Reenter(IntervalCard, 0);
+                Reenter(DeviceGuardCard, 30);
+                Reenter(RulesCard, 45);
+                break;
+
+            case NavPage.About:
+                AboutPage.ChangeView(null, 0, null, true);
+                Reenter(AboutCard, 0);
+                break;
+
+            default:
+                HomePage.ChangeView(null, 0, null, true);
+                Reenter(StatusCard, 0);
+                Reenter(DeviceCard, 30);
+                Reenter(LogCard, 45);
+                break;
+        }
+
+    }
+
+    /// <summary>自检代码仍在用这个入口：true 去设置页，false 回主页。</summary>
+    private void ShowSettingsPage(bool settings, bool animate = true) =>
+        Navigate(settings ? NavPage.Settings : NavPage.Home, animate);
+
+    /// <summary>
+    /// FallIn 只补位移不补透明度（FadeTo 的起点取当前值，已经是 1 就没淡入），
+    /// 所以换页时先把透明度清零。
+    /// </summary>
+    private static void Reenter(FrameworkElement el, int delayMs)
+    {
+        if (el is null) return;
+        el.Opacity = 0;
+        Fx.FallIn(el, delayMs, 12, Fx.SlowMs);
+    }
+
+    /// <summary>标题栏首次布局完成（以及每次改尺寸、换显示器改 DPI）时，按钮才量得到实际宽高。</summary>
+    private void OnTitleBarSized(object sender, SizeChangedEventArgs e)
+    {
+        UpdateTitleBarInset();
+        UpdateTitleBarInteractiveRegion();
     }
 
     /// <summary>窗口最小化：延迟一拍归还工作集，避免打断最小化过渡动画。</summary>
     private async void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
+        // 齿轮的点击区按客户区坐标算，窗口一改尺寸就得重报
+        if (args.DidSizeChange) DispatcherQueue.TryEnqueue(UpdateTitleBarInteractiveRegion);
+
         if (!args.DidPresenterChange) return;
         if (sender.Presenter is not OverlappedPresenter presenter) return;
         if (presenter.State != OverlappedPresenterState.Minimized) return;
 
         await Task.Delay(1200);
-        if (!_uiBuilt) return;
-        if (presenter.State == OverlappedPresenterState.Minimized)
+        if (!_uiBuilt || _windowClosed) return;
+        if (sender.Presenter is OverlappedPresenter current && current.State == OverlappedPresenterState.Minimized)
             MemoryOptimizer.Trim(force: true);
     }
 
@@ -189,6 +566,10 @@ public sealed partial class MainWindow : Window
     {
         if (_uiBuilt) return;
 
+        // These values describe the previous controls, not the new XAML tree.
+        _inputsStacked = null;
+        _titleBarInset = double.NaN;
+
         // 生成的 InitializeComponent() 带 _contentLoaded 守卫，第二次调用会直接返回。
         // 想重建整棵树必须先把这个标志复位，否则所有控件字段都会是 null。
         _contentLoaded = false;
@@ -197,7 +578,8 @@ public sealed partial class MainWindow : Window
         ApplyTitleBar();
         ApplyCommandLineOverrides();
 
-        LogList.ItemsSource = Logs;
+        LogList.ItemsSource = RawLogs;
+        LogEvents.ItemsSource = Events;
         ShowVersion();
         ShowUpdateLink();
 
@@ -207,12 +589,11 @@ public sealed partial class MainWindow : Window
         LoadSettingsToUi();
         FillLogsFromRuntime();
         WireEvents();
-        FillDevicePorts();
         OnDeviceListChanged();
 
         // 在线设备默认就加载：进窗口就看到当前在线几台，不用再点一次刷新。
         // 放在这里而不是构造函数里，是为了让「加载中」的状态能正常显示出来。
-        _ = RefreshDevicesAsync();
+        if (!_rt.IsUiTest) _ = RefreshDevicesAsync();
 
         ApplyThemeColors();
         ApplyState(_rt.State, _rt.LastResult, animate: false);
@@ -220,8 +601,19 @@ public sealed partial class MainWindow : Window
         // 重建窗口时验证码可能已经在了（从托盘召回的情形）
         _ = SyncCaptchaAsync();
 
+        // 时长与倒计时每秒走一格；窗口拆掉时随 _uiBuilt 一起停
+        StartUiClock();
+
+        // XAML 重建后默认停在首页，把离开前那一页补回来
+        ApplyPageVisibility(_page);
+
+        // 开关的轨道宽度要等模板铺开才量得到，先量一次，再补一拍
         FitToggleWidths();
         DispatcherQueue.TryEnqueue(FitToggleWidths);
+
+        // 首帧把焦点停在根上：否则框架会把焦点丢给第一个可聚焦按钮（「立即连接」），
+        // 打开窗口就顶着一圈焦点框，像是被人点过一样。
+        try { Root.Focus(FocusState.Programmatic); } catch { }
     }
 
     /// <summary>
@@ -233,14 +625,22 @@ public sealed partial class MainWindow : Window
         if (!_uiBuilt) return;
 
         PersistToStore();
-        ClearPublicIp();
         _uiBuilt = false;
+        _uiReady = false;
+        _shownDialog?.Hide();
+
+        // 文本控件跟着树一起没了，重建后要重新等后台推一次守卫状态
+        _guardStatusSeen = false;
 
         try { LogList.ItemsSource = null; } catch { }
+        try { LogEvents.ItemsSource = null; } catch { }
         Logs.Clear();
+        Events.Clear();
+        RawLogs.Clear();
         _pendingLogs.Clear();
         _logFlush?.Stop();
         _logFlush = null;
+        _uiClock?.Stop();
 
         Content = null;
         DropElementReferences();
@@ -272,30 +672,29 @@ public sealed partial class MainWindow : Window
         try
         {
             var v = typeof(MainWindow).Assembly.GetName().Version;
-            VersionText.Text = v is null ? "—" : $"{v.Major}.{v.Minor}.{v.Build}";
+            AboutVersionText.Text = v is null ? "版本 —" : $"版本 {v.Major}.{v.Minor}.{v.Build}";
         }
         catch { }
     }
 
-    /// <summary>
-    /// 关于卡片里的两个链接：源代码仓库与问题反馈。
-    /// 用系统默认浏览器打开，不自己实现一套 URL 协议。
-    /// </summary>
-    private void OpenExternal(string url)
+    /// <summary>按名字找模板里的子元素（自检用来量开关轨道、输入框内层）。</summary>
+    private static FrameworkElement? FindDescendant(DependencyObject root, string name)
     {
-        try
+        int n = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
         {
-            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is FrameworkElement fe && fe.Name == name) return fe;
+
+            var hit = FindDescendant(child, name);
+            if (hit is not null) return hit;
         }
-        catch
-        {
-            // 打开失败不该让程序崩掉，提示一下就好
-            _rt.AddLog($"打开链接失败：{url}");
-        }
+
+        return null;
     }
+
     /// <summary>把 x:Name 生成的控件字段全部置空，断开它们对已卸载树的强引用。</summary>
-    private void DropElementReferences()
-    {
+    private void DropElementReferences()    {
         var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         foreach (var f in GetType().GetFields(flags))
         {
@@ -308,35 +707,54 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// 首帧入场：和系统设置页一样，300ms、12px、每张卡错开 30ms。
-    /// 卡片多了不排队等，4 张以内刚好在 400ms 内全部到位。
+    /// 只给当前那一页的卡片做——隐藏页里的元素做动画既看不见又白费一次合成。
     /// </summary>
     private void PlayIntro()
     {
         if (!_uiBuilt) return;
 
-        Fx.FallIn(StatusCard, 0, 12, Fx.SlowMs);
-        Fx.FallIn(LogCard, 30, 12, Fx.SlowMs);
-        Fx.FallIn(DeviceGuardCard, 30, 12, Fx.SlowMs);
-        Fx.FallIn(RulesCard, 45, 12, Fx.SlowMs);
-        Fx.FallIn(AccountCard, 60, 12, Fx.SlowMs);
-        Fx.FallIn(BehaviorCard, 75, 12, Fx.SlowMs);
-        Fx.FallIn(AboutCard, 90, 12, Fx.SlowMs);
+        // 从托盘召回时可能停在别的页，XAML 重建后默认是首页，这里补回来
+        ApplyPageVisibility(_page);
+
+        switch (_page)
+        {
+            case NavPage.Settings:
+                Reenter(AccountCard, 0);
+                Reenter(BehaviorCard, 30);
+                break;
+
+            case NavPage.Advanced:
+                Reenter(IntervalCard, 0);
+                Reenter(DeviceGuardCard, 30);
+                Reenter(RulesCard, 45);
+                break;
+
+            case NavPage.About:
+                Reenter(AboutCard, 0);
+                break;
+
+            default:
+                Reenter(StatusCard, 0);
+                Reenter(DeviceCard, 30);
+                Reenter(LogCard, 45);
+                break;
+        }
     }
 
     /// <summary>从托盘召回：内容树在就只显示，不在就重建后再显示。</summary>
     public void RestoreFromTray()
     {
+        _edgeDock?.Reveal();
         _hiddenToTray = false;
 
         BuildUi();
 
         try { _appWindow?.Show(); } catch { }
         Activate();
+        RefreshDisplayLayout();
 
         try { SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)); } catch { }
 
-        FitToggleWidths();
-        DispatcherQueue.TryEnqueue(FitToggleWidths);
         PlayIntro();
 
         RunStartupHooks();
@@ -345,6 +763,7 @@ public sealed partial class MainWindow : Window
     private void HideToTray()
     {
         if (_rt.Tray?.IsVisible != true) return;
+        _edgeDock?.Reveal();
 
         _hiddenToTray = true;
         _saveTimer.Stop();
@@ -361,22 +780,28 @@ public sealed partial class MainWindow : Window
         Trace($"close-requested exiting={_rt.Exiting} tray={(_rt.Store.Settings.MinimizeToTray ? 1 : 0)}");
 
         if (_rt.Exiting) return !_rt.ShutdownComplete;
-        if (_rt.Store.Settings.MinimizeToTray && _rt.Tray?.IsVisible == true)
-            HideToTray();
-        else
-            _rt.Exit();
-        return true;
+        if (_closeQueued) return true;
+        // Unload XAML after the native close/display/DPI message stack has unwound.
+        _closeQueued = true;
+        bool queued = DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                if (_windowClosed || _rt.Exiting) return;
+                if (_rt.Store.Settings.MinimizeToTray && _rt.Tray?.IsVisible == true) HideToTray();
+                else _rt.Exit();
+            }
+            catch (Exception ex) { _rt.AddLog("关闭窗口失败：" + ex.Message); }
+            finally { _closeQueued = false; }
+        });
+        if (!queued) _closeQueued = false;
+        return queued;
     }
 
     internal static void Trace(string msg)
     {
-        try
-        {
-            System.IO.File.AppendAllText(
-                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "snnu_trace.txt"),
-                $"[{DateTime.Now:HH:mm:ss.fff}] {msg}\n");
-        }
-        catch { }
+        if (AppRuntime.Current is { } runtime) runtime.AddDiagnostic("WINDOW " + msg);
+        else AppRuntime.TraceLine(msg);
     }
 
     internal static string Mem()
@@ -406,49 +831,92 @@ public sealed partial class MainWindow : Window
         try
         {
             _theme.Refresh(Root.ActualTheme == ElementTheme.Dark);
-            TitleIcon.Foreground = BrushCache.Get(_theme.Accent);
             RepaintState(_lastState);
         }
         catch { }
     }
 
+    /// <summary>
+    /// 界面上显示的这一个状态：标题、一句人话、图标、颜色、是否转圈。
+    /// 全程序只有这里能产出状态文案 —— 设备读取失败、日志里的告警都不参与，
+    /// 否则就会出现「顶部已连接、下面说连不上」这种自相矛盾。
+    /// </summary>
+    private readonly record struct StateView(string Title, string Subtitle, string Glyph, Color Color, bool Busy)
+    {
+        public bool Online => Title == "已连接";
+    }
+
+    /// <summary>把巡检状态 + 门户可达性折算成唯一可信的界面状态。</summary>
+    private StateView DescribeState(ConnState state, LoginResult? result)
+    {
+        bool portalDown = _rt.PortalDown;
+
+        switch (state)
+        {
+            case ConnState.Online:
+                string rhythm = _rt.Store.Settings.AutoReconnect
+                    ? "校园网正常，正在自动保持在线"
+                    : "校园网正常";
+                return new StateView("已连接", rhythm, "\uE73E", _theme.Success, false);
+
+            case ConnState.Connecting:
+                return new StateView("正在认证", "正在向认证服务器提交账号信息…", "\uE895", _theme.Accent, true);
+
+            case ConnState.Checking:
+                return new StateView("正在检测", "正在确认当前网络是否已经认证", "\uE72C", _theme.Accent, true);
+
+            case ConnState.CaptchaRequired:
+                return new StateView("正在认证", "需要输入图片验证码才能继续", "\uE8D7", _theme.Caution, false);
+
+            case ConnState.Offline when portalDown:
+                return new StateView("未接入校园网", "请先连接校园 Wi-Fi 或网线", "\uE774", _theme.Neutral, false);
+
+            case ConnState.Offline:
+                return new StateView("未连接", "点下面的按钮登录校园网", "\uE7BA", _theme.Caution, false);
+
+            case ConnState.Failed when portalDown:
+                return new StateView("未接入校园网", "请先连接校园 Wi-Fi 或网线", "\uE774", _theme.Neutral, false);
+
+            case ConnState.Failed:
+                string why = result?.Message is { Length: > 0 } m && m != "未认证"
+                    ? m
+                    : "账号或密码可能不对";
+                return new StateView("认证失败", why, "\uE783", _theme.Critical, false);
+
+            default:
+                return new StateView("准备就绪", "正在读取本机状态…", "\uE7E8", _theme.Neutral, false);
+        }
+    }
+
     /// <summary>把当前状态对应的图标/圆底/进度环重新上色（复用画刷，避免每轮巡检都分配）。</summary>
     private void RepaintState(ConnState state)
     {
-        var (glyph, busy, color) = state switch
-        {
-            ConnState.Online => ("\uE73E", false, _theme.Success),
-            ConnState.Connecting => ("\uE895", true, _theme.Accent),
-            ConnState.Offline => ("\uE7BA", false, _theme.Caution),
-            ConnState.Failed => ("\uE783", false, _theme.Critical),
-            ConnState.CaptchaRequired => ("\uE8D7", false, _theme.Caution),
-            ConnState.Checking => ("\uE72C", true, _theme.Neutral),
-            _ => ("\uE7E8", false, _theme.Neutral)
-        };
+        var view = DescribeState(state, _rt.LastResult);
+        var brush = BrushCache.Get(view.Color);
 
-        var brush = BrushCache.Get(color);
-        bool glyphChanged = StateIcon.Glyph != glyph;
+        bool glyphChanged = StateIcon.Glyph != view.Glyph;
 
         StateIcon.Foreground = brush;
-        StateIcon.Glyph = glyph;
+        StateIcon.Glyph = view.Glyph;
         BusyRing.Foreground = brush;
 
         // 忙碌时只留系统进度环，圆底收起来 —— 一个实心淡色圆盘垫在环后面更像"压了个饼"
-        double haloAlpha = state == ConnState.Online ? 0.14 : 0.10;
-        HaloRing.Fill = BrushCache.Get(ThemeColors.WithAlpha(color, haloAlpha));
-        HaloRing.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        HaloRing.Fill = BrushCache.Get(ThemeColors.WithAlpha(view.Color, view.Online ? 0.14 : 0.10));
+        HaloRing.Visibility = view.Busy ? Visibility.Collapsed : Visibility.Visible;
 
-        BusyRing.IsActive = busy;
-        BusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        StateIcon.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        BusyRing.IsActive = view.Busy;
+        BusyRing.Visibility = view.Busy ? Visibility.Visible : Visibility.Collapsed;
+        StateIcon.Visibility = view.Busy ? Visibility.Collapsed : Visibility.Visible;
 
         // 图标切换时弹一下，比硬换字形更容易被眼睛接住
-        if (glyphChanged && !busy) Fx.Pop(StateIcon, 0.9f, 280);
+        if (glyphChanged && !view.Busy) Fx.Pop(StateIcon, 0.9f, 280);
     }
 
     private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
     {
+        _windowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         if (args.WindowActivationState == WindowActivationState.Deactivated) return;
+        _edgeDock?.Reveal();
 
         if (_startHidden)
         {
@@ -460,6 +928,9 @@ public sealed partial class MainWindow : Window
         // 窗口被激活说明用户可能刚换了网：重新判一次接入方式，规则卡片要跟上
         _rt.Access.Invalidate();
         RefreshRulesUi();
+
+        // 首帧布局这时才算完，齿轮才量得到实际宽高
+        UpdateTitleBarInteractiveRegion();
     }
 
     // ────────────────────────── 初始化 ──────────────────────────
@@ -484,13 +955,25 @@ public sealed partial class MainWindow : Window
 
         AccountBox.Text = s.Account;
         PwdBox.Password = _rt.Store.LoadPassword();
+        int operatorIndex = Array.IndexOf(new[] { Operator.Campus, Operator.Mobile, Operator.Unicom, Operator.Telecom }, s.Operator);
+        if (operatorIndex < 0) operatorIndex = 1;
+        DefaultOperatorBox.SelectedIndex = operatorIndex;
+        QuickOperatorBox.SelectedIndex = operatorIndex;
+        int hours = Math.Clamp(s.ReauthenticateIntervalHours, 0, 8760);
+        ReauthenticateSwitch.IsOn = hours > 0;
+        ReauthenticateUnitBox.SelectedIndex = hours > 0 && hours % 24 == 0 ? 1 : 0;
+        ReauthenticateValueBox.Value = hours == 0 ? 24 : ReauthenticateUnitBox.SelectedIndex == 1 ? hours / 24 : hours;
+        UpdateReauthenticateControls();
         AutoStartSwitch.IsOn = s.AutoStart && StartupManager.IsEnabled();
+        QuickAutoStartSwitch.IsOn = AutoStartSwitch.IsOn;
         AutoReconnectSwitch.IsOn = s.AutoReconnect;
+        QuickReconnectSwitch.IsOn = s.AutoReconnect;
         TraySwitch.IsOn = s.MinimizeToTray;
         LockKeepSwitch.IsOn = s.KeepAliveOnLock;
 
-        // 巡检时长：直接填数值，没有下拉索引这一层，也就不会再出现「填了 20 却被写回 8」
-        IntervalBox.Value = Math.Clamp(s.CheckIntervalSeconds, MinIntervalSeconds, MaxIntervalSeconds);
+        // 巡检间隔：Slider 的值就是唯一真值，钳到合法范围再落盘
+        IntervalSlider.Value = Math.Clamp(s.CheckIntervalSeconds, MinIntervalSeconds, MaxIntervalSeconds);
+        UpdateIntervalDesc();
 
         DeviceGuardSwitch.IsOn = s.DeviceGuardEnabled;
         DeviceGuardThresholdBox.Value = s.DeviceGuardThreshold;
@@ -499,45 +982,101 @@ public sealed partial class MainWindow : Window
         DeviceGuardTimeoutBox.Value = s.DeviceGuardProbeTimeoutSeconds;
         UpdateGuardUiEnabledState();
 
+        // 后台还没推过状态时，卡片底部的占位文案要跟开关一致：
+        // 开关明明开着，下面却写「未启用」，看着像坏了。
+        if (!_guardStatusSeen)
+            DeviceGuardStateText.Text = "尚未检测";
+
         SyncLegacyHostsBar();
         _uiReady = ready;
+
+        UpdateGuideCard();
+        SyncToggleLabels();
 
         RefreshRulesUi();
     }
 
-    /// <summary>守卫关闭时把下面三项置灰 —— 但已经填好的值要留着，别让人重填一遍。</summary>
+    private void UpdateIntervalDesc()
+    {
+        int seconds = (int)Math.Round(IntervalSlider.Value);
+        IntervalValueText.Text = $"{seconds} 秒";
+    }
+
+    /// <summary>开关的「开 / 关」文字放在轨道左边，跟 Windows 11 设置应用一致。</summary>
+    private void SyncToggleLabels()
+    {
+        if (!_uiBuilt) return;
+
+        AutoStartState.Text = AutoStartSwitch.IsOn ? "开" : "关";
+        QuickAutoStartState.Text = QuickAutoStartSwitch.IsOn ? "开" : "关";
+        AutoReconnectState.Text = AutoReconnectSwitch.IsOn ? "开" : "关";
+        QuickReconnectState.Text = QuickReconnectSwitch.IsOn ? "开" : "关";
+        LockKeepState.Text = LockKeepSwitch.IsOn ? "开" : "关";
+        TrayState.Text = TraySwitch.IsOn ? "开" : "关";
+        ReauthState.Text = ReauthenticateSwitch.IsOn ? "开" : "关";
+        GuardState.Text = DeviceGuardSwitch.IsOn ? "开" : "关";
+    }
+
+    /// <summary>
+    /// 系统 ToggleSwitch 模板为「开 / 关」文字预留了 154 的 MinWidth，该值由模板内部决定，
+    /// 页面级覆盖无效。控件宽度不改的话，轨道会贴在控件左边，右边缘空出一大截。
+    /// 这里读模板里轨道（OuterBorder）的实测宽度，把控件夹到刚好等于轨道。
+    /// </summary>
+    private void FitToggleWidths()
+    {
+        if (!_uiBuilt) return;
+
+        foreach (var toggle in new[]
+                 {
+                     AutoStartSwitch, QuickAutoStartSwitch,
+                     AutoReconnectSwitch, QuickReconnectSwitch,
+                     LockKeepSwitch, TraySwitch,
+                     ReauthenticateSwitch, DeviceGuardSwitch
+                 })
+        {
+            if (toggle is null) continue;
+
+            var track = FindDescendant(toggle, "OuterBorder");
+            if (track is { ActualWidth: > 1 })
+                toggle.Width = track.ActualWidth;
+        }
+    }
+
+    /// <summary>还没填学号时，主页顶部先给一张登录引导卡；填过就收起来。</summary>
+    private void UpdateGuideCard()
+    {
+        if (!_uiBuilt) return;
+
+        bool needSetup = string.IsNullOrWhiteSpace(AccountBox.Text);
+        GuideCard.Visibility = needSetup ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>守卫关闭时整段折叠，不留一排灰控件。值本身留着，重新打开不用重填。</summary>
     private void UpdateGuardUiEnabledState()
     {
         bool on = DeviceGuardSwitch.IsOn;
-        DeviceGuardThresholdBox.IsEnabled = on;
-        DeviceGuardProbeTargetBox.IsEnabled = on;
-        DeviceGuardExternalProbeTargetBox.IsEnabled = on;
-        DeviceGuardTimeoutBox.IsEnabled = on;
-        DeviceGuardProbeNowBtn.IsEnabled = on;
+        GuardRows.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        DeviceGuardCard.IsExpanded = on;
     }
 
     private void FillLogsFromRuntime()
     {
         Logs.Clear();
-        foreach (var e in _rt.LogSnapshot) Logs.Add(e);
+        Events.Clear();
+
+        foreach (var e in _rt.LogSnapshot)
+        {
+            Logs.Add(e);
+            RecordEvent(e);
+        }
 
         while (Logs.Count > MaxLogLines) Logs.RemoveAt(0);
+
+        UpdateLogBadge();
         ScrollLogToEnd();
     }
 
-    /// <summary>
-    /// 刷新「接入端口」的显示。
-    ///
-    /// 端口不是用户能选的 —— 门户按接入线路临时分配（访问门户根路径会回一段
-    /// JS 指向具体端口），所以这里只负责把当前实际用的端口显示出来。
-    /// </summary>
-    private void FillDevicePorts()
-    {
-        int port = _rt.Devices.Port;
-        DefaultPortText.Text = $"{port}";
-    }
-
-    // ────────────────────────── 设备数守卫 ──────────────────────────
+    // ────────────────────────── 同时在线设备监测 ──────────────────────────
 
     /// <summary>守卫状态变化（后台线程触发，切回 UI 线程刷新卡片）。</summary>
     private void OnGuardChanged(DeviceGuardStatus status)
@@ -546,26 +1085,38 @@ public sealed partial class MainWindow : Window
         {
             if (!_uiBuilt) return;
 
-            string state = status.State switch
-            {
-                DeviceGuardState.Disabled => "守卫未启用",
-                DeviceGuardState.Idle => "待检测",
-                DeviceGuardState.Probing => "正在检测出网连通性…",
-                DeviceGuardState.Disposing => "正在断开本机连接…",
-                DeviceGuardState.Reauthenticating => "正在重新认证…",
-                DeviceGuardState.Cooldown => "冷却中，稍后再检测",
-                DeviceGuardState.Stopped => "已停止自动处置，请检查网络或手动重新连接",
-                _ => "待检测"
-            };
+            _guardStatusSeen = true;
 
-            DeviceGuardStateText.Text = $"{state} · 在线设备 {status.DeviceCount} 台 · 阈值 {status.Threshold} · 统计端口 {status.StatisticPort}";
-
-            DeviceGuardLastText.Text = status.LastProbeAt is null
+            // 状态行只说「上次检测」这一件事，检测前不摆「在线 0 台」这种误导数字
+            DeviceGuardStateText.Text = status.LastProbeAt is null
                 ? "尚未检测"
-                : $"上次检测 {status.LastProbeAt:HH:mm:ss} · {(status.LastProbeOk == true ? "通过" : "失败")} · {status.LastMessage}";
+                : $"{status.LastProbeAt:HH:mm} · {(status.LastProbeOk == true ? "网络正常" : "网络不通")}";
+
+            SetGuardDetail(status.LastMessage);
 
             RefreshRulesUi();
         });
+    }
+
+    /// <summary>
+    /// 守卫的内部提示（“获取在线设备失败，本轮跳过（连接超时）”）不进界面，
+    /// 换成一句用户能看懂的话；其余状态原样放展开区最后一行。
+    /// </summary>
+    private void SetGuardDetail(string? raw)
+    {
+        if (!_uiBuilt) return;
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            DeviceGuardLastText.Text = "";
+            DeviceGuardLastText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        DeviceGuardLastText.Text = raw.Contains("获取在线设备失败", StringComparison.Ordinal)
+            ? "暂时无法获取设备信息，稍后会自动重试"
+            : raw;
+        DeviceGuardLastText.Visibility = Visibility.Visible;
     }
 
     /// <summary>「立即检测一次」：只探测，不处置。</summary>
@@ -573,67 +1124,89 @@ public sealed partial class MainWindow : Window
 
     private async Task ProbeNowAsync()
     {
+        if (!_uiBuilt) return;
+        var root = Root;
         DeviceGuardProbeNowBtn.IsEnabled = false;
-        DeviceGuardLastText.Text = "正在检测…";
+        DeviceGuardStateText.Text = "正在检测…";
+        SetGuardDetail(null);
 
         try
         {
             UpdateGuardProbeSettings();
             var result = await _rt.Guard.ProbeNowAsync();
-            DeviceGuardLastText.Text = result.Success
-                ? $"出网正常（{result.Detail}）"
-                : $"出网异常（{result.Detail}）";
+            if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
+            DeviceGuardStateText.Text = result.Success ? "网络正常" : "网络不通";
+            SetGuardDetail(result.Detail);
         }
         catch (Exception ex)
         {
-            DeviceGuardLastText.Text = $"检测失败：{ex.Message}";
+            if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
+            DeviceGuardStateText.Text = "检测失败";
+            SetGuardDetail(ex.Message);
         }
         finally
         {
-            UpdateGuardUiEnabledState();
+            if (_uiBuilt && ReferenceEquals(root, Root))
+            {
+                DeviceGuardProbeNowBtn.IsEnabled = true;
+                UpdateGuardUiEnabledState();
+            }
         }
     }
 
     // ────────────────────────── 连接规则 ──────────────────────────
 
+    private string? _displayedRuleId;
+
     /// <summary>刷新规则列表与「当前接入 / 生效规则」两行。</summary>
-    private void RefreshRulesUi()
+    private void RefreshRulesUi(bool onlyIfChanged = false)
     {
         if (!_uiBuilt) return;
 
-        var s = _rt.Store.Settings;
-        var access = _rt.Access.GetCurrent();
-        var profile = _rt.Profiles.Resolve(access);
-        bool waitingForSsid = access.Kind == NetworkAccessKind.Wireless
-            && !access.SsidReliable && ConnectionRuleSet.NeedsSsid(s.ConnectionRules);
-
-        RulesCurrentLinkText.Text = access.Kind switch
+        var rules = _rt.Store.Settings.ConnectionRules;
+        var profile = _rt.Profiles.Resolve(out var access);
+        var currentLink = access.Kind switch
         {
-            NetworkAccessKind.Wired => "当前接入：有线",
-            NetworkAccessKind.Wireless => access.SsidReliable && access.Ssid.Length > 0
-                ? $"当前接入：无线 · SSID『{access.Ssid}』"
-                : "当前接入：无线",
-            _ => "当前接入：未知"
+            NetworkAccessKind.Wired => "有线",
+            NetworkAccessKind.Wireless when access.SsidReliable => $"无线 · SSID『{access.Ssid}』",
+            NetworkAccessKind.Wireless => "无线",
+            _ => "未知"
         };
 
-        RulesActiveText.Text = waitingForSsid
-            ? "生效规则：等待后台确认 SSID"
-            : profile.IsDefault
-                ? $"未命中任何规则，使用默认账号（{s.Account} · 端口 {profile.Port}）"
-                : $"生效规则：账号 {profile.Account} · 端口 {profile.Port}";
+        var source = profile.Rule is { } rule ? DescribeRule(rule) : "默认账号";
+        var activeRule = $"当前使用：{source} · {OperatorName(profile.Operator)}";
+        if (access.Kind == NetworkAccessKind.Wireless && !access.SsidReliable && ConnectionRuleSet.NeedsSsid(rules))
+        {
+            var reason = access.SsidAccessDenied
+                ? "Windows 拒绝读取 SSID，请检查位置访问权限"
+                : "未能读取 SSID";
+            activeRule += $"（{reason}）";
+        }
+
+        // 端口这类技术细节挪到探测设置里，规则卡上只说人话
+        if (ProbePortText is { } port) port.Text = $"当前连接入口 {profile.Port}";
+
+        var ruleId = profile.Rule?.Id;
+        if (onlyIfChanged && _displayedRuleId == ruleId
+            && RulesCurrentLinkText.Text == currentLink && RulesActiveText.Text == activeRule)
+            return;
+
+        _displayedRuleId = ruleId;
+        RulesCurrentLinkText.Text = currentLink;
+        RulesActiveText.Text = activeRule;
 
         var items = new List<RuleItem>();
-        foreach (var r in ConnectionRuleSet.Sorted(s.ConnectionRules))
+        foreach (var r in ConnectionRuleSet.Sorted(rules))
         {
-            bool active = !waitingForSsid && !profile.IsDefault
-                && profile.Rule is not null
-                && string.Equals(profile.Rule.Id, r.Id, StringComparison.Ordinal);
-
+            bool active = string.Equals(ruleId, r.Id, StringComparison.Ordinal);
             items.Add(new RuleItem(r, active, _rt.Store.HasRulePassword(r.CredentialKey)));
         }
 
         RulesList.ItemsSource = items;
-        RulesEmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool hasRules = items.Count > 0;
+        RulesEmptyPanel.Visibility = hasRules ? Visibility.Collapsed : Visibility.Visible;
+        RulesListPanel.Visibility = hasRules ? Visibility.Visible : Visibility.Collapsed;
+        RulesFallbackHint.Visibility = hasRules ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>添加一条规则。</summary>
@@ -641,14 +1214,24 @@ public sealed partial class MainWindow : Window
 
     private async Task AddRuleAsync()
     {
-        var rule = await ShowRuleDialogAsync(null);
-        if (rule is null) return;
+        var dialogResult = await ShowRuleDialogAsync(null);
+        if (dialogResult is not { } added) return;
 
-        var rules = _rt.Store.Settings.ConnectionRules;
-        rules.Add(rule);
-        if (!SaveRules()) return;
+        var nextRules = new List<ConnectionRule>(_rt.Store.Settings.ConnectionRules) { added.Rule };
+        if (!string.IsNullOrEmpty(added.NewPassword)
+            && !_rt.Store.SaveRulePassword(added.Rule.CredentialKey, added.NewPassword))
+        {
+            _rt.AddLog("规则密码保存失败，请检查本地配置目录的写入权限");
+            return;
+        }
 
-        _rt.AddLog($"已添加连接规则：{DescribeRule(rule)}");
+        if (!SaveRules(nextRules))
+        {
+            _rt.Store.DeleteRulePassword(added.Rule.CredentialKey);
+            return;
+        }
+
+        _rt.AddLog($"已添加连接规则：{DescribeRule(added.Rule)}");
         RefreshRulesUi();
     }
 
@@ -659,17 +1242,35 @@ public sealed partial class MainWindow : Window
     {
         if (sender is not FrameworkElement fe || fe.Tag is not ConnectionRule target) return;
 
-        var edited = await ShowRuleDialogAsync(target);
-        if (edited is null) return;
+        var dialogResult = await ShowRuleDialogAsync(target);
+        if (dialogResult is not { } edited) return;
 
-        var rules = _rt.Store.Settings.ConnectionRules;
-        int index = rules.FindIndex(r => string.Equals(r.Id, target.Id, StringComparison.Ordinal));
+        var current = _rt.Store.Settings.ConnectionRules;
+        int index = current.FindIndex(r => string.Equals(r.Id, target.Id, StringComparison.Ordinal));
         if (index < 0) return;
 
-        rules[index] = edited;
-        if (!SaveRules()) return;
+        var nextRules = new List<ConnectionRule>(current);
+        nextRules[index] = edited.Rule;
 
-        _rt.AddLog($"已修改连接规则：{DescribeRule(edited)}");
+        string? previousPassword = null;
+        bool passwordChanged = !string.IsNullOrEmpty(edited.NewPassword);
+        if (passwordChanged)
+        {
+            previousPassword = _rt.Store.LoadRulePassword(edited.Rule.CredentialKey);
+            if (!_rt.Store.SaveRulePassword(edited.Rule.CredentialKey, edited.NewPassword))
+            {
+                _rt.AddLog("规则密码保存失败，请检查本地配置目录的写入权限");
+                return;
+            }
+        }
+
+        if (!SaveRules(nextRules))
+        {
+            if (passwordChanged) _rt.Store.SaveRulePassword(edited.Rule.CredentialKey, previousPassword);
+            return;
+        }
+
+        _rt.AddLog($"已修改连接规则：{DescribeRule(edited.Rule)}");
         RefreshRulesUi();
     }
 
@@ -690,32 +1291,35 @@ public sealed partial class MainWindow : Window
             DefaultButton = ContentDialogButton.Secondary
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
 
-        var rules = _rt.Store.Settings.ConnectionRules;
-        rules.RemoveAll(r => string.Equals(r.Id, target.Id, StringComparison.Ordinal));
+        var nextRules = _rt.Store.Settings.ConnectionRules
+            .Where(r => !string.Equals(r.Id, target.Id, StringComparison.Ordinal))
+            .ToList();
+
+        if (!SaveRules(nextRules)) return;
 
         // 凭据的删除失败只记日志，不阻断删除
         if (!_rt.Store.DeleteRulePassword(target.CredentialKey))
             _rt.AddLog("该规则的密码清理失败，请稍后重试");
 
-        if (!SaveRules()) return;
-
         _rt.AddLog($"已删除连接规则：{DescribeRule(target)}");
         RefreshRulesUi();
     }
 
-    /// <summary>规则增删改之后统一落盘。</summary>
-    private bool SaveRules()
+    /// <summary>规则增删改之后统一落盘（不原地修改旧列表，避免后台线程枚举冲突）。</summary>
+    private bool SaveRules(List<ConnectionRule> candidateRules)
     {
         var s = _rt.Store.Settings;
-        var valid = ConnectionRuleSet.ValidateSet(s.ConnectionRules, out var dropped);
+        var previous = s.ConnectionRules;
+        var valid = ConnectionRuleSet.ValidateSet(candidateRules, out var dropped);
 
         foreach (var d in dropped) _rt.AddLog($"有一条连接规则未生效：{d}");
 
         s.ConnectionRules = valid;
         if (!_rt.Store.Save())
         {
+            s.ConnectionRules = previous;
             _rt.AddLog("连接规则保存失败，请检查本地配置目录的写入权限");
             return false;
         }
@@ -733,7 +1337,7 @@ public sealed partial class MainWindow : Window
     };
 
     /// <summary>规则编辑对话框。返回 null 表示用户取消。</summary>
-    private async Task<ConnectionRule?> ShowRuleDialogAsync(ConnectionRule? existing)
+    private async Task<(ConnectionRule Rule, string? NewPassword)?> ShowRuleDialogAsync(ConnectionRule? existing)
     {
         bool editing = existing is not null;
 
@@ -771,42 +1375,36 @@ public sealed partial class MainWindow : Window
             };
         }
 
-        var matchBox = new ComboBox { Width = 320, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var inputStyle = (Style)Root.Resources["RowInputStyle"];
+        var matchBox = new ComboBox { Style = inputStyle, HorizontalAlignment = HorizontalAlignment.Stretch };
         matchBox.Items.Add("有线");
         matchBox.Items.Add("无线（任意 SSID）");
         matchBox.Items.Add("无线（指定 SSID）");
         matchBox.SelectedIndex = (int)rule.MatchType;
 
-        var ssidBox = new TextBox { Width = 320, MaxLength = 32, PlaceholderText = "例如：校园网" };
-        ssidBox.Text = rule.Ssid;
-
-        var accountBox = new TextBox { Width = 320, PlaceholderText = "学号" };
-        accountBox.Text = rule.Account;
+        var ssidBox = new TextBox { Style = inputStyle, MaxLength = 32, PlaceholderText = "例如：校园网", Text = rule.Ssid };
+        var accountBox = new TextBox { Style = inputStyle, PlaceholderText = "学号", Text = rule.Account };
 
         var pwdBox = new PasswordBox
         {
-            Width = 320,
+            Style = inputStyle,
+            Password = initialPassword,
             PasswordRevealMode = PasswordRevealMode.Peek,
             PlaceholderText = editing ? "留空表示不修改" : "校园网密码"
         };
-        // 新建时把当前生效的密码也带上：用户接着改几个字就行，
-        // 不用把密码从头敲一遍（更不用为了确认「填了没」去切到明文）。
-        // 编辑已有规则时不预填 —— 那是该规则自己的密码，留空表示不改。
-        pwdBox.Password = initialPassword;
 
-        // 出口是运营商（表单里的 yys），不是门户端口 —— 端口由服务端分配，用户选不了
-        var operatorBox = new ComboBox { Width = 320, HorizontalAlignment = HorizontalAlignment.Stretch };
-        operatorBox.Items.Add("校园网直连（教育网）");
-        operatorBox.Items.Add("中国移动");
-        operatorBox.Items.Add("中国联通");
-        operatorBox.Items.Add("中国电信");
-        operatorBox.SelectedIndex = (int)rule.Operator;
+        var operators = Enum.GetValues<Operator>();
+        var operatorBox = new ComboBox
+        {
+            Style = inputStyle,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = operators.Select(OperatorName).ToArray(),
+            SelectedIndex = Array.IndexOf(operators, rule.Operator)
+        };
 
         var errorText = new TextBlock
         {
-            Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.IndianRed),
-            FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
+            Style = (Style)Root.Resources["ErrorTextStyle"],
             Visibility = Visibility.Collapsed
         };
 
@@ -820,26 +1418,26 @@ public sealed partial class MainWindow : Window
 
         var panel = new StackPanel { Spacing = 10, Width = 320 };
 
-        // 每一行：标题 + 一句说明（说明这个输入框要填什么）+ 控件
-        void AddRow(string label, string desc, Microsoft.UI.Xaml.Controls.Control control)
+        var titleStyle = (Style)Root.Resources["RowTitleStyle"];
+        var hintStyle = (Style)Root.Resources["HintStyle"];
+
+        void AddRow(string label, string description, Control control)
         {
-            panel.Children.Add(new TextBlock { Text = label, FontSize = 12 });
-            if (!string.IsNullOrEmpty(desc))
+            panel.Children.Add(new StackPanel
             {
-                panel.Children.Add(new TextBlock
+                Spacing = 4,
+                Children =
                 {
-                    Text = desc,
-                    FontSize = 11.5,
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Gray)
-                });
-            }
-            panel.Children.Add(control);
+                    new TextBlock { Text = label, Style = titleStyle },
+                    new TextBlock { Text = description, Style = hintStyle },
+                    control
+                }
+            });
         }
 
         AddRow("匹配方式", "按当前接入方式决定这条规则何时生效", matchBox);
         AddRow("SSID", "无线网络的名称，只在「无线（指定 SSID）」时生效", ssidBox);
-        AddRow("账号", "登录校园网用的学号，留空则沿用默认账号", accountBox);
+        AddRow("账号", "登录校园网用的学号", accountBox);
         AddRow("密码", "该学号对应的密码，编辑时留空表示不修改", pwdBox);
         AddRow("出口", "运营商出口，决定这段流量从哪条链路出去", operatorBox);
         panel.Children.Add(errorText);
@@ -854,12 +1452,23 @@ public sealed partial class MainWindow : Window
             DefaultButton = ContentDialogButton.Primary
         };
 
+        string? confirmedPassword = null;
+
         dialog.PrimaryButtonClick += (_, args) =>
         {
             rule.MatchType = (ConnectionMatchType)Math.Max(0, matchBox.SelectedIndex);
             rule.Ssid = rule.MatchType == ConnectionMatchType.WirelessSsid ? ssidBox.Text.Trim() : "";
             rule.Account = accountBox.Text.Trim();
-            rule.Operator = (Operator)Math.Max(0, operatorBox.SelectedIndex);
+            rule.Operator = operatorBox.SelectedIndex >= 0
+                ? operators[operatorBox.SelectedIndex] : Operator.Campus;
+
+            if (!editing && _rt.Store.Settings.ConnectionRules.Count >= ConnectionRuleSet.MaxRules)
+            {
+                errorText.Text = $"最多只能配置 {ConnectionRuleSet.MaxRules} 条连接规则";
+                errorText.Visibility = Visibility.Visible;
+                args.Cancel = true;
+                return;
+            }
 
             // 唯一性校验：把别的规则都算上（自己除外）
             var others = new List<ConnectionRule>();
@@ -878,27 +1487,20 @@ public sealed partial class MainWindow : Window
             }
 
             string password = pwdBox.Password;
-            if (!string.IsNullOrEmpty(password))
-            {
-                if (!_rt.Store.SaveRulePassword(rule.CredentialKey, password))
-                {
-                    errorText.Text = "密码保存失败，请检查本地配置目录的写入权限";
-                    errorText.Visibility = Visibility.Visible;
-                    args.Cancel = true;
-                    return;
-                }
-            }
-            else if (!editing)
+            if (string.IsNullOrEmpty(password) && !editing)
             {
                 // 新建时密码必填：编辑留空是「不改」，新建留空是「没填」
                 errorText.Text = "请填写密码";
                 errorText.Visibility = Visibility.Visible;
                 args.Cancel = true;
+                return;
             }
+
+            confirmedPassword = password;
         };
 
-        var result = await dialog.ShowAsync();
-        return result == ContentDialogResult.Primary ? rule : null;
+        var result = await ShowDialogAsync(dialog);
+        return result == ContentDialogResult.Primary ? (rule, confirmedPassword) : null;
     }
 
     /// <summary>规则列表的一行（供界面绑定）。</summary>
@@ -935,52 +1537,109 @@ public sealed partial class MainWindow : Window
         _ => op.ToString()
     };
 
-    /// <summary>巡检时长的快捷值按钮。</summary>
-    private void OnIntervalQuickClicked(object sender, RoutedEventArgs e)
+    /// <summary>开关关掉时整段折叠 —— 灰着一排用不了的控件比藏起来更让人困惑。</summary>
+    private void UpdateReauthenticateControls()
     {
-        if (sender is not FrameworkElement fe) return;
-        if (fe.Tag is not string tag || !int.TryParse(tag, out int seconds)) return;
-
-        IntervalBox.Value = Math.Clamp(seconds, MinIntervalSeconds, MaxIntervalSeconds);
-        ScheduleSave();
+        bool on = ReauthenticateSwitch.IsOn;
+        ReauthRows.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        ReauthExpander.IsExpanded = on;
+        ReauthenticateValueBox.Maximum = ReauthenticateUnitBox.SelectedIndex == 1 ? 365 : 8760;
     }
 
     private void WireEvents()
     {
         ConnectBtn.Click += async (_, _) => await OnConnectClicked();
-        RefreshBtn.Click += async (_, _) => await OnRefreshClicked();
 
-        RepoLinkButton.Click += (_, _) => OpenExternal(RepoUrl);
-        IssueLinkButton.Click += (_, _) => OpenExternal(IssueUrl);
+        // 设置页三张输入卡：窗口窄于 440 才把输入框换到标题下方
+        Root.SizeChanged += (_, _) => UpdateSettingsInputLayout();
+        Root.ActualThemeChanged += (_, _) => OnThemeChanged();
 
-        AccountBox.TextChanged += (_, _) => ScheduleSave();
+        AccountBox.TextChanged += (_, _) =>
+        {
+            ScheduleSave();
+            if (_uiReady) UpdateGuideCard();
+        };
         PwdBox.PasswordChanged += (_, _) => ScheduleSave();
+        DefaultOperatorBox.SelectionChanged += (_, _) =>
+        {
+            if (!_uiReady || _syncing) return;
+            int index = DefaultOperatorBox.SelectedIndex;
+            if (index >= 0)
+            {
+                _syncing = true;
+                try { QuickOperatorBox.SelectedIndex = index; } catch { }
+                _syncing = false;
+            }
+            ScheduleSave();
+        };
+        ReauthenticateSwitch.Toggled += (_, _) =>
+        {
+            UpdateReauthenticateControls();
+            SyncToggleLabels();
+            ScheduleSave();
+        };
+        ReauthenticateValueBox.ValueChanged += (_, _) => ScheduleSave();
+        ReauthenticateValueBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
+            (_, _) => ScheduleSave());
+        ReauthenticateUnitBox.SelectionChanged += (_, _) => { UpdateReauthenticateControls(); ScheduleSave(); };
 
         AutoStartSwitch.Toggled += (_, _) =>
         {
-            if (!_uiReady) return;
+            if (!_uiReady || _syncing) return;
+            MirrorToggle(AutoStartSwitch, QuickAutoStartSwitch);
+            SyncToggleLabels();
             PersistToStore();
         };
-        AutoReconnectSwitch.Toggled += (_, _) => ScheduleSave();
+        QuickAutoStartSwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady || _syncing) return;
+            MirrorToggle(QuickAutoStartSwitch, AutoStartSwitch);
+            SyncToggleLabels();
+            PersistToStore();
+        };
+        AutoReconnectSwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady || _syncing) return;
+            MirrorToggle(AutoReconnectSwitch, QuickReconnectSwitch);
+            SyncToggleLabels();
+            ScheduleSave();
+        };
+        QuickReconnectSwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady || _syncing) return;
+            MirrorToggle(QuickReconnectSwitch, AutoReconnectSwitch);
+            SyncToggleLabels();
+            ScheduleSave();
+        };
         LockKeepSwitch.Toggled += (_, _) =>
         {
+            SyncToggleLabels();
             ScheduleSave();
             _rt.ApplyLockPolicy();   // 开关一动就生效，不用等下次锁屏
         };
         TraySwitch.Toggled += (_, _) =>
         {
+            SyncToggleLabels();
             ScheduleSave();
             _rt.RefreshTray();
         };
-        IntervalBox.ValueChanged += (_, _) => ScheduleSave();
+        IntervalSlider.ValueChanged += (_, _) =>
+        {
+            UpdateIntervalDesc();
+            ScheduleSave();
+        };
 
-        // 设备数守卫
+        // 同时在线设备监测
         DeviceGuardSwitch.Toggled += (_, _) =>
         {
             UpdateGuardUiEnabledState();
+            SyncToggleLabels();
             ScheduleSave();
+            UpdateGuardSummarySettings();
         };
-        DeviceGuardThresholdBox.ValueChanged += (_, _) => ScheduleSave();
+        DeviceGuardThresholdBox.ValueChanged += (_, _) => UpdateGuardSummarySettings();
+        DeviceGuardThresholdBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
+            (_, _) => UpdateGuardSummarySettings());
         DeviceGuardProbeTargetBox.TextChanged += (_, _) => ScheduleSave();
         DeviceGuardExternalProbeTargetBox.TextChanged += (_, _) => ScheduleSave();
         DeviceGuardTimeoutBox.ValueChanged += (_, args) =>
@@ -1005,11 +1664,24 @@ public sealed partial class MainWindow : Window
         // 主按钮按下时轻微回弹（合成线程 Scale 通道，不参与布局）
         Fx.PressFeedback(ConnectBtn);
         Fx.PressFeedback(CaptchaSubmitBtn);
-        Fx.PressFeedback(RefreshBtn);
-        Fx.PressFeedback(DeviceRefreshBtn);
 
-        // 在线设备
-        DeviceRefreshBtn.Click += async (_, _) => await OnDeviceRefreshClicked();
+        // 在线设备：展开时若上次没取到列表，补拉一次；重试走卡片里的链接
+        DeviceRetryBtn.Click += async (_, _) => await OnDeviceRefreshClicked();
+
+        // 日志：复制与清空
+        LogCopyBtn.Click += (_, _) => CopyEventLog();
+        LogClearBtn.Click += async (_, _) => await ClearEventLogAsync();
+        RawLogCopyBtn.Click += (_, _) => CopyRawLog();
+        RawLogOpenBtn.Click += (_, _) =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "snnu_trace.txt"))
+                    { UseShellExecute = true });
+            }
+            catch (Exception ex) { _rt.AddLog("打开原始日志失败：" + ex.Message); _rt.AddDiagnostic(ex.ToString()); }
+        };
+        RawLogExpander.Expanding += (_, _) => FillRawLogs();
 
         LegacyCleanBtn.Click += (_, _) => OnLegacyCleanClicked();
         LegacyDismissBtn.Click += (_, _) =>
@@ -1018,7 +1690,172 @@ public sealed partial class MainWindow : Window
             Fx.Conceal(LegacyHostsBar);
         };
 
+        // ── 主页上的快捷设置（和设置页是同一份配置，双向镜像） ──
+        QuickEditAccountBtn.Click += (_, _) =>
+        {
+            Navigate(NavPage.Settings);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                try { AccountBox.Focus(FocusState.Programmatic); } catch { }
+            });
+        };
+
+        QuickOperatorBox.SelectionChanged += async (_, _) =>
+        {
+            if (!_uiReady) return;
+            if (_syncing) return;
+
+            int index = QuickOperatorBox.SelectedIndex;
+            if (index < 0) return;
+
+            _syncing = true;
+            DefaultOperatorBox.SelectedIndex = index;
+            _syncing = false;
+
+            ScheduleSave();
+
+            // 已经连着的时候换出口，旧认证其实挂在原来的出口上，问一句要不要立刻重连
+            if (_rt.State != ConnState.Online) return;
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = "换到「" + OperatorName(OperatorAt(index)) + "」？",
+                Content = "现在这条连接还挂在原来的出口上。要立刻重新登录吗？不重连的话，下一次掉线后才会用新出口。",
+                PrimaryButtonText = "立刻重连",
+                CloseButtonText = "以后再说",
+                DefaultButton = ContentDialogButton.Primary
+            };
+
+            if (await ShowDialogAsync(dialog) == ContentDialogResult.Primary)
+                await ConnectToOutletAsync(OperatorAt(index));
+        };
+
+        // ── 首次使用：登录引导 ──
+        GuideSaveBtn.Click += async (_, _) =>
+        {
+            string account = GuideAccountBox.Text.Trim();
+            if (account.Length == 0)
+            {
+                ShowGuideError("先填一下学号。");
+                return;
+            }
+
+            if (GuidePwdBox.Password.Length == 0)
+            {
+                ShowGuideError("再填一下密码。");
+                return;
+            }
+
+            _uiReady = false;
+            AccountBox.Text = account;
+            PwdBox.Password = GuidePwdBox.Password;
+            int index = GuideOperatorBox.SelectedIndex;
+            if (index >= 0)
+            {
+                DefaultOperatorBox.SelectedIndex = index;
+                QuickOperatorBox.SelectedIndex = index;
+            }
+
+            _uiReady = true;
+            GuideErrorText.Visibility = Visibility.Collapsed;
+            PersistToStore();
+            UpdateGuideCard();
+
+            await OnConnectClicked();
+        };
+
         _uiReady = true;
+    }
+
+    /// <summary>主页那两个开关只是设置页开关的镜像，改动要互相带上，避免两处不一致。</summary>
+    private void MirrorToggle(ToggleSwitch source, ToggleSwitch target)
+    {
+        if (_syncing) return;
+
+        _syncing = true;
+        try { target.IsOn = source.IsOn; } catch { }
+        _syncing = false;
+    }
+
+    private void ShowGuideError(string message)
+    {
+        GuideErrorText.Text = message;
+        GuideErrorText.Visibility = Visibility.Visible;
+    }
+
+    private static Operator OperatorAt(int index) => index switch
+    {
+        0 => Operator.Campus,
+        2 => Operator.Unicom,
+        3 => Operator.Telecom,
+        _ => Operator.Mobile
+    };
+
+    // ────────────────────────── 运行日志交互 ──────────────────────────
+
+    /// <summary>复制给开发者看的这一份：时间 + 一句人话 + 重复次数。</summary>
+    private void CopyEventLog()
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var e in Events)
+        {
+            sb.Append(e.Time).Append("  ").Append(e.Text);
+            if (e.Count > 1) sb.Append("（×").Append(e.Count).Append('）');
+            sb.AppendLine();
+        }
+
+        if (sb.Length == 0) sb.AppendLine("（暂无事件）");
+        CopyToClipboard(sb.ToString());
+    }
+
+    private void CopyRawLog()
+        => CopyToClipboard(GetRawLogText());
+
+    private string GetRawLogText()
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var e in _rt.RawLogSnapshot) sb.Append(e.Time).Append("  ").AppendLine(e.Text);
+        if (sb.Length == 0) sb.AppendLine("（暂无日志）");
+        return sb.ToString();
+    }
+
+    private void CopyToClipboard(string text)
+    {
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(text);
+            Clipboard.SetContent(package);
+            _rt.AddLog("日志已复制到剪贴板");
+        }
+        catch (Exception ex)
+        {
+            _rt.AddLog($"复制失败：{ex.Message}");
+        }
+    }
+
+    private async Task ClearEventLogAsync()
+    {
+        if (Events.Count == 0) return;
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = "清空运行日志？",
+            Content = "只清空这里显示的事件，不影响账号和设置。",
+            PrimaryButtonText = "清空",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close
+        };
+
+        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
+
+        Events.Clear();
+        Logs.Clear();
+        _rt.ClearLogs();
+        UpdateLogBadge();
+        LogEmptyText.Visibility = Visibility.Visible;
     }
 
     // ────────────────────────── 运行时事件 ──────────────────────────
@@ -1027,6 +1864,10 @@ public sealed partial class MainWindow : Window
     {
         if (!_uiBuilt) return;
         ApplyState(state, result, animate: true);
+        RefreshRulesUi(onlyIfChanged: true);
+        if (!_rt.IsUiTest && !_manualConnecting && state == ConnState.Online
+            && _rt.Devices.State is DeviceListState.Idle or DeviceListState.Failed)
+            _ = RefreshDevicesAsync();
     }
 
     private void OnRuntimeLog(string text)
@@ -1046,6 +1887,24 @@ public sealed partial class MainWindow : Window
         _logFlush.Start();
     }
 
+    private void FillRawLogs()
+    {
+        RawLogs.Clear();
+        foreach (var entry in _rt.RawLogSnapshot) RawLogs.Add(entry);
+        if (RawLogs.Count > 0 && RawLogExpander.IsExpanded) LogList.ScrollIntoView(RawLogs[^1]);
+    }
+
+    private void OnRuntimeRawLog(LogEntry entry)
+    {
+        if (!_uiBuilt || !RawLogExpander.IsExpanded || _rawLogRefreshQueued) return;
+        _rawLogRefreshQueued = true;
+        if (!DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            _rawLogRefreshQueued = false;
+            if (_uiBuilt && RawLogExpander.IsExpanded) FillRawLogs();
+        })) _rawLogRefreshQueued = false;
+    }
+
     private void OnLogFlushTick(DispatcherQueueTimer sender, object args)
     {
         sender.Stop();
@@ -1060,16 +1919,97 @@ public sealed partial class MainWindow : Window
             var e = _pendingLogs.Dequeue();
             if (skip-- > 0) continue;
             Logs.Add(e);
+            RecordEvent(e);
         }
 
         while (Logs.Count > MaxLogLines) Logs.RemoveAt(0);
         ScrollLogToEnd();
     }
 
+    // ────────────────────────── 日志提炼 ──────────────────────────
+
+    /// <summary>
+    /// 把一行内部日志翻译成一句人话；返回 null 表示这条只进原始日志，不往界面上放。
+    /// 界面上只留「登录成功 / 掉线重连 / 失败原因 / 验证码 / 网络变化」这几类，
+    /// 「守卫状态」「巡检」这种词对普通学生没有意义。
+    /// </summary>
+    private static string? DescribeEvent(string raw)
+    {
+        if (raw.StartsWith("登录成功", StringComparison.Ordinal))
+            return "已连接校园网";
+
+        if (raw.StartsWith("检测到未认证", StringComparison.Ordinal))
+            return "检测到掉线，正在自动重连";
+
+        if (raw.StartsWith("登录失败：", StringComparison.Ordinal))
+            return "登录失败：" + raw["登录失败：".Length..];
+
+        if (raw.StartsWith("验证码未通过", StringComparison.Ordinal))
+            return "验证码不对，请重新输入";
+
+        if (raw.Contains("需要输入图片验证码", StringComparison.Ordinal)
+            || raw.Contains("要求输入验证码", StringComparison.Ordinal)
+            || raw.Contains("验证码已过期", StringComparison.Ordinal))
+            return "需要输入验证码";
+
+        if (raw.Contains("认证门户不可达", StringComparison.Ordinal))
+            return "当前不在校园网，自动登录已暂停";
+
+        if (raw.StartsWith("定时重新认证到期", StringComparison.Ordinal)
+            || raw.StartsWith("收到重新认证请求", StringComparison.Ordinal))
+            return "按计划重新认证";
+
+        if (raw.StartsWith("本机连接已断开", StringComparison.Ordinal))
+            return "已断开连接，稍后会自动重连";
+
+        if (raw.StartsWith("断开原连接失败", StringComparison.Ordinal))
+            return "断开旧连接失败，这次没有继续";
+
+        if (raw.Contains("网络状态变化", StringComparison.Ordinal)
+            || raw.Contains("网络已切换", StringComparison.Ordinal)
+            || raw.Contains("网络发生变化", StringComparison.Ordinal))
+            return "网络发生变化，正在重新认证";
+
+        if (raw.StartsWith("刷新失败", StringComparison.Ordinal)
+            || raw.StartsWith("刷新超时", StringComparison.Ordinal))
+            return "刷新状态失败，请稍后再试";
+
+        return null;
+    }
+
+    /// <summary>收一条事件；同一句话在 10 分钟内重复出现就归并计数。</summary>
+    private void RecordEvent(LogEntry raw)
+    {
+        if (DescribeEvent(raw.Text) is not { } text) return;
+
+        if (Events.Count > 0 && Events[^1].Text == text
+            && DateTime.Now - Events[^1].At < TimeSpan.FromMinutes(10))
+        {
+            var last = Events[^1];
+            last.Count++;
+            last.Time = raw.Time;
+            UpdateLogBadge();
+            return;
+        }
+
+        Events.Add(new UiLog { At = DateTime.Now, Time = raw.Time, Text = text });
+
+        while (Events.Count > MaxEvents) Events.RemoveAt(0);
+        UpdateLogBadge();
+    }
+
+    private void UpdateLogBadge()
+    {
+        if (!_uiBuilt) return;
+        LogBadge.Text = Events.Count == 0 ? "暂无" : $"{Events.Count} 条";
+        LogEmptyText.Visibility = Events.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void OnRuntimeSettings()
     {
         if (!_uiBuilt) return;
         LoadSettingsToUi();
+        RefreshDeviceSummary();
     }
 
     private void ScrollLogToEnd()
@@ -1083,195 +2023,170 @@ public sealed partial class MainWindow : Window
             if (!_uiBuilt) return;
             if (LogScroll.ScrollableHeight > 0)
                 LogScroll.ChangeView(null, LogScroll.ScrollableHeight, null, true);
+            if (RawLogScroll.ScrollableHeight > 0)
+                RawLogScroll.ChangeView(null, RawLogScroll.ScrollableHeight, null, true);
         });
     }
 
     // ────────────────────────── 状态渲染 ──────────────────────────
-
-    /// <summary>
-    /// 系统 ToggleSwitch 模板为「开 / 关」文字预留了 154 的 MinWidth，该值由 StaticResource
-    /// 解析，页面级覆盖无效。这里读模板里轨道（OuterBorder）的实测宽度，把控件宽度夹到刚好
-    /// 等于轨道：整条轨道完整可见（MaxWidth 会裁掉右侧），同时贴住行尾对齐。
-    /// </summary>
-    private void FitToggleWidths()
-    {
-        if (!_uiBuilt) return;
-
-        foreach (var sw in new[] { AutoStartSwitch, AutoReconnectSwitch, TraySwitch, LockKeepSwitch })
-        {
-            if (sw is null) continue;
-
-            var track = FindDescendant(sw, "OuterBorder");
-            if (track is { ActualWidth: > 1 })
-                sw.Width = track.ActualWidth;
-        }
-    }
-
-    private static FrameworkElement? FindDescendant(DependencyObject root, string name)
-    {
-        int n = VisualTreeHelper.GetChildrenCount(root);
-        for (int i = 0; i < n; i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is FrameworkElement fe && fe.Name == name) return fe;
-
-            var hit = FindDescendant(child, name);
-            if (hit is not null) return hit;
-        }
-
-        return null;
-    }
-
-    private static readonly System.Net.Http.HttpClient PublicIpClient = new(
-        new System.Net.Http.SocketsHttpHandler { UseProxy = false })
-    {
-        Timeout = TimeSpan.FromSeconds(4)
-    };
-
-    private System.Threading.CancellationTokenSource? _publicIpRequest;
-    private (string? Account, string? Ip, string? LoginTime)? _publicIpSession;
-    private long _publicIpCheckedAt;
-
-    private void ClearPublicIp()
-    {
-        _publicIpRequest?.Cancel();
-        _publicIpRequest = null;
-        _publicIpSession = null;
-        if (PublicIpText is { } text) text.Text = "—";
-    }
-
-    private async Task UpdatePublicIpAsync(LoginResult? result, bool force = false)
-    {
-        var session = (result?.Account, result?.Ip, result?.LoginTime);
-        if (_publicIpSession == session && (_publicIpRequest is not null
-            || (!force && Environment.TickCount64 - _publicIpCheckedAt < 300_000))) return;
-
-        ClearPublicIp();
-        _publicIpSession = session;
-        PublicIpText.Text = "查询中…";
-        using var request = new System.Threading.CancellationTokenSource();
-        _publicIpRequest = request;
-        string value = "暂不可用";
-        try
-        {
-            string body = await PublicIpClient.GetStringAsync("https://ipinfo.io/ip", request.Token);
-            if (System.Net.IPAddress.TryParse(body.Trim(), out var address))
-                value = address.ToString();
-        }
-        catch (System.Net.Http.HttpRequestException) { }
-        catch (OperationCanceledException) { }
-        finally
-        {
-            if (ReferenceEquals(_publicIpRequest, request))
-            {
-                _publicIpRequest = null;
-                _publicIpCheckedAt = Environment.TickCount64;
-                if (_uiBuilt) PublicIpText.Text = value;
-            }
-        }
-    }
 
     private void ApplyState(ConnState state, LoginResult? result, bool animate)
     {
         if (!_uiBuilt) return;
 
         _lastState = state;
-        if (state != ConnState.Online) ClearPublicIp();
+        var view = DescribeState(state, result);
 
-        string title;
-        string subtitle;
-
-        switch (state)
-        {
-            case ConnState.Online:
-                title = "已连接";
-                string rhythm = $"每 {_rt.Coordinator.CurrentDelaySeconds} 秒巡检";
-                subtitle = result?.LoginTime is { Length: > 0 } t
-                    ? $"认证时间 {t} · {rhythm}"
-                    : $"当前出口已通过认证 · {rhythm}";
-                AccText.Text = result?.Account ?? (string.IsNullOrWhiteSpace(AccountBox.Text) ? "—" : AccountBox.Text.Trim());
-                IpText.Text = result?.Ip ?? "—";
-                _ = UpdatePublicIpAsync(result);
-                break;
-
-            case ConnState.Connecting:
-                title = "正在登录";
-                subtitle = "正在向认证服务器提交账号信息…";
-                break;
-
-            case ConnState.Offline:
-                title = "未登录";
-                subtitle = result?.Message is { Length: > 0 } m && m != "未认证"
-                    ? m
-                    : "校园网尚未认证，点按下方按钮登录";
-                AccText.Text = string.IsNullOrWhiteSpace(AccountBox.Text) ? "—" : AccountBox.Text.Trim();
-                IpText.Text = "—";
-                break;
-
-            case ConnState.Failed:
-                title = "登录失败";
-                subtitle = result?.Message is { Length: > 0 } fm && fm != "未认证" ? fm : "请检查账号密码或网络环境";
-                break;
-
-            case ConnState.CaptchaRequired:
-                title = "需要验证码";
-                subtitle = result?.Message is { Length: > 0 } cm ? cm : "请在下方输入图片验证码";
-                break;
-
-            case ConnState.Checking:
-                title = "正在检测";
-                subtitle = "正在检测出口认证状态…";
-                break;
-
-            default:
-                title = "待机";
-                subtitle = "等待操作";
-                break;
-        }
+        // 状态一变，上一次刷新留下的提示就过期了
+        StatusNotice.Visibility = Visibility.Collapsed;
 
         RepaintState(state);
 
-        // 文字变化走交叉淡入：状态在「正在登录 → 已连接」之间跳变时不会硬切一下
-        Fx.SwapText(StateTitle, title, animate);
-        Fx.SwapText(StateSubtitle, subtitle, animate, 4f, 200);
+        // 文字变化走交叉淡入：状态在「正在认证 → 已连接」之间跳变时不会硬切一下
+        Fx.SwapText(StateTitle, view.Title, animate);
+        Fx.SwapText(StateSubtitle, view.Subtitle, animate, 4f, 200);
 
-        if (state == ConnState.Connecting)
+        string account = result?.Account ?? _rt.Profiles.Resolve().Account;
+        AccText.Text = ShortAccount(account);
+        CurrentAccountText.Text = state == ConnState.Online ? ShortAccount(account) : "—";
+        CurrentOperatorLabel.Text = state is ConnState.Online or ConnState.Connecting or ConnState.CaptchaRequired
+            ? "当前出口" : "待用出口";
+        var op = state == ConnState.Connecting && _requestedOperator is { } requested
+            ? requested : OperatorFromAccount(result?.Account, _rt.Coordinator.ActiveOperator);
+        CurrentOperatorText.Text = OperatorName(op);
+
+        // 没值的字段整格藏起来，不留「—」占位
+        string ip = state == ConnState.Online ? result?.Ip ?? "" : "";
+        IpText.Text = ip;
+        IpCell.Visibility = ip.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        UpdateClockTexts();
+        UpdateAutoPill();
+
+        // 主按钮跟着状态走：不在校园网时点「连接」没有意义，改成重新检测
+        bool portalDown = _rt.PortalDown;
+        ConnectLabel.Text = portalDown
+            ? "重新检测"
+            : state switch
+            {
+                ConnState.Online => "重新登录",
+                ConnState.Connecting => "正在认证…",
+                _ => "立即连接"
+            };
+
+        ConnectIcon.Glyph = portalDown
+            ? "\uE72C"
+            : state switch
+            {
+                ConnState.Online => "\uE72C",
+                ConnState.Connecting => "\uE895",
+                _ => "\uE7E8"
+            };
+
+        // 认证进行中再点主按钮只会重复提交，先禁掉；其余状态都可点
+        ConnectBtn.IsEnabled = !view.Busy && !_rt.Exiting;
+        SwitchOutletItem.IsEnabled = !view.Busy && !_rt.Exiting;
+        DisconnectItem.IsEnabled = state == ConnState.Online;
+
+        // 一直在线的话日志会一条都没有，看起来像坏了。连上时补一条「当前已连接」。
+        if (state == ConnState.Online && Events.Count == 0)
         {
-            ConnectLabel.Text = "登录中…";
-            ConnectIcon.Glyph = "\uE895";
+            Events.Add(new UiLog
+            {
+                At = DateTime.Now,
+                Time = DateTime.Now.ToString("HH:mm:ss"),
+                Text = "当前已连接校园网"
+            });
+            UpdateLogBadge();
         }
-        else if (state == ConnState.Online)
+    }
+
+    /// <summary>账号去掉 @mobile 这类出口后缀，信息格里放不下也没必要看。</summary>
+    private static string ShortAccount(string? account)
+    {
+        if (string.IsNullOrWhiteSpace(account)) return "—";
+        int at = account.IndexOf('@');
+        return at > 0 ? account[..at] : account;
+    }
+
+    private static Operator OperatorFromAccount(string? account, Operator fallback)
+    {
+        string suffix = account?.Split('@').LastOrDefault()?.Trim().ToLowerInvariant() ?? "";
+        return suffix switch
         {
-            ConnectLabel.Text = "重新登录";
-            ConnectIcon.Glyph = "\uE72C";
+            "mobile" => Operator.Mobile, "unicom" => Operator.Unicom, "telecom" => Operator.Telecom,
+            "campus" or "edu" => Operator.Campus, _ => fallback
+        };
+    }
+
+    /// <summary>每秒刷新一次：已连接时长、下次巡检倒计时。没值的整格隐藏。</summary>
+    private void UpdateClockTexts()
+    {
+        if (!_uiBuilt) return;
+
+        bool online = _lastState == ConnState.Online;
+
+        // 没连接的时候不该显示上一次的时长，那会让人以为现在还连着
+        string duration = online ? FormatDuration(_rt.LastResult?.LoginTime) : "";
+        bool hasDuration = duration.Length > 0 && duration != "—";
+        DurationText.Text = hasDuration ? duration : "";
+        DurationCell.Visibility = hasDuration ? Visibility.Visible : Visibility.Collapsed;
+
+        // 「下次检查」只在已连接时显示，倒计时不显示「马上」
+        // 息屏暂停时显示「已暂停」，别拿占位等待的 3600 秒当倒计时
+        if (_rt.ChecksPaused)
+        {
+            CountdownText.Text = "已暂停";
         }
         else
         {
-            ConnectLabel.Text = "立即登录";
-            ConnectIcon.Glyph = "\uE7E8";
+            int left = Math.Max(1, _rt.SecondsUntilNextCheck);
+            CountdownText.Text = $"{left} 秒后";
         }
-
-        TitleState.Text = title;
-        TitleDot.Fill = BrushCache.Get(state switch
-        {
-            ConnState.Online => _theme.Success,
-            ConnState.Failed => _theme.Critical,
-            ConnState.Offline => _theme.Caution,
-            ConnState.CaptchaRequired => _theme.Caution,
-            ConnState.Connecting => _theme.Accent,
-            _ => _theme.Neutral
-        });
-
-        UpdateAutoPill();
+        CountdownCell.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private static string FormatDuration(string? loginTime)
+    {
+        if (string.IsNullOrWhiteSpace(loginTime)) return "—";
+        if (!DateTime.TryParse(loginTime, out var at)) return "—";
+
+        var span = DateTime.Now - at;
+        if (span < TimeSpan.Zero) return "刚刚";
+        if (span.TotalMinutes < 1) return "刚刚";
+        if (span.TotalHours < 1) return $"{(int)span.TotalMinutes} 分钟";
+        if (span.TotalDays < 1) return $"{(int)span.TotalHours} 小时 {(int)span.Minutes} 分";
+        return $"{(int)span.TotalDays} 天 {(int)span.Hours} 小时";
+    }
+
+    /// <summary>UI 秒表：只在窗口存在时跑，拆树时停掉。</summary>
+    private void StartUiClock()
+    {
+        _uiClock ??= DispatcherQueue.CreateTimer();
+        _uiClock.Interval = TimeSpan.FromSeconds(1);
+        _uiClock.IsRepeating = true;
+        _uiClock.Tick -= OnUiClockTick;
+        _uiClock.Tick += OnUiClockTick;
+        _uiClock.Start();
+    }
+
+    private void OnUiClockTick(DispatcherQueueTimer sender, object args)
+    {
+        if (!_uiBuilt)
+        {
+            sender.Stop();
+            return;
+        }
+
+        UpdateClockTexts();
+    }
+
+    /// <summary>自动重连状态现在只体现在那两个开关上，这里顺手把开关文字刷一遍。</summary>
     private void UpdateAutoPill()
     {
         if (!_uiBuilt) return;
 
-        bool auto = _rt.Store.Settings.AutoStart && StartupManager.IsEnabled();
-        AutoLabel.Text = auto ? "自动登录 · 已启用" : "自动登录 · 未启用";
-        AutoDot.Fill = BrushCache.Get(auto ? _theme.Success : _theme.Neutral);
+        SyncToggleLabels();
     }
 
     // ────────────────────────── 交互 ──────────────────────────
@@ -1282,45 +2197,40 @@ public sealed partial class MainWindow : Window
     private void OnDeviceListChanged()
     {
         if (!_uiBuilt) return;
+        RenderDeviceList(_rt.Devices);
+    }
 
-        var dm = _rt.Devices;
+    private void RenderDeviceList(DeviceManager dm)
+    {
+        if (!_uiBuilt) return;
 
         DeviceList.ItemsSource = dm.Devices;
-        DevicePortText.Text = $"端口 {dm.Port}";
 
-        bool loading = dm.State == DeviceListState.Loading;
-        DeviceRefreshBtn.IsEnabled = !loading;
-
-        switch (dm.State)
+        DeviceSummary.Text = DescribeDevices(dm.State, dm.Devices.Count,
+            _rt.Store.Settings.DeviceGuardEnabled, _rt.Store.Settings.DeviceGuardThreshold);
+        DeviceRefreshBtn.IsEnabled = dm.State != DeviceListState.Loading;
+        DeviceEmptyText.Visibility = dm.Devices.Count == 0 && dm.State != DeviceListState.Failed
+            ? Visibility.Visible : Visibility.Collapsed;
+        DeviceEmptyText.Text = dm.State switch
         {
-            case DeviceListState.Loading:
-                DeviceSummary.Text = "正在读取在线设备…";
-                break;
+            DeviceListState.Loading => "正在从认证门户读取在线设备…",
+            DeviceListState.Ready => "认证门户当前没有返回在线设备。",
+            _ => "尚未读取，点击刷新查看在线设备。"
+        };
 
-            case DeviceListState.Ready:
-                DeviceSummary.Text = dm.Devices.Count == 0
-                    ? "暂无在线设备"
-                    : $"共 {dm.Devices.Count} 台在线设备";
-                break;
-
-            case DeviceListState.Failed:
-                DeviceSummary.Text = "在线设备读取失败";
-                break;
-
-            default:
-                DeviceSummary.Text = "尚未加载";
-                break;
-        }
-
-        if (!string.IsNullOrEmpty(dm.Error))
+        bool failed = dm.State == DeviceListState.Failed || !string.IsNullOrEmpty(dm.Error);
+        DeviceErrorRow.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+        if (failed)
         {
-            DeviceErrorText.Text = dm.Error;
+            DeviceErrorText.Text = "设备读取失败：" + dm.Error;
             DeviceErrorText.Visibility = Visibility.Visible;
         }
-        else
-        {
-            DeviceErrorText.Visibility = Visibility.Collapsed;
-        }
+    }
+
+    private void OnDeviceCardExpanding(Expander sender, ExpanderExpandingEventArgs args)
+    {
+        if (!_uiBuilt) return;
+        if (_rt.Devices.State is DeviceListState.Idle or DeviceListState.Failed) _ = RefreshDevicesAsync();
     }
 
     private async Task OnDeviceRefreshClicked()
@@ -1328,27 +2238,49 @@ public sealed partial class MainWindow : Window
         await RefreshDevicesAsync();
     }
 
+    private async void OnDevicesRefreshClicked(object sender, RoutedEventArgs e) => await RefreshDevicesAsync();
+
     /// <summary>
     /// 拉一次在线设备列表。
     ///
     /// 端口取当前生效档案里的那个 —— 门户按线路分配接入端口，
     /// 所以这里不能写死，得跟着门户分配的结果走。
     /// </summary>
-    private async Task RefreshDevicesAsync()
+    private Task RefreshDevicesAsync(DeviceManager? source = null)
     {
-        if (!_uiBuilt) return;
+        if (!_uiBuilt || _rt.Exiting) return Task.CompletedTask;
+        if (_deviceRefreshTask is { IsCompleted: false })
+        {
+            _deviceRefreshAgain = true;
+            return _deviceRefreshTask;
+        }
+        return _deviceRefreshTask = RefreshDevicesCoreAsync(source ?? _rt.Devices);
+    }
 
+    private async Task RefreshDevicesCoreAsync(DeviceManager source)
+    {
+        var root = Root;
         DeviceRefreshBtn.IsEnabled = false;
-        DeviceSummary.Text = "正在读取在线设备…";
 
         try
         {
-            int port = _rt.Profiles.Resolve().Port;
-            await _rt.Devices.RefreshAsync(port);
+            do
+            {
+                _deviceRefreshAgain = false;
+                if (!_rt.IsUiTest && await _rt.Ports.DiscoverAsync() is { } assigned)
+                    _rt.Profiles.SetDiscoveredPort(assigned);
+                await source.RefreshAsync(_rt.Profiles.Resolve().Port);
+            } while (_deviceRefreshAgain && _uiBuilt && !_rt.Exiting);
+            if (_uiBuilt && ReferenceEquals(root, Root)) RenderDeviceList(source);
+        }
+        catch (Exception ex)
+        {
+            _rt.AddLog("设备读取失败：" + ex.Message);
+            _rt.AddDiagnostic(ex.ToString());
         }
         finally
         {
-            if (_uiBuilt) DeviceRefreshBtn.IsEnabled = true;
+            if (_uiBuilt && ReferenceEquals(root, Root)) DeviceRefreshBtn.IsEnabled = true;
         }
     }
 
@@ -1358,48 +2290,45 @@ public sealed partial class MainWindow : Window
         if (!_uiBuilt) return;
         if ((sender as FrameworkElement)?.Tag is not OnlineDevice device) return;
 
-        if (!device.CanForceOffline)
+        if (device.IsCurrent || !device.CanForceOffline)
         {
-            _rt.AddLog($"{device.DisplayName} 是本机当前连接，请用卡片底部的「断开连接」");
+            _rt.AddLog("这是本机的连接，请用「更多 → 断开本机连接」");
             return;
         }
 
-        _rt.AddLog($"正在下线 {device.DisplayName}（{device.Ip}）…");
-        device.Status = "下线中";
-        OnDeviceListChanged();
-
-        var ok = await _rt.Devices.TakeOfflineAsync(device);
-        _rt.AddLog(ok ? $"{device.DisplayName} 已下线" : $"{device.DisplayName} 下线失败");
+        var button = sender as Button;
+        if (button is not null) button.IsEnabled = false;
+        try
+        {
+            _rt.AddLog($"正在下线 {device.DisplayName}（{device.Ip}）…");
+            var outcome = await _deviceActions.RunAsync(ct => _rt.Devices.TakeOfflineAsync(device, ct));
+            ShowDeviceActionResult(outcome, $"{device.DisplayName} 已下线");
+        }
+        finally { if (button is not null) button.IsEnabled = true; }
     }
 
-    /// <summary>
-    /// 断开本机当前这条连接 —— 卡片底部的页面级按钮，
-    /// 对应门户 userstatus.jsp 底部那个「断开连接」。
-    /// </summary>
-    private async void OnDeviceDisconnectSelfClicked(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    /// <summary>断开本机当前这条连接：收在「更多」里，且要二次确认。</summary>
+    private async void OnDisconnectMenuClicked(object sender, RoutedEventArgs e)
     {
-        if (!_uiBuilt) return;
+        if (!_uiBuilt || _rt.State != ConnState.Online) return;
 
-        DeviceDisconnectBtn.IsEnabled = false;
-        DeviceDisconnectLabel.Text = "断开中…";
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = "断开本机连接？",
+            Content = "断开后校园网会马上掉线。开了「掉线自动重连」的话，稍后会自动连回来。",
+            PrimaryButtonText = "断开",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close
+        };
+
+        if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
 
         _rt.AddLog("正在断开本机连接…");
 
-        try
-        {
-            var ok = await _rt.Devices.DisconnectSelfAsync();
-            _rt.AddLog(ok
-                ? "本机连接已断开，巡检将按设置自动重新认证"
-                : "断开失败");
-        }
-        finally
-        {
-            if (_uiBuilt)
-            {
-                DeviceDisconnectBtn.IsEnabled = true;
-                DeviceDisconnectLabel.Text = "断开连接";
-            }
-        }
+        var outcome = await _deviceActions.RunAsync(ct => _rt.Devices.DisconnectSelfAsync(ct));
+        ShowDeviceActionResult(outcome, "本机连接已断开");
+        if (outcome == DeviceActionOutcome.Succeeded) _rt.Coordinator.RequestImmediateCheck();
     }
 
     // ────────────────────────── 旧版 hosts 残留 ──────────────────────────
@@ -1435,8 +2364,9 @@ public sealed partial class MainWindow : Window
 
     private async void OnLegacyCleanClicked()
     {
-        if (_legacyCleaning) return;
+        if (!_uiBuilt || _legacyCleaning) return;
 
+        var root = Root;
         _legacyCleaning = true;
         LegacyCleanBtn.IsEnabled = false;
         LegacyCleanBtn.Content = "还原中…";
@@ -1445,7 +2375,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var r = await _rt.CleanLegacyHostsAsync();
-            if (!_uiBuilt) return;
+            if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
 
             if (r.Status is HostsCleanStatus.Cleaned or HostsCleanStatus.NothingToDo)
             {
@@ -1453,7 +2383,7 @@ public sealed partial class MainWindow : Window
                 LegacyCleanBtn.Visibility = Visibility.Collapsed;
 
                 await Task.Delay(2200);
-                if (!_uiBuilt) return;
+                if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
                 Fx.Conceal(LegacyHostsBar);
             }
             else
@@ -1461,13 +2391,18 @@ public sealed partial class MainWindow : Window
                 LegacyHostsText.Text = r.Message;
                 LegacyCleanBtn.Content = "重试";
                 LegacyCleanBtn.IsEnabled = true;
+                if (LegacyHostsBar.Visibility != Visibility.Visible)
+                    Fx.Reveal(LegacyHostsBar, 6f, Fx.NormalMs);
             }
         }
         catch (Exception ex)
         {
+            if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
             LegacyHostsText.Text = "还原失败：" + ex.Message;
             LegacyCleanBtn.Content = "重试";
             LegacyCleanBtn.IsEnabled = true;
+            if (LegacyHostsBar.Visibility != Visibility.Visible)
+                Fx.Reveal(LegacyHostsBar, 6f, Fx.NormalMs);
         }
         finally
         {
@@ -1483,9 +2418,12 @@ public sealed partial class MainWindow : Window
         _ = SyncCaptchaAsync();
     }
 
-    private async Task SyncCaptchaAsync()
+    private async Task SyncCaptchaAsync(Func<byte[], Task<BitmapImage?>>? loadImage = null)
     {
         if (!_uiBuilt) return;
+
+        var root = Root;
+        int imageVersion = ++_captchaImageVersion;
 
         CaptchaSubmitBtn.IsEnabled = true;
         var captcha = _rt.Coordinator.PendingCaptcha;
@@ -1497,16 +2435,32 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // 验证码面板长在主页的状态卡里。用户这时候如果在别的页，得先把人带回主页，
+        // 否则面板在看不见的地方亮起来，登录就卡在那儿了。
+        if (_page != NavPage.Home)
+        {
+            Navigate(NavPage.Home);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                try { CaptchaPanel.StartBringIntoView(); } catch { }
+            });
+        }
+
         Fx.Reveal(CaptchaPanel);
         CaptchaHint.Text = string.IsNullOrWhiteSpace(captcha.Hint) ? "按图输入后按回车" : captcha.Hint;
 
-        await SetCaptchaImageAsync(captcha.Bytes);
+        var bitmap = await (loadImage ?? LoadCaptchaImageAsync)(captcha.Bytes);
+        // Decoding yields to the UI thread: closing to tray can release this entire tree.
+        if (!_uiBuilt || !ReferenceEquals(root, Root) || imageVersion != _captchaImageVersion) return;
+        CaptchaPic.Source = bitmap;
 
         CaptchaBox.Text = "";
         CaptchaBox.Focus(FocusState.Programmatic);
     }
 
-    private async Task SetCaptchaImageAsync(byte[] bytes)
+    private int _captchaImageVersion;
+
+    private static async Task<BitmapImage?> LoadCaptchaImageAsync(byte[] bytes)
     {
         try
         {
@@ -1523,16 +2477,18 @@ public sealed partial class MainWindow : Window
 
             var bitmap = new BitmapImage();
             await bitmap.SetSourceAsync(stream);
-            CaptchaPic.Source = bitmap;
+            return bitmap;
         }
         catch
         {
-            CaptchaPic.Source = null;
+            return null;
         }
     }
 
     private async Task SubmitCaptchaAsync()
     {
+        if (!_uiBuilt || _rt.Exiting) return;
+        var root = Root;
         var code = CaptchaBox.Text.Trim();
         if (code.Length == 0)
         {
@@ -1549,40 +2505,45 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            CaptchaSubmitBtn.IsEnabled = true;
+            if (_uiBuilt && ReferenceEquals(root, Root)) CaptchaSubmitBtn.IsEnabled = true;
         }
     }
 
     private async void OnSwitchOutletClicked(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button button) return;
-        button.IsEnabled = false;
-        try
+        if (!_uiBuilt || _rt.Exiting) return;
+        var options = Enum.GetValues<Operator>();
+        var picker = new ComboBox
         {
-            PersistToStore();
-            var options = Enum.GetValues<Operator>();
-            var picker = new ComboBox { ItemsSource = options.Select(OperatorName).ToArray(),
-                SelectedIndex = Array.IndexOf(options, _rt.Coordinator.ActiveOperator) };
-            var dialog = new ContentDialog
-            {
-                XamlRoot = Root.XamlRoot,
-                Title = "切换出口",
-                Content = new StackPanel { Spacing = 12, Children =
-                    { new TextBlock { Text = "确定后将断开本机连接，并使用所选出口重新登录。" }, picker } },
-                PrimaryButtonText = "断开并重新登录",
-                CloseButtonText = "取消"
-            };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || picker.SelectedIndex < 0) return;
-            var selected = options[picker.SelectedIndex];
-            await _rt.Coordinator.ManualConnectAsync(selected);
-            _rt.Devices.Invalidate();
-        }
-        catch (Exception ex) { _rt.AddLog($"切换出口失败：{ex.Message}"); }
-        finally { if (_uiBuilt) button.IsEnabled = true; }
+            Style = (Style)Root.Resources["RowInputStyle"],
+            ItemsSource = options.Select(OperatorName).ToArray(),
+            SelectedIndex = Array.IndexOf(options, _rt.Coordinator.ActiveOperator)
+        };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = "切换出口",
+            Content = new StackPanel { Spacing = 12, Children =
+                { new TextBlock { Text = "断开本机连接，并使用所选出口重新登录。本次选择优先于连接规则。", TextWrapping = TextWrapping.Wrap }, picker } },
+            PrimaryButtonText = "断开并重新登录",
+            CloseButtonText = "取消"
+        };
+        if (await ShowDialogAsync(dialog) == ContentDialogResult.Primary && picker.SelectedIndex >= 0)
+            await ConnectToOutletAsync(options[picker.SelectedIndex]);
     }
 
-    private async Task OnConnectClicked()
+    private Task ConnectToOutletAsync(Operator outlet) => OnConnectClicked(outlet);
+
+    private async Task OnConnectClicked(Operator? outlet = null)
     {
+        // 未接入校园网时主按钮是「重新检测」，走检测而不是提交登录
+        if (!_uiBuilt || _rt.Exiting) return;
+        if (_rt.PortalDown && outlet is null)
+        {
+            await OnRefreshClicked();
+            return;
+        }
+
         bool reconnect = _rt.State == ConnState.Online;
         PersistToStore();
 
@@ -1590,62 +2551,88 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(profile.Account))
         {
             _rt.AddLog("请先填写学号");
-            AccountBox.Focus(FocusState.Programmatic);
+            StatusNotice.Text = "请先填写学号后再连接";
+            StatusNotice.Visibility = Visibility.Visible;
+            Navigate(NavPage.Settings);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_uiBuilt) try { AccountBox.Focus(FocusState.Programmatic); } catch { }
+            });
             return;
         }
 
         if (string.IsNullOrEmpty(profile.Password))
         {
             _rt.AddLog("请先填写密码");
-            PwdBox.Focus(FocusState.Programmatic);
+            StatusNotice.Text = "请先填写密码后再连接";
+            StatusNotice.Visibility = Visibility.Visible;
+            Navigate(NavPage.Settings);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_uiBuilt) try { PwdBox.Focus(FocusState.Programmatic); } catch { }
+            });
             return;
         }
 
         ConnectBtn.IsEnabled = false;
+        _manualConnecting = true;
+        _requestedOperator = outlet;
         try
         {
-            await _rt.Coordinator.ManualConnectAsync(reconnect: reconnect);
-            if (reconnect) _rt.Devices.Invalidate();
+            await _rt.Coordinator.ManualConnectAsync(switchOutlet: outlet, reconnect: reconnect);
+            if (reconnect || outlet is not null || _rt.Coordinator.State == ConnState.Online) _rt.Devices.Invalidate();
+            if (_rt.Coordinator.State == ConnState.Online) await RefreshDevicesAsync();
+        }
+        catch (Exception ex)
+        {
+            _rt.AddLog("登录操作失败：" + ex.Message);
+            _rt.AddDiagnostic(ex.ToString());
         }
         finally
         {
+            _manualConnecting = false;
+            _requestedOperator = null;
             if (_uiBuilt) ConnectBtn.IsEnabled = true;
         }
     }
 
+    private async void OnRefreshMenuClicked(object sender, RoutedEventArgs e) => await OnRefreshClicked();
+
+    /// <summary>密码小眼睛：切换明文/密文，图标跟着换。</summary>
+    private void OnPwdRevealClicked(object sender, RoutedEventArgs e)
+    {
+        bool reveal = PwdBox.PasswordRevealMode == PasswordRevealMode.Hidden;
+        PwdBox.PasswordRevealMode = reveal ? PasswordRevealMode.Visible : PasswordRevealMode.Hidden;
+        // View（E890）/ Hide（ED1A）一对，线条粗细与其它 Segoe Fluent Icons 一致
+        PwdRevealIcon.Glyph = reveal ? "\uED1A" : "\uE890";
+        ToolTipService.SetToolTip(PwdRevealBtn, reveal ? "隐藏密码" : "显示密码");
+    }
+
     private async Task OnRefreshClicked()
     {
-        RefreshBtn.IsEnabled = false;
-        StatusRefreshIcon.Visibility = Visibility.Collapsed;
-        StatusRefreshProgress.Visibility = Visibility.Visible;
-        StatusRefreshProgress.IsActive = true;
-        StatusRefreshMessage.Visibility = Visibility.Collapsed;
+        if (!_uiBuilt) return;
+
+        RefreshItem.IsEnabled = false;
+        StatusNotice.Visibility = Visibility.Collapsed;
 
         try
         {
             var message = await _rt.Coordinator.RefreshStatusAsync();
-            if (_rt.Exiting) return;
-            if (message is null)
-            {
-                if (_rt.State == ConnState.Online)
-                    _ = UpdatePublicIpAsync(_rt.LastResult, force: true);
-                return;
-            }
-            StatusRefreshMessage.Text = message;
-            StatusRefreshMessage.Visibility = Visibility.Visible;
+            if (_rt.Exiting || !_uiBuilt) return;
+            if (message is null) return;
+
+            StatusNotice.Text = message;
+            StatusNotice.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
         {
-            if (_rt.Exiting) return;
-            StatusRefreshMessage.Text = $"刷新失败：{ex.Message}";
-            StatusRefreshMessage.Visibility = Visibility.Visible;
+            if (_rt.Exiting || !_uiBuilt) return;
+            StatusNotice.Text = $"刷新失败：{ex.Message}";
+            StatusNotice.Visibility = Visibility.Visible;
         }
         finally
         {
-            StatusRefreshProgress.IsActive = false;
-            StatusRefreshProgress.Visibility = Visibility.Collapsed;
-            StatusRefreshIcon.Visibility = Visibility.Visible;
-            RefreshBtn.IsEnabled = true;
+            if (_uiBuilt) RefreshItem.IsEnabled = true;
         }
     }
 
@@ -1661,6 +2648,7 @@ public sealed partial class MainWindow : Window
 
     private void ScheduleSave()
     {
+        if (!_uiReady) return;
         _saveTimer.Stop();
         _saveTimer.Start();
     }
@@ -1691,20 +2679,28 @@ public sealed partial class MainWindow : Window
 
         var s = _rt.Store.Settings;
         s.Account = AccountBox.Text.Trim();
+        var operators = new[] { Operator.Campus, Operator.Mobile, Operator.Unicom, Operator.Telecom };
+        if (DefaultOperatorBox.SelectedIndex >= 0) s.Operator = operators[DefaultOperatorBox.SelectedIndex];
+        double interval = double.TryParse(ReauthenticateValueBox.Text, out double parsedInterval)
+            ? parsedInterval
+            : ReauthenticateValueBox.Value;
+        int multiplier = ReauthenticateUnitBox.SelectedIndex == 1 ? 24 : 1;
+        s.ReauthenticateIntervalHours = ReauthenticateSwitch.IsOn
+            ? (int)Math.Clamp(double.IsFinite(interval) ? Math.Round(interval) * multiplier : 24, 1, 8760)
+            : 0;
         s.AutoReconnect = AutoReconnectSwitch.IsOn;
         s.MinimizeToTray = TraySwitch.IsOn;
         s.KeepAliveOnLock = LockKeepSwitch.IsOn;
 
-        // 巡检时长：NumberBox 的值就是唯一真值，钳到合法范围再落盘
-        double raw = IntervalBox.Value;
+        // 巡检间隔：Slider 的值就是唯一真值，钳到合法范围再落盘
+        double raw = IntervalSlider.Value;
         s.CheckIntervalSeconds = double.IsNaN(raw)
             ? s.CheckIntervalSeconds
             : Math.Clamp((int)Math.Round(raw), MinIntervalSeconds, MaxIntervalSeconds);
 
         s.DeviceGuardEnabled = DeviceGuardSwitch.IsOn;
 
-        double threshold = DeviceGuardThresholdBox.Value;
-        s.DeviceGuardThreshold = double.IsNaN(threshold) ? 2 : Math.Clamp((int)Math.Round(threshold), 1, 50);
+        s.DeviceGuardThreshold = ReadGuardThreshold();
 
         UpdateGuardProbeSettings();
 
@@ -1713,26 +2709,39 @@ public sealed partial class MainWindow : Window
         if (!settingsSaved || !passwordSaved)
             _rt.AddLog("账号或密码保存失败，重启后可能丢失，请检查本地配置目录的写入权限");
 
-        if (AutoStartSwitch.IsOn != s.AutoStart
-            || AutoStartSwitch.IsOn != StartupManager.IsEnabled())
+        if (!_rt.IsUiTest && (AutoStartSwitch.IsOn != s.AutoStart
+            || AutoStartSwitch.IsOn != StartupManager.IsEnabled()))
             _rt.SetAutoStart(AutoStartSwitch.IsOn);
 
         UpdateAutoPill();
+        RefreshDeviceSummary();
+        if (_lastState != ConnState.Online)
+        {
+            var effective = _rt.Profiles.Resolve();
+            AccText.Text = ShortAccount(effective.Account);
+            CurrentOperatorText.Text = OperatorName(_rt.Coordinator.ActiveOperator);
+        }
         _rt.ApplyLockPolicy();
         _rt.RefreshTray();
     }
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        _windowClosed = true;
+        if (_appWindow is not null) _appWindow.Changed -= OnAppWindowChanged;
+        _shownDialog?.Hide();
+        _edgeDock?.Dispose();
+        _deviceActions.Dispose();
         PersistToStore();
 
         _saveTimer.Stop();
-        ClearPublicIp();
+        _uiClock?.Stop();
         _uiBuilt = false;
 
         _theme.Changed -= OnThemeChanged;
         _rt.StateChanged -= OnRuntimeState;
         _rt.Logged -= OnRuntimeLog;
+        _rt.RawLogged -= OnRuntimeRawLog;
         _rt.UpdateAvailable -= ShowUpdateLink;
         _rt.SettingsChanged -= OnRuntimeSettings;
         _rt.LegacyHostsChanged -= OnLegacyHostsChanged;
@@ -1765,3 +2774,48 @@ internal static class BrushCache
         return b;
     }
 }
+
+/// <summary>
+/// 运行日志里的一条「事件」：已经翻译成人话，重复出现只加计数。
+/// 原始日志仍然完整地躺在设置页的「原始调试日志」里。
+/// </summary>
+public sealed class UiLog : System.ComponentModel.INotifyPropertyChanged
+{
+    private string _time = "";
+    private int _count = 1;
+
+    public DateTime At { get; init; }
+    public string Text { get; init; } = "";
+
+    public string Time
+    {
+        get => _time;
+        set
+        {
+            if (_time == value) return;
+            _time = value;
+            Raise(nameof(Time));
+        }
+    }
+
+    public int Count
+    {
+        get => _count;
+        set
+        {
+            if (_count == value) return;
+            _count = value;
+            Raise(nameof(Count));
+            Raise(nameof(CountText));
+        }
+    }
+
+    public string CountText => _count > 1 ? $"重复 {_count} 次" : "";
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    private void Raise(string name) =>
+        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
+}
+
+

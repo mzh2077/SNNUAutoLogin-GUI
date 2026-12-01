@@ -50,6 +50,7 @@ public sealed class CredentialStore : ICredentialSource
     };
 
     // 巡检每几秒就要读一次密码，DPAPI 解密 + 读盘没必要重复做，解密结果缓存在内存里
+    private readonly object _secretGate = new();
     private string? _pwdCache;
     private bool _pwdLoaded;
     private bool _passwordDirty;
@@ -57,7 +58,8 @@ public sealed class CredentialStore : ICredentialSource
 
     // 规则密码按 key 缓存：增删改单条只失效那一条
     private readonly Dictionary<string, string> _rulePwdCache = new(StringComparer.Ordinal);
-    private readonly object _ruleGate = new();
+
+    private enum SecretsReadStatus { Missing, Ok, Unreadable }
 
     /// <summary>加载期间的提示（迁移失败等），由调用方读取后写进日志。</summary>
     public string LastNotice { get; private set; } = "";
@@ -85,10 +87,13 @@ public sealed class CredentialStore : ICredentialSource
             Settings = new AppSettings();
         }
 
-        _pwdCache = null;
-        _pwdLoaded = false;
-        _passwordDirty = false;
-        lock (_ruleGate) _rulePwdCache.Clear();
+        lock (_secretGate)
+        {
+            _pwdCache = null;
+            _pwdLoaded = false;
+            _passwordDirty = false;
+            _rulePwdCache.Clear();
+        }
 
         // 迁移：secrets.json 不存在且 secret.bin 能解时，把它搬进新文件
         if (MigrateSecrets()) LastNotice = "已把旧版密码迁移到多凭据文件";
@@ -122,6 +127,7 @@ public sealed class CredentialStore : ICredentialSource
 
                 settings = JsonSerializer.Deserialize<AppSettings>(
                     JsonSerializer.Serialize(rest, JsonOpts), JsonOpts);
+                if (settings is null) return null;
 
                 if (root.TryGetProperty("ConnectionRules", out var rulesEl)
                     && rulesEl.ValueKind == JsonValueKind.Array)
@@ -173,6 +179,7 @@ public sealed class CredentialStore : ICredentialSource
     private void NormalizeSettings()
     {
         Settings.Account ??= "";
+        if (Settings.ReauthenticateIntervalHours is < 0 or > 8760) Settings.ReauthenticateIntervalHours = 0;
         if (!Enum.IsDefined(Settings.Operator)) Settings.Operator = Operator.Mobile;
         if (Settings.CheckIntervalSeconds is < 4 or > 120) Settings.CheckIntervalSeconds = 8;
 
@@ -222,97 +229,111 @@ public sealed class CredentialStore : ICredentialSource
     {
         password ??= "";
 
-        // 与缓存一致说明没改过，跳过 DPAPI 加密与写盘（点「登录」时不再重复落盘）
-        if (_pwdLoaded && !_passwordDirty && string.Equals(_pwdCache, password, StringComparison.Ordinal)) return true;
-
-        _pwdCache = password;
-        _pwdLoaded = true;
-        _passwordDirty = true;
-
-        try
+        lock (_secretGate)
         {
-            if (!Directory.Exists(Dir)) Directory.CreateDirectory(Dir);
+            // 与缓存一致说明没改过，跳过 DPAPI 加密与写盘（点「登录」时不再重复落盘）
+            if (_pwdLoaded && !_passwordDirty && string.Equals(_pwdCache, password, StringComparison.Ordinal)) return true;
 
-            if (password.Length == 0)
-            {
-                File.Delete(SecretPath);
+            _pwdCache = password;
+            _pwdLoaded = true;
+            _passwordDirty = true;
 
-                // 多凭据文件里的全局条目也要一起清掉
-                var secrets = ReadSecrets();
-                if (secrets is not null && !string.IsNullOrEmpty(secrets.Global))
-                {
-                    secrets.Global = "";
-                    WriteSecrets(secrets);
-                }
-
-                _passwordDirty = false;
-                return true;
-            }
-
-            var data = Encoding.UTF8.GetBytes(password);
             try
             {
-                var cipher = ProtectedData.Protect(data, Entropy, DataProtectionScope.CurrentUser);
+                if (!Directory.Exists(Dir)) Directory.CreateDirectory(Dir);
 
-                // 双写：旧文件留给旧版读，新文件给新版读 —— 降级回旧版也能用当前密码
-                WriteAtomically(SecretPath, cipher);
+                if (password.Length == 0)
+                {
+                    File.Delete(SecretPath);
 
-                var secrets = ReadSecrets() ?? new SecretsFile();
-                secrets.Global = Convert.ToBase64String(cipher);
-                WriteSecrets(secrets);
+                    // 多凭据文件里的全局条目也要一起清掉
+                    var (readStatus, secrets) = ReadSecretsWithStatus();
+                    if (readStatus == SecretsReadStatus.Unreadable) return false;
+                    if (secrets is not null && !string.IsNullOrEmpty(secrets.Global))
+                    {
+                        secrets.Global = "";
+                        if (!WriteSecrets(secrets)) return false;
+                    }
 
-                _passwordDirty = false;
-                return true;
+                    _passwordDirty = false;
+                    return true;
+                }
+
+                var data = Encoding.UTF8.GetBytes(password);
+                try
+                {
+                    var cipher = ProtectedData.Protect(data, Entropy, DataProtectionScope.CurrentUser);
+
+                    // 双写：旧文件留给旧版读，新文件给新版读 —— 降级回旧版也能用当前密码
+                    WriteAtomically(SecretPath, cipher);
+
+                    var (readStatus, existing) = ReadSecretsWithStatus();
+                    if (readStatus == SecretsReadStatus.Unreadable) return false;
+                    var secrets = existing ?? new SecretsFile();
+                    secrets.Global = Convert.ToBase64String(cipher);
+                    if (!WriteSecrets(secrets)) return false;
+
+                    _passwordDirty = false;
+                    return true;
+                }
+                finally { CryptographicOperations.ZeroMemory(data); }
             }
-            finally { CryptographicOperations.ZeroMemory(data); }
+            catch { return false; }
         }
-        catch { return false; }
     }
 
     /// <summary>读取密码（首次解密后缓存，后续调用为纯内存读取）。</summary>
     public string LoadPassword()
     {
-        if (_pwdLoaded) return _pwdCache ?? "";
-
-        _pwdLoaded = true;
-        _pwdCache = "";
-
-        // 先看多凭据文件
-        var secrets = ReadSecrets();
-        if (secrets is not null && !string.IsNullOrEmpty(secrets.Global))
+        lock (_secretGate)
         {
+            if (_pwdLoaded) return _pwdCache ?? "";
+
+            string resolved = "";
+
+            // 先看多凭据文件
+            var secrets = ReadSecrets();
+            if (secrets is not null && !string.IsNullOrEmpty(secrets.Global))
+            {
+                try
+                {
+                    var cipher = Convert.FromBase64String(secrets.Global);
+                    var data = ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
+                    try { resolved = Encoding.UTF8.GetString(data); }
+                    finally { CryptographicOperations.ZeroMemory(data); }
+                    _pwdCache = resolved;
+                    _pwdLoaded = true;
+                    return resolved;
+                }
+                catch
+                {
+                    resolved = "";
+                }
+            }
+
+            // 回退：读旧版单份密码
             try
             {
-                var cipher = Convert.FromBase64String(secrets.Global);
-                var data = ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
-                _pwdCache = Encoding.UTF8.GetString(data);
-                CryptographicOperations.ZeroMemory(data);
-                return _pwdCache;
+                if (File.Exists(SecretPath))
+                {
+                    var cipher = File.ReadAllBytes(SecretPath);
+                    if (cipher.Length > 0)
+                    {
+                        var data = ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
+                        try { resolved = Encoding.UTF8.GetString(data); }
+                        finally { CryptographicOperations.ZeroMemory(data); }
+                    }
+                }
             }
             catch
             {
-                _pwdCache = "";
+                resolved = "";
             }
+
+            _pwdCache = resolved;
+            _pwdLoaded = true;
+            return resolved;
         }
-
-        // 回退：读旧版单份密码
-        try
-        {
-            if (!File.Exists(SecretPath)) return _pwdCache;
-
-            var cipher = File.ReadAllBytes(SecretPath);
-            if (cipher.Length == 0) return _pwdCache;
-
-            var data = ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
-            _pwdCache = Encoding.UTF8.GetString(data);
-            CryptographicOperations.ZeroMemory(data);
-        }
-        catch
-        {
-            _pwdCache = "";
-        }
-
-        return _pwdCache;
     }
 
     public bool HasPassword => LoadPassword().Length > 0;
@@ -324,33 +345,33 @@ public sealed class CredentialStore : ICredentialSource
     {
         if (string.IsNullOrWhiteSpace(ruleId)) return "";
 
-        lock (_ruleGate)
+        lock (_secretGate)
         {
             if (_rulePwdCache.TryGetValue(ruleId, out var cached)) return cached;
-        }
 
-        string result = "";
+            string result = "";
 
-        var secrets = ReadSecrets();
-        if (secrets is not null
-            && secrets.Rules.TryGetValue(ruleId, out var b64)
-            && !string.IsNullOrEmpty(b64))
-        {
-            try
+            var secrets = ReadSecrets();
+            if (secrets is not null
+                && secrets.Rules.TryGetValue(ruleId, out var b64)
+                && !string.IsNullOrEmpty(b64))
             {
-                var cipher = Convert.FromBase64String(b64);
-                var data = ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
-                result = Encoding.UTF8.GetString(data);
-                CryptographicOperations.ZeroMemory(data);
+                try
+                {
+                    var cipher = Convert.FromBase64String(b64);
+                    var data = ProtectedData.Unprotect(cipher, Entropy, DataProtectionScope.CurrentUser);
+                    try { result = Encoding.UTF8.GetString(data); }
+                    finally { CryptographicOperations.ZeroMemory(data); }
+                }
+                catch
+                {
+                    result = "";
+                }
             }
-            catch
-            {
-                result = "";
-            }
-        }
 
-        lock (_ruleGate) _rulePwdCache[ruleId] = result;
-        return result;
+            _rulePwdCache[ruleId] = result;
+            return result;
+        }
     }
 
     /// <summary>写入某条规则的密码。传空串表示删除该条凭据。</summary>
@@ -359,33 +380,38 @@ public sealed class CredentialStore : ICredentialSource
         if (string.IsNullOrWhiteSpace(ruleId)) return false;
         password ??= "";
 
-        try
+        lock (_secretGate)
         {
-            if (!Directory.Exists(Dir)) Directory.CreateDirectory(Dir);
-
-            var secrets = ReadSecrets() ?? new SecretsFile();
-
-            if (password.Length == 0)
+            try
             {
-                secrets.Rules.Remove(ruleId);
-            }
-            else
-            {
-                var data = Encoding.UTF8.GetBytes(password);
-                try
+                if (!Directory.Exists(Dir)) Directory.CreateDirectory(Dir);
+
+                var (readStatus, existing) = ReadSecretsWithStatus();
+                if (readStatus == SecretsReadStatus.Unreadable) return false;
+                var secrets = existing ?? new SecretsFile();
+
+                if (password.Length == 0)
                 {
-                    var cipher = ProtectedData.Protect(data, Entropy, DataProtectionScope.CurrentUser);
-                    secrets.Rules[ruleId] = Convert.ToBase64String(cipher);
+                    secrets.Rules.Remove(ruleId);
                 }
-                finally { CryptographicOperations.ZeroMemory(data); }
+                else
+                {
+                    var data = Encoding.UTF8.GetBytes(password);
+                    try
+                    {
+                        var cipher = ProtectedData.Protect(data, Entropy, DataProtectionScope.CurrentUser);
+                        secrets.Rules[ruleId] = Convert.ToBase64String(cipher);
+                    }
+                    finally { CryptographicOperations.ZeroMemory(data); }
+                }
+
+                if (!WriteSecrets(secrets)) return false;
+
+                _rulePwdCache.Remove(ruleId);
+                return true;
             }
-
-            if (!WriteSecrets(secrets)) return false;
-
-            lock (_ruleGate) _rulePwdCache.Remove(ruleId);
-            return true;
+            catch { return false; }
         }
-        catch { return false; }
     }
 
     /// <summary>删除某条规则的凭据条目。失败只记日志，不抛。</summary>
@@ -393,18 +419,22 @@ public sealed class CredentialStore : ICredentialSource
     {
         if (string.IsNullOrWhiteSpace(ruleId)) return false;
 
-        try
+        lock (_secretGate)
         {
-            var secrets = ReadSecrets();
-            if (secrets is null) return true;
-            if (!secrets.Rules.Remove(ruleId)) return true;
+            try
+            {
+                var (readStatus, secrets) = ReadSecretsWithStatus();
+                if (readStatus == SecretsReadStatus.Missing) return true;
+                if (readStatus == SecretsReadStatus.Unreadable || secrets is null) return false;
+                if (!secrets.Rules.Remove(ruleId)) return true;
 
-            if (!WriteSecrets(secrets)) return false;
+                if (!WriteSecrets(secrets)) return false;
 
-            lock (_ruleGate) _rulePwdCache.Remove(ruleId);
-            return true;
+                _rulePwdCache.Remove(ruleId);
+                return true;
+            }
+            catch { return false; }
         }
-        catch { return false; }
     }
 
     /// <summary>该规则是否已设置密码。</summary>
@@ -450,23 +480,29 @@ public sealed class CredentialStore : ICredentialSource
 
     private SecretsFile? ReadSecrets()
     {
+        var (status, secrets) = ReadSecretsWithStatus();
+        return status == SecretsReadStatus.Ok ? secrets : null;
+    }
+
+    private (SecretsReadStatus Status, SecretsFile? File) ReadSecretsWithStatus()
+    {
         try
         {
-            if (!File.Exists(SecretsPath)) return null;
+            if (!File.Exists(SecretsPath)) return (SecretsReadStatus.Missing, null);
 
             var json = File.ReadAllText(SecretsPath, Encoding.UTF8);
             var secrets = JsonSerializer.Deserialize<SecretsFile>(json, JsonOpts);
-            if (secrets is null) return null;
+            if (secrets is null) return (SecretsReadStatus.Unreadable, null);
 
-            // 未知版本只读不改
-            if (secrets.SchemaVersion < 1) return null;
+            // 未知版本只读不改（目前只支持 SchemaVersion == 1）
+            if (secrets.SchemaVersion != 1) return (SecretsReadStatus.Unreadable, null);
 
             secrets.Rules ??= new Dictionary<string, string>(StringComparer.Ordinal);
-            return secrets;
+            return (SecretsReadStatus.Ok, secrets);
         }
         catch
         {
-            return null;
+            return (SecretsReadStatus.Unreadable, null);
         }
     }
 
@@ -495,3 +531,4 @@ public sealed class CredentialStore : ICredentialSource
         }
     }
 }
+

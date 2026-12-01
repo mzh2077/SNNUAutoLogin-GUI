@@ -1,14 +1,27 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace SNNUAutoLogin.Services;
+
+/// <summary>托盘提示的三种连接状态，图标与窗口统一使用彩色主图标。</summary>
+public enum TrayIconKind
+{
+    Connected,
+    Disconnected,
+    Error
+}
 
 public sealed class TrayMenuState
 {
     public bool AutoStart { get; set; }
     public bool AutoReconnect { get; set; }
     public bool MinimizeToTray { get; set; } = true;
-    public string Tip { get; set; } = "校园网自动登录";
+    public string Tip { get; set; } = "SNNU 校园网助手";
+
+    /// <summary>图标形态。默认按「未连接」显示，状态变化时由 AppRuntime 显式赋值。</summary>
+    public TrayIconKind IconKind { get; set; } = TrayIconKind.Disconnected;
 }
 
 /// <summary>
@@ -33,6 +46,8 @@ public sealed class TrayIcon : IDisposable
     private const int WM_LBUTTONDBLCLK = 0x0203;
     private const int WM_RBUTTONUP = 0x0205;
     private const int WM_CONTEXTMENU = 0x007B;
+    private const int WM_SETTINGCHANGE = 0x001A;
+    private const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
 
     private const uint NIF_MESSAGE = 0x01;
     private const uint NIF_ICON = 0x02;
@@ -78,7 +93,16 @@ public sealed class TrayIcon : IDisposable
     private IntPtr _icon;
     private TrayMenuState _state = new();
     private bool _added;
+    private bool _version4;
+    private bool _menuOpen;
     private bool _disposed;
+
+    // 图标按 状态 × 任务栏主题 组合，句柄加载后缓存，避免每次状态变化都读写磁盘。
+    private TrayIconKind _iconKind = TrayIconKind.Disconnected;
+    private bool _lightTaskbar = true;
+    private string _assetDir = AppContext.BaseDirectory;
+    private readonly Dictionary<string, IntPtr> _iconCache = new();
+    private readonly HashSet<IntPtr> _sharedIcons = new();
 
     public bool IsVisible => _added && !_disposed;
 
@@ -116,7 +140,12 @@ public sealed class TrayIcon : IDisposable
     public bool Show(TrayMenuState state, string exePath)
     {
         _state = state;
-        if (_icon == IntPtr.Zero) _icon = LoadAppIcon(exePath);
+        _iconKind = state.IconKind;
+        _lightTaskbar = IsLightTaskbar();
+        _assetDir = string.IsNullOrEmpty(exePath)
+            ? AppContext.BaseDirectory
+            : Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
+        _icon = PickIcon();
 
         var data = BuildData();
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
@@ -130,7 +159,7 @@ public sealed class TrayIcon : IDisposable
             if (_added)
             {
                 data.uTimeoutOrVersion = NOTIFYICON_VERSION_4;
-                Shell_NotifyIconW(NIM_SETVERSION, ref data);
+                _version4 = Shell_NotifyIconW(NIM_SETVERSION, ref data);
             }
         }
         else
@@ -156,6 +185,22 @@ public sealed class TrayIcon : IDisposable
     public void UpdateState(TrayMenuState state)
     {
         _state = state;
+        bool light = IsLightTaskbar();
+        bool iconChanged = state.IconKind != _iconKind || light != _lightTaskbar;
+        _iconKind = state.IconKind;
+        _lightTaskbar = light;
+
+        if (!_added) return;
+
+        if (iconChanged)
+        {
+            _icon = PickIcon();
+            var iconData = BuildData();
+            iconData.uFlags = NIF_ICON;
+            iconData.hIcon = _icon;
+            Shell_NotifyIconW(NIM_MODIFY, ref iconData);
+        }
+
         UpdateTip(state.Tip);
     }
 
@@ -171,6 +216,18 @@ public sealed class TrayIcon : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
+        // 保留主题通知和资源命名兼容；两套资源现在都使用统一的彩色主图标。
+        if ((msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED)
+            && _added && IsLightTaskbar() != _lightTaskbar)
+        {
+            _lightTaskbar = !_lightTaskbar;
+            _icon = PickIcon();
+            var d = BuildData();
+            d.uFlags = NIF_ICON;
+            d.hIcon = _icon;
+            Shell_NotifyIconW(NIM_MODIFY, ref d);
+        }
+
         if (msg == _taskbarCreatedMsg && _taskbarCreatedMsg != 0)
         {
             // 资源管理器重启后图标会被清掉，重新挂一次
@@ -195,7 +252,9 @@ public sealed class TrayIcon : IDisposable
                 return IntPtr.Zero;
             }
 
-            if (mouse is WM_RBUTTONUP or WM_CONTEXTMENU)
+            // NOTIFYICON_VERSION_4 下右键会先后触发 WM_RBUTTONUP 和 WM_CONTEXTMENU；
+            // 只响应 WM_CONTEXTMENU（同时覆盖右键与键盘 Shift+F10），避免菜单弹两次。
+            if (_version4 ? mouse == WM_CONTEXTMENU : mouse is WM_RBUTTONUP or WM_CONTEXTMENU)
             {
                 ShowMenu();
                 return IntPtr.Zero;
@@ -215,24 +274,26 @@ public sealed class TrayIcon : IDisposable
 
     private void ShowMenu()
     {
+        if (_menuOpen || _disposed) return;
         var menu = CreatePopupMenu();
         if (menu == IntPtr.Zero) return;
 
+        _menuOpen = true;
         try
         {
-            AppendMenu(menu, MF_STRING | MF_DEFAULT, CmdShow, "显示主窗口");
-            AppendMenu(menu, MF_STRING, CmdLogin, "立即登录");
-            AppendMenu(menu, MF_SEPARATOR, 0, null);
+            AppendMenu(menu, MF_STRING | MF_DEFAULT, (UIntPtr)CmdShow, "显示主窗口");
+            AppendMenu(menu, MF_STRING, (UIntPtr)CmdLogin, "立即登录");
+            AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
 
             AppendMenu(menu, MF_STRING | (_state.AutoStart ? MF_CHECKED : 0),
-                CmdToggleAutoStart, "开机自动登录");
+                (UIntPtr)CmdToggleAutoStart, "开机自动登录");
             AppendMenu(menu, MF_STRING | (_state.AutoReconnect ? MF_CHECKED : 0),
-                CmdToggleReconnect, "断线自动重连");
+                (UIntPtr)CmdToggleReconnect, "断线自动重连");
             AppendMenu(menu, MF_STRING | (_state.MinimizeToTray ? MF_CHECKED : 0),
-                CmdToggleTray, "关闭窗口时最小化到托盘");
+                (UIntPtr)CmdToggleTray, "关闭窗口时最小化到托盘");
 
-            AppendMenu(menu, MF_SEPARATOR, 0, null);
-            AppendMenu(menu, MF_STRING, CmdExit, "退出");
+            AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
+            AppendMenu(menu, MF_STRING, (UIntPtr)CmdExit, "退出");
 
             GetCursorPos(out POINT pt);
 
@@ -253,6 +314,7 @@ public sealed class TrayIcon : IDisposable
         }
         finally
         {
+            _menuOpen = false;
             DestroyMenu(menu);
         }
     }
@@ -260,7 +322,61 @@ public sealed class TrayIcon : IDisposable
     private static string Clip(string s, int max) =>
         s.Length <= max ? s : s[..max];
 
-    private static IntPtr LoadAppIcon(string exePath)
+    /// <summary>读系统任务栏主题，兼容已有托盘资源文件命名。</summary>
+    private static bool IsLightTaskbar()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            object? v = key?.GetValue("SystemUsesLightTheme");
+            return v is int i ? i != 0 : true;
+        }
+        catch { return true; }
+    }
+
+    /// <summary>
+    /// 按「状态 × 主题」取图标句柄。ico 文件缺失时回退到从 exe 抽主图标。
+    /// 保留状态/主题文件名用于兼容；各文件均由同一个彩色主图标生成。
+    /// </summary>
+    private IntPtr PickIcon()
+    {
+        string kind = _iconKind switch
+        {
+            TrayIconKind.Connected => "connected",
+            TrayIconKind.Error => "error",
+            _ => "disconnected"
+        };
+        string theme = _lightTaskbar ? "dark" : "light";
+        string key = kind + "_" + theme;
+
+        if (_iconCache.TryGetValue(key, out var cached)) return cached;
+
+        IntPtr icon = IntPtr.Zero;
+        try
+        {
+            string path = Path.Combine(_assetDir, "Assets", "tray", $"tray_{key}.ico");
+            // 用 ExtractIconEx 而不是 LoadImageW：本机 LoadImageW 从文件加载 ico 一律
+            // 返回 err=1813（连系统标准 ICO 也失败），ExtractIconEx 则稳定可用。
+            if (File.Exists(path) && ExtractIconExW(path, 0, out var large, out var small, 1) > 0)
+            {
+                icon = small != IntPtr.Zero ? small : large;
+                if (icon == small && large != IntPtr.Zero) DestroyIcon(large);
+                else if (icon == large && small != IntPtr.Zero) DestroyIcon(small);
+            }
+        }
+        catch { }
+
+        if (icon == IntPtr.Zero)
+        {
+            (icon, bool shared) = LoadAppIcon(Path.Combine(_assetDir, "SNNUAutoLogin.exe"));
+            if (shared && icon != IntPtr.Zero) _sharedIcons.Add(icon);
+        }
+        _iconCache[key] = icon;
+        return icon;
+    }
+
+    private static (IntPtr Handle, bool Shared) LoadAppIcon(string exePath)
     {
         try
         {
@@ -269,14 +385,14 @@ public sealed class TrayIcon : IDisposable
                 if (small != IntPtr.Zero)
                 {
                     if (large != IntPtr.Zero) DestroyIcon(large);
-                    return small;
+                    return (small, false);
                 }
-                if (large != IntPtr.Zero) return large;
+                if (large != IntPtr.Zero) return (large, false);
             }
         }
         catch { }
 
-        return LoadIconW(IntPtr.Zero, (IntPtr)32512); // IDI_APPLICATION
+        return (LoadIconW(IntPtr.Zero, (IntPtr)32512), true); // IDI_APPLICATION（共享句柄，不可 DestroyIcon）
     }
 
     public void Dispose()
@@ -293,11 +409,13 @@ public sealed class TrayIcon : IDisposable
                 _added = false;
             }
 
-            if (_icon != IntPtr.Zero)
+            foreach (var icon in _iconCache.Values)
             {
-                DestroyIcon(_icon);
-                _icon = IntPtr.Zero;
+                if (icon != IntPtr.Zero && !_sharedIcons.Contains(icon)) DestroyIcon(icon);
             }
+            _iconCache.Clear();
+            _sharedIcons.Clear();
+            _icon = IntPtr.Zero;
 
             if (_hwnd != IntPtr.Zero)
             {
@@ -387,7 +505,7 @@ public sealed class TrayIcon : IDisposable
     private static extern IntPtr CreatePopupMenu();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool AppendMenu(IntPtr menu, uint flags, int id, string? item);
+    private static extern bool AppendMenu(IntPtr menu, uint flags, UIntPtr id, string? item);
 
     [DllImport("user32.dll")]
     private static extern bool DestroyMenu(IntPtr menu);
@@ -415,3 +533,4 @@ public sealed class TrayIcon : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr LoadIconW(IntPtr hInstance, IntPtr iconName);
 }
+

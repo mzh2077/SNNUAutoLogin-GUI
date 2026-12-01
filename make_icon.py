@@ -1,153 +1,245 @@
-import math, struct, zlib, os
+"""从 Assets/icon-main.svg、icon-small.svg 生成全部图标资源。
 
-S = 1024  # 超采样画布
+只依赖 Pillow + 本机 Edge（headless 渲染 SVG）。所有尺寸都从一张 2048px 的母版
+LANCZOS 降采样，避免小尺寸各画一遍导致笔画粗细不一致。
 
-def lerp(a, b, t):
-    return a + (b - a) * t
+产出：
+  Assets/app.ico                     16/20/24/32/40/48/64/256，同一个主图标
+  Assets/app_16/32/64/256.png        关于页、标题栏、磁贴共用
+  Assets/Square44x44.png 等 MSIX 磁贴   居中、四周 15% 边距
+  Assets/tray/tray_{connected,disconnected,error}_{dark,light}.ico   16/20/24，与主图标一致
 
-# ── 圆角矩形 + 渐变 + wifi ──
-def render(size):
-    W = H = size
-    r = size * 0.225                    # 圆角半径
-    cxp, cyp = W * 0.5, H * 0.745       # wifi 原点
-    arcs = [(0.300, 0.072), (0.205, 0.072), (0.110, 0.072)]
-    dot_r = 0.072
+说明：源 SVG 的画布是 1024，图形本身只占左下约 66%。这里按「墨迹外框」等比裁切并
+四周留 5% 空隙再缩放，图形的形状、比例、颜色都不动——不裁的话 16px 下会挤在角落里
+只剩一小点。
+"""
+import os
+import re
+import struct
+import subprocess
+import tempfile
+import pathlib
+import zlib
 
-    top = (0x3A, 0x93, 0xF2)
-    bot = (0x0A, 0x5B, 0xC2)
+from PIL import Image
 
-    buf = bytearray(W * H * 4)
+HERE = pathlib.Path(__file__).resolve().parent
+ASSETS = HERE / "Assets"
+TRAY = ASSETS / "tray"
 
-    for y in range(H):
-        fy = y + 0.5
-        for x in range(W):
-            fx = x + 0.5
+EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 
-            # --- 圆角矩形遮罩（1px 抗锯齿）---
-            qx = abs(fx - W / 2) - (W / 2 - r)
-            qy = abs(fy - H / 2) - (H / 2 - r)
-            ox, oy = max(qx, 0.0), max(qy, 0.0)
-            d_rect = math.hypot(ox, oy) + min(max(qx, qy), 0.0) - r
-            mask = min(max(0.5 - d_rect, 0.0), 1.0)
-            if mask <= 0:
-                continue
+MASTER = 2048          # 母版边长
+INK_PAD = 0.05         # 裁切后四周留白（占成品边长）
 
-            # --- 渐变背景 ---
-            t = (fx / W) * 0.45 + (fy / H) * 0.55
-            cr = int(lerp(top[0], bot[0], t))
-            cg = int(lerp(top[1], bot[1], t))
-            cb = int(lerp(top[2], bot[2], t))
+ICO_SMALL = [16, 20, 24, 32]      # 小尺寸也从 icon-main.svg 生成
+ICO_LARGE = [40, 48, 64, 256]
 
-            # --- wifi 图形 ---
-            dx = fx - cxp
-            dy = cyp - fy          # 向上为正
-            dist = math.hypot(dx, dy)
-            ang = math.degrees(math.atan2(dy, dx)) if dist > 0.0001 else 0.0
+# 托盘单色：深色墨（浅色任务栏）/ 白色（深色任务栏）
+INK_LIGHT_TASKBAR = "#1A1A1A"
+INK_DARK_TASKBAR = "#FFFFFF"
 
-            white = 0.0
+_browser = None
 
-            # 底部圆点
-            if dist < dot_r * size:
-                white = max(white, min(max(0.5 - (dist - dot_r * size), 0.0), 1.0))
 
-            # 三圈圆弧：角度 45°~135°
-            if 30.0 <= ang <= 150.0:
-                # 角度边缘羽化
-                a_fade = min((ang - 30.0) / 6.0, (150.0 - ang) / 6.0, 1.0)
-                a_fade = max(a_fade, 0.0)
-                for R, lw in arcs:
-                    rr = R * size
-                    half = lw * size / 2.0
-                    dd = abs(dist - rr)
-                    core = min(max(half - dd + 0.5, 0.0), 1.0)
-                    if core > 0:
-                        white = max(white, core * a_fade)
+def browser():
+    global _browser
+    if _browser:
+        return _browser
+    for p in (EDGE, CHROME):
+        if os.path.exists(p):
+            _browser = p
+            return p
+    raise SystemExit("找不到 Edge / Chrome，无法渲染 SVG")
 
-            if white > 0:
-                cr = int(lerp(cr, 255, white))
-                cg = int(lerp(cg, 255, white))
-                cb = int(lerp(cb, 255, white))
 
-            i = (y * W + x) * 4
-            buf[i] = cr
-            buf[i + 1] = cg
-            buf[i + 2] = cb
-            buf[i + 3] = int(mask * 255)
-    return buf, W, H
+def read_svg(path):
+    """取出 <svg> 内部的 defs/图形；顺手去掉 c2pa metadata（只是签名清单，不参与绘制）。"""
+    s = pathlib.Path(path).read_text(encoding="utf-8")
+    s = re.sub(r"<metadata>.*?</metadata>", "", s, flags=re.S)
+    inner = re.sub(r"^.*?<svg[^>]*>", "", s, flags=re.S)
+    inner = re.sub(r"</svg>\s*$", "", inner, flags=re.S)
+    return inner.strip()
 
-def downsample(buf, W, H, nw, nh):
-    nw = int(nw); nh = int(nh)
-    out = bytearray(nw * nh * 4)
-    sw, sh = W / nw, H / nh
-    for y in range(nh):
-        y0 = int(y * sh); y1 = max(y0 + 1, int((y + 1) * sh))
-        for x in range(nw):
-            x0 = int(x * sw); x1 = max(x0 + 1, int((x + 1) * sw))
-            r = g = b = a = 0; n = 0
-            for yy in range(y0, y1):
-                base = yy * W
-                for xx in range(x0, x1):
-                    i = (base + xx) * 4
-                    av = buf[i + 3]
-                    r += buf[i] * av; g += buf[i + 1] * av; b += buf[i + 2] * av
-                    a += av; n += 1
-            i = (y * nw + x) * 4
-            if a > 0:
-                out[i] = r // a; out[i + 1] = g // a; out[i + 2] = b // a
-                out[i + 3] = a // n
-            else:
-                out[i + 3] = 0
-    return out, nw, nh
 
-def png_bytes(buf, w, h):
-    raw = bytearray()
-    for y in range(h):
-        raw.append(0)
-        raw += buf[y * w * 4:(y + 1) * w * 4]
+def _shot(inner, box, px, out):
+    """把 svg 内部内容按 viewBox=box 渲染成 px×px 的 PNG（透明底）。"""
+    vx, vy, vw, vh = box
+    html = (
+        '<!doctype html><html><head><meta charset="utf-8"><style>'
+        "html,body{margin:0;padding:0;background:transparent;overflow:hidden}"
+        f"svg{{display:block;width:{px}px;height:{px}px}}"
+        "</style></head><body>"
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vx} {vy} {vw} {vh}">{inner}</svg>'
+        "</body></html>"
+    )
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="icon_"))
+    page = tmp / "a.html"
+    page.write_text(html, encoding="utf-8")
+    cmd = [
+        browser(), "--headless=new", "--disable-gpu", "--hide-scrollbars",
+        "--force-device-scale-factor=1", f"--user-data-dir={tmp / 'prof'}",
+        f"--window-size={px},{px}", "--default-background-color=00000000",
+        f"--screenshot={out}", page.as_uri(),
+    ]
+    subprocess.run(cmd, capture_output=True, timeout=180)
+    return Image.open(out).convert("RGBA")
 
-    def chunk(tag, data):
-        c = struct.pack('>I', len(data)) + tag + data
-        return c + struct.pack('>I', zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-    ihdr = struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)
-    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr)
-            + chunk(b'IDAT', zlib.compress(bytes(raw), 9)) + chunk(b'IEND', b''))
+def ink_box(img):
+    b = img.getbbox()
+    if b is None:
+        raise SystemExit("SVG 渲染为空")
+    return b
 
-print('rendering base...')
-base, BW, BH = render(S)
-print('base done')
 
-sizes = [256, 128, 64, 48, 32, 24, 16]
-images = []
-for s in sizes:
-    if s == S:
-        images.append((base, S, S))
-    else:
-        images.append(downsample(base, BW, BH, s, s))
-    print('scaled', s)
+def square_box(img, pad_ratio=INK_PAD):
+    """把墨迹外框扩成正方形，四周加 pad_ratio 的留白，返回 (x,y,w,h)。"""
+    x0, y0, x1, y1 = ink_box(img)
+    w, h = x1 - x0, y1 - y0
+    side = max(w, h) * (1 + 2 * pad_ratio)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    return (cx - side / 2, cy - side / 2, side, side)
 
-pngs = [(png_bytes(b, w, h), w, h) for b, w, h in images]
 
-# ICO
-count = len(pngs)
-head = struct.pack('<HHH', 0, 1, count)
-entries = b''
-offset = 6 + 16 * count
-blobs = b''
-for data, w, h in pngs:
-    ww = 0 if w >= 256 else w
-    hh = 0 if h >= 256 else h
-    entries += struct.pack('<BBBBHHII', ww, hh, 0, 0, 1, 32, len(data), offset)
-    blobs += data
-    offset += len(data)
+def master(inner):
+    """先按原画布渲一张，量出墨迹外框，再按外框裁一次。"""
+    raw = _shot(inner, (0, 0, 1024, 1024), MASTER, str(pathlib.Path(tempfile.mkdtemp()) / "raw.png"))
+    x, y, side, _ = square_box(raw)
+    k = 1024 / MASTER
+    return _shot(inner, (x * k, y * k, side * k, side * k),
+                 MASTER, str(pathlib.Path(tempfile.mkdtemp()) / "crop.png"))
 
-out_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Assets', 'app.ico')
-os.makedirs(os.path.dirname(out_path), exist_ok=True)
-with open(out_path, 'wb') as f:
-    f.write(head + entries + blobs)
 
-# 同时导出 256 预览图
-with open(os.path.join(os.path.dirname(out_path), 'app_256.png'), 'wb') as f:
-    f.write(pngs[0][0])
+def scale(img, size):
+    return img.resize((size, size), Image.LANCZOS) if img.size != (size, size) else img
 
-print('ico written:', out_path, os.path.getsize(out_path), 'bytes')
+
+# ─────────────────────────── ICO ───────────────────────────
+
+def png_bytes(img):
+    tmp = pathlib.Path(tempfile.mkdtemp()) / "x.png"
+    img.save(tmp, format="PNG", optimize=True)
+    return tmp.read_bytes()
+
+
+def write_ico(path, entries):
+    """entries: [(size, PIL.Image)]；256 的目录项宽高记 0，data 统一存 PNG。"""
+    entries = sorted(entries, key=lambda e: e[0])
+    blobs, dirs = b"", b""
+    offset = 6 + 16 * len(entries)
+    for size, img in entries:
+        data = png_bytes(img)
+        w = 0 if size >= 256 else size
+        dirs += struct.pack("<BBBBHHII", w, w, 0, 0, 1, 32, len(data), offset)
+        blobs += data
+        offset += len(data)
+    pathlib.Path(path).write_bytes(struct.pack("<HHH", 0, 1, len(entries)) + dirs + blobs)
+
+
+# ─────────────────────────── 托盘 ───────────────────────────
+
+TRAY_ARCS = [
+    ("M220 235.7 A569.3 569.3 0 0 1 789.3 805", 100),
+    ("M220 475.7 A329.3 329.3 0 0 1 549.3 805", 100),
+]
+
+BADGE_C, BADGE_R = 815, 215      # 感叹号角标的圆心与半径（1024 画布）
+SLASH_GAP, SLASH_W = 260, 120    # 斜线两侧挖空的宽度、斜线本身的宽度
+
+
+def tray_svg(color, state):
+    """单色托盘图标：只留 icon-small 里的两层波纹（去掉学士帽、去掉直腿），
+    state = connected / disconnected / error。
+
+    角标都用 mask 挖透明缝，不依赖托盘背景色，浅色/深色任务栏都能贴。
+    """
+    body = "".join(
+        f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{w}" '
+        f'stroke-linecap="round"/>'
+        for d, w in TRAY_ARCS
+    )
+
+    mask = ""
+    overlay = ""
+
+    if state == "disconnected":
+        # 一道斜线压在波纹上，两侧挖 200 单位的透明缝
+        mask = ('<mask id="cut"><rect width="1024" height="1024" fill="#fff"/>'
+                f'<path d="M170 150 L870 850" stroke="#000" stroke-width="{SLASH_GAP}" '
+                'stroke-linecap="round"/></mask>')
+        overlay = (f'<path d="M170 150 L870 850" stroke="{color}" stroke-width="{SLASH_W}" '
+                   'stroke-linecap="round"/>')
+        body = f'<g mask="url(#cut)">{body}</g>'
+
+    elif state == "error":
+        # 右下角实心圆，感叹号是挖空的；圆外再挖一圈缝，不压住波纹
+        c, r = BADGE_C, BADGE_R
+        bar_w, bar_h = int(r * 0.30), int(r * 0.62)
+        mask = (f'<mask id="cut"><rect width="1024" height="1024" fill="#fff"/>'
+                f'<circle cx="{c}" cy="{c}" r="{int(r * 1.34)}" fill="#000"/>'
+                f'<circle cx="{c}" cy="{c}" r="{r}" fill="#fff"/>'
+                f'<rect x="{c - bar_w // 2}" y="{c - int(r * 0.46)}" width="{bar_w}" '
+                f'height="{bar_h}" rx="{bar_w // 2}" fill="#000"/>'
+                f'<circle cx="{c}" cy="{c + int(r * 0.44)}" r="{int(r * 0.16)}" fill="#000"/></mask>')
+        overlay = f'<circle cx="{c}" cy="{c}" r="{r}" fill="{color}" mask="url(#cut)"/>'
+        body = f'<g mask="url(#cut)">{body}</g>'
+
+    return f"<defs>{mask}</defs>{body}{overlay}"
+
+
+def mono_master(inner):
+    """单色图标母版：按原始 1024 画布渲一次，裁到墨迹外框后再渲一次（一次一状态）。"""
+    raw = _shot(inner, (0, 0, 1024, 1024), 1024, str(pathlib.Path(tempfile.mkdtemp()) / "m.png"))
+    x, y, side, _ = square_box(raw, pad_ratio=0.04)
+    return _shot(inner, (x, y, side, side), 1024, str(pathlib.Path(tempfile.mkdtemp()) / "mc.png"))
+
+
+# ─────────────────────────── 磁贴 ───────────────────────────
+
+def tile(img, w, h, content=0.70):
+    """把图标居中放进 w×h 的透明画布，长边占 content，四周留白。"""
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    side = int(round(min(w, h) * content))
+    ic = scale(img, side)
+    out.alpha_composite(ic, ((w - side) // 2, (h - side) // 2))
+    return out
+
+
+def main():
+    ASSETS.mkdir(exist_ok=True)
+    TRAY.mkdir(exist_ok=True)
+
+    print("渲染母版…")
+    big = master(read_svg(ASSETS / "icon-main.svg"))
+
+    # app.ico
+    entries = [(s, scale(big, s)) for s in ICO_SMALL + ICO_LARGE]
+    write_ico(ASSETS / "app.ico", entries)
+    print("app.ico", (ASSETS / "app.ico").stat().st_size, "bytes", [s for s, _ in entries])
+
+    # 单独 PNG
+    for name, img, s in (("app_16.png", big, 16), ("app_32.png", big, 32),
+                         ("app_64.png", big, 64), ("app_256.png", big, 256)):
+        scale(img, s).save(ASSETS / name)
+    print("app_16/32/64/256.png")
+
+    # MSIX 磁贴
+    tile(scale(big, 256), 44, 44).save(ASSETS / "Square44x44.png")
+    tile(scale(big, 256), 44, 44).save(ASSETS / "Square44x44.targetsize-44_altform-unplated.png")
+    tile(big, 150, 150).save(ASSETS / "Square150x150.png")
+    tile(big, 310, 150).save(ASSETS / "Wide310x150.png")
+    tile(big, 256, 256).save(ASSETS / "StoreLogo-256.png")
+    print("tiles 44/150/310x150/256")
+
+    # 托盘与窗口使用同一彩色主图标；三态通过现有悬浮提示表达。
+    # 保留原来的状态/主题文件名，兼容已存在的托盘加载逻辑。
+    for state in ("connected", "disconnected", "error"):
+        for theme, color in (("dark", INK_LIGHT_TASKBAR), ("light", INK_DARK_TASKBAR)):
+            write_ico(TRAY / f"tray_{state}_{theme}.ico", [(s, scale(big, s)) for s in (16, 20, 24)])
+    print("tray 6 个 ico（16/20/24）")
+
+
+if __name__ == "__main__":
+    main()

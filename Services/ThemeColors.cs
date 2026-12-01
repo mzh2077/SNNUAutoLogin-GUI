@@ -46,7 +46,19 @@ public sealed class ThemeColors : IDisposable
     /// <summary>按当前主题重新解析全部颜色。</summary>
     public void Refresh(bool? isDark = null)
     {
-        if (isDark.HasValue) _dark = isDark.Value;
+        if (isDark.HasValue)
+        {
+            _dark = isDark.Value;
+        }
+        else
+        {
+            try
+            {
+                var bg = _ui.GetColorValue(UIColorType.Background);
+                _dark = (5 * bg.G + 2 * bg.R + bg.B) < (8 * 128);
+            }
+            catch { }
+        }
 
         try
         {

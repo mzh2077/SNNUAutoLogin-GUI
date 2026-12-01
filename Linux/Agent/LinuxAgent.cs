@@ -151,6 +151,7 @@ internal sealed class LinuxAgent : IAsyncDisposable
                 _settingsVersion = Guid.NewGuid();
                 await _credentials.LoadMissingPasswordsAsync(ct);
                 _login.InvalidateNetwork();
+                _ = _guard.EvaluateAsync();
                 return StatusReply();
             case "unlock":
                 await _credentials.LoadMissingPasswordsAsync(ct);
@@ -158,10 +159,11 @@ internal sealed class LinuxAgent : IAsyncDisposable
                 return StatusReply();
             case "password":
                 bool saved = await _credentials.SetPasswordAsync(request.RuleId ?? "default", request.Password ?? "", request.Save, ct);
+                _login.RequestImmediateCheck();
                 return StatusReply(true, saved ? "" : "密钥环不可写，密码仅保留在当前后台进程。");
             case "login":
                 await _login.ManualConnectAsync();
-                return StatusReply(_login.LastResult?.Success == true);
+                return StatusReply(_login.LastResult?.Success == true, _login.LastResult?.Message ?? "");
             case "captcha":
                 var image = _login.HasPendingCaptcha ? _login.PendingCaptcha : null;
                 return new(image is not null, image is null ? "当前没有验证码" : "")
@@ -190,7 +192,13 @@ internal sealed class LinuxAgent : IAsyncDisposable
                     await _devices.RefreshAsync(disconnectPort ?? _profiles.Resolve().Port, ct);
                 }
                 bool disconnected = await _devices.DisconnectSelfAsync(ct);
-                return DevicesReply(disconnected);
+                if (disconnected)
+                {
+                    _deviceTokens.Clear();
+                    _login.RequestImmediateCheck();
+                    return new(true, "已断开本机") { Devices = Array.Empty<DeviceView>(), Status = Status() };
+                }
+                return DevicesReply(false);
             case "probe":
                 var probe = await _guard.ProbeNowAsync();
                 return new(probe.Success, probe.Detail) { Probe = probe, Status = Status() };

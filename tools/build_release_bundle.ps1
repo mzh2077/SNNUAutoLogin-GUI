@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 #  一键出包：精简 portable 目录 + Portable EXE 启动器 + 安装包
 #
 #  用法：
@@ -21,7 +21,7 @@ $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $destination = [IO.Path]::GetFullPath($OutputDirectory)
 
 $project = Join-Path $repo 'SNNUAutoLogin.csproj'
-[xml]$projectXml = Get-Content -LiteralPath $project
+[xml]$projectXml = Get-Content -LiteralPath $project -Encoding UTF8 -Raw
 $version = $projectXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 $assembly = 'SNNUAutoLogin'
 if ($AssemblySuffix) { $assembly = "SNNUAutoLogin$AssemblySuffix" }
@@ -127,11 +127,7 @@ foreach ($g in $trimGroups.Keys) {
     if ($hit -gt 0) { Write-Host "  裁剪 $g : $hit 个文件" -ForegroundColor DarkGray }
     $trimmed += $hit
 }
-# 语言资源只留简体中文与英文回退
-foreach ($d in @('zh-CN', 'en-us')) {
-    $p = Join-Path $publish $d
-    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
-}
+# 语言资源目录已由 SNNUAutoLogin.csproj 的 TrimUnusedRuntime 裁剪，只保留 zh-CN 与 en-us
 Write-Host "  共裁掉 $trimmed 个未加载程序集" -ForegroundColor Green
 
 # ---------------------------------------------------------------------------
@@ -149,7 +145,7 @@ $portableName = "$assembly-Portable-$version-win-x64"
 $portableDir = Join-Path $destination $portableName
 if (Test-Path -LiteralPath $portableDir) { Remove-Item -LiteralPath $portableDir -Recurse -Force }
 New-Item -ItemType Directory -Path $portableDir -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $publish '*') -Destination $portableDir -Recurse -Force
+Copy-Item -Path (Join-Path $publish '*') -Destination $portableDir -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $repo 'README.md') -Destination $portableDir -Force
 
 $zip = Join-Path $destination "$portableName.zip"
@@ -167,7 +163,7 @@ $launcher = Join-Path $repo 'tools\launcher\Launcher.cs'
 if (Test-Path -LiteralPath $launcher) {
     $launcherExe = Join-Path $destination "$assembly-Portable-$version.exe"
     & (Join-Path $repo 'tools\launcher\build_launcher.ps1') `
-        -Archive $zip -OutputExe $launcherExe -TargetExe $exeName -AppName '陕师大校园网自动登录' | Out-Host
+        -Archive $zip -OutputExe $launcherExe -TargetExe $exeName -AppName 'SNNU 校园网助手' | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'launcher build failed' }
     Write-Host "  Portable EXE: $launcherExe" -ForegroundColor Green
 } else {
@@ -184,7 +180,7 @@ if (!$SkipInstaller) {
         "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
     ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if ($iscc) {
-        & $iscc "/DSrcDir=$portableDir" "/DAppExe=$exeName" "/O$destination" (Join-Path $repo 'installer\SNNUAutoLogin.iss') | Out-Host
+        & $iscc "/DSrcDir=$portableDir" "/DAppExe=$exeName" "/DAppVer=$version" "/DAppVerFull=$version.0" "/O$destination" (Join-Path $repo 'installer\SNNUAutoLogin.iss') | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'installer compile failed' }
         Write-Host "  安装包: $(Join-Path $destination "SNNUAutoLogin-Setup-$version.exe")" -ForegroundColor Green
     } else {
@@ -196,7 +192,7 @@ if (!$SkipInstaller) {
 # 7. 校验和
 # ---------------------------------------------------------------------------
 $sums = Get-ChildItem -LiteralPath $destination -File |
-    Where-Object { $_.Name -like "$assembly*" -and $_.Extension -in '.exe', '.zip' } |
+    Where-Object { ($_.Name -like "$assembly*" -or $_.Name -like 'SNNUAutoLogin-Setup*') -and $_.Extension -in '.exe', '.zip' } |
     ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" }
 if ($sums) {
     [IO.File]::WriteAllText((Join-Path $destination 'SHA256SUMS.txt'), ($sums -join "`n") + "`n")
@@ -209,3 +205,4 @@ Get-ChildItem -LiteralPath $destination -File |
     ForEach-Object { "  {0,10:N1} MB  {1}" -f ($_.Length / 1MB), $_.Name }
 
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+

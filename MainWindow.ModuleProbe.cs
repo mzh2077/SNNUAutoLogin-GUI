@@ -103,9 +103,7 @@ public sealed partial class MainWindow
             await Task.Delay(1200);
 
             // 直接走解码路径：不依赖面板可见性（面板可能被状态机收起）
-            var mi = typeof(MainWindow).GetMethod("SetCaptchaImageAsync",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            if (mi?.Invoke(this, new object?[] { png }) is Task t) await t;
+            CaptchaPic.Source = await LoadCaptchaImageAsync(png);
             await Task.Delay(600);
             Note("验证码图源=" + (CaptchaPic.Source is null ? "null" : "已解码"));
         }
@@ -201,18 +199,18 @@ public sealed partial class MainWindow
         var checks = new List<(string name, bool ok, string detail)>();
 
         checks.Add(("界面已就绪", _uiReady, "uiReady=" + _uiReady));
-        checks.Add(("版本号已显示", !string.IsNullOrWhiteSpace(VersionText.Text), VersionText.Text));
+        checks.Add(("版本号已显示", !string.IsNullOrWhiteSpace(AboutVersionText.Text), AboutVersionText.Text));
         checks.Add(("状态标题非空", !string.IsNullOrWhiteSpace(StateTitle.Text), StateTitle.Text));
         checks.Add(("账号框已填", AccountBox.Text.Length > 0, AccountBox.Text));
         checks.Add(("密码框已填", PwdBox.Password.Length > 0, "len=" + PwdBox.Password.Length));
         checks.Add(("日志有内容", Logs.Count > 0, "count=" + Logs.Count));
-        checks.Add(("设备端口已填", !string.IsNullOrWhiteSpace(DevicePortText.Text), DevicePortText.Text));
+        checks.Add(("设备端口已填", !string.IsNullOrWhiteSpace(ProbePortText.Text), ProbePortText.Text));
         checks.Add(("当前接入已判定", !string.IsNullOrWhiteSpace(RulesCurrentLinkText.Text), RulesCurrentLinkText.Text));
         checks.Add(("生效档案已算出", !string.IsNullOrWhiteSpace(RulesActiveText.Text), RulesActiveText.Text));
         checks.Add(("规则列表已绑定", RulesList.ItemsSource is not null, RulesList.Items?.Count.ToString() ?? "0"));
         checks.Add(("守卫阈值框已填", !string.IsNullOrWhiteSpace(DeviceGuardThresholdBox.Text), DeviceGuardThresholdBox.Text));
         checks.Add(("守卫探测目标已填", !string.IsNullOrWhiteSpace(DeviceGuardProbeTargetBox.Text), DeviceGuardProbeTargetBox.Text));
-        checks.Add(("巡检间隔已填", IntervalBox.Value > 0, IntervalBox.Value.ToString()));
+        checks.Add(("巡检间隔已填", IntervalSlider.Value > 0, IntervalSlider.Value.ToString()));
         checks.Add(("出网探测成功", _probeProbeOk, _probeProbeDetail));
 
         int failed = 0;
@@ -301,7 +299,7 @@ public sealed partial class MainWindow
             int n = VisualTreeHelper.GetChildrenCount(node);
             for (int i = 0; i < n; i++)
             {
-                UIElement child;
+                UIElement? child;
                 try { child = VisualTreeHelper.GetChild(node, i) as UIElement; }
                 catch { continue; }
                 if (child is null) continue;
@@ -349,7 +347,7 @@ public sealed partial class MainWindow
             int n = VisualTreeHelper.GetChildrenCount(node);
             for (int i = 0; i < n; i++)
             {
-                UIElement child;
+                UIElement? child;
                 try { child = VisualTreeHelper.GetChild(node, i) as UIElement; }
                 catch { continue; }
                 if (child is null) continue;
@@ -399,7 +397,7 @@ public sealed partial class MainWindow
             int n = VisualTreeHelper.GetChildrenCount(node);
             for (int i = 0; i < n; i++)
             {
-                UIElement child;
+                UIElement? child;
                 try { child = VisualTreeHelper.GetChild(node, i) as UIElement; }
                 catch { continue; }
                 if (child is null) continue;

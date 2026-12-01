@@ -111,6 +111,8 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
     private readonly Func<int, HttpMessageHandler>? _testTransport;
 
     public PortalClient() { }
+    public event Action<string>? Diagnostics;
+    private void Note(string message) { try { Diagnostics?.Invoke(message); } catch { } }
 
     internal PortalClient(Func<int, HttpMessageHandler> transport) => _testTransport = transport;
 
@@ -136,7 +138,7 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
             UseProxy = false
         };
 
-        var http = new HttpClient(new PortalRequestHandler(handler))
+        var http = new HttpClient(new PortalRequestHandler(handler, Note))
         {
             Timeout = TimeSpan.FromSeconds(15)
         };
@@ -191,6 +193,7 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
             using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
 
             using var resp = await http.GetAsync(DiscoveryUrl, ct).ConfigureAwait(false);
+            Note($"PORT discovery {DiscoveryUrl} HTTP {(int)resp.StatusCode}");
             var html = await ReadHtmlAsync(resp, ct).ConfigureAwait(false);
 
             // 形如 http://202.117.144.205:8601/snnuportal/login.jsp
@@ -237,9 +240,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
 
             return LoginResult.Fail("未认证");
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return LoginResult.Fail("连接超时");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -263,26 +270,46 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                 .GetAsync(RootFor(port) + "userstatus.jsp", ct).ConfigureAwait(false);
             var html = await ReadHtmlAsync(resp, ct).ConfigureAwait(false);
 
+            if (!resp.IsSuccessStatusCode)
+                return DeviceListResult.Fail($"设备状态页返回 HTTP {(int)resp.StatusCode}");
+
             // 没登录时这个页面没有 iframe，也没有「当前登录账号」
             var currentIp = Match(html, @"当前IP[：:]\s*(?:<[^>]+>\s*)*([0-9]{1,3}(?:\.[0-9]{1,3}){3})");
             var frameUrl = Match(html, @"<iframe[^>]*\ssrc\s*=\s*[""']([^""']+)[""']");
             if (string.IsNullOrEmpty(frameUrl))
+            {
+                Note($"DEVICE parse port={port} status={(int)resp.StatusCode} html_chars={html.Length} missing_iframe=true");
                 return DeviceListResult.Fail("未认证，无法获取在线设备");
+            }
 
-            // iframe 在 80 端口的 zili 目录下，是绝对地址
-            using var frameResp = await ClientFor(port).GetAsync(frameUrl, ct).ConfigureAwait(false);
+            // Resolve relative iframe paths and HTML-encoded query separators against the
+            // actual status page. Keep the authenticated client/cookies for the frame request.
+            var baseUri = resp.RequestMessage?.RequestUri ?? new Uri(RootFor(port) + "userstatus.jsp");
+            if (!Uri.TryCreate(baseUri, WebUtility.HtmlDecode(frameUrl), out var frameUri)
+                || !PortalRequestHandler.IsPortalAddress(frameUri))
+                return DeviceListResult.Fail("设备列表地址无效或不属于认证门户");
+            frameUrl = frameUri.AbsoluteUri;
+            using var frameResp = await ClientFor(port).GetAsync(frameUri, ct).ConfigureAwait(false);
+            if (!frameResp.IsSuccessStatusCode)
+                return DeviceListResult.Fail($"设备列表页返回 HTTP {(int)frameResp.StatusCode}");
             var frameBytes = await frameResp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
             var frameHtml = Encoding.UTF8.GetString(frameBytes);
 
             var devices = DeviceListParser.Parse(frameHtml, currentIp);
+            Note($"DEVICE parse port={port} status={(int)frameResp.StatusCode} bytes={frameBytes.Length} devices={devices.Count}");
             return DeviceListResult.Ok(devices, frameUrl);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return DeviceListResult.Fail("连接超时");
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
+            Note($"DEVICE failure port={port}\n{ex}");
             return DeviceListResult.Fail(Describe(ex));
         }
     }
@@ -306,9 +333,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                 .GetAsync(url, ct).ConfigureAwait(false);
             return resp.IsSuccessStatusCode;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return false;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
@@ -330,9 +361,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
             using var resp = await ClientFor(port).GetAsync(url, ct).ConfigureAwait(false);
             return resp.IsSuccessStatusCode;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return false;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
@@ -400,9 +435,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                 ? challenge
                 : await LoadLoginPageAsync(port, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return LoginResult.Fail("连接超时");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -470,7 +509,8 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                     return LoginResult.Ok("登录成功", acc, ip, time);
                 }
 
-                lastError = ExtractError(html) ?? lastError;
+                var extractedError = ExtractError(html);
+                if (extractedError is not null) lastError = extractedError;
 
                 // 还要求填验证码 => 上一次的码不对或已过期
                 var again = ParseLoginPage(html, resp.RequestMessage?.RequestUri);
@@ -482,13 +522,21 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                         : lastError);
                 }
 
+                // 门户已明确返回认证错误 => 无需向其他备用端点重复提交，避免叠加失败次数
+                if (extractedError is not null)
+                    break;
+
                 // 表单仍在 => 该端点不是登录处理入口，试下一个
                 if (!Regex.IsMatch(html, @"name\s*=\s*[""']?password", RegexOptions.IgnoreCase))
                     break;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 return LoginResult.Fail("连接超时");
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -525,6 +573,10 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                 return null;
 
             return new CaptchaImage(bytes, "看不清可以点「换一张」");
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {
@@ -578,16 +630,16 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
                 attrs.TryGetValue("name", out var name);
                 attrs.TryGetValue("type", out var type);
 
+                // 隐藏域在下面统一收集，不参与密码框或可见验证码输入框识别
+                if (string.Equals(type, "hidden", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 if (string.Equals(name, "password", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(type, "password", StringComparison.OrdinalIgnoreCase))
                     hasPassword = true;
 
                 if (captchaField is null && !string.IsNullOrWhiteSpace(name) && LooksLikeCaptcha(name))
                     captchaField = name;
-
-                if (string.Equals(type, "hidden", StringComparison.OrdinalIgnoreCase)
-                    && !string.IsNullOrWhiteSpace(name))
-                    continue;   // 隐藏域在下面统一收
                 continue;
             }
 
@@ -678,7 +730,14 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         var bytes = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         if (bytes.Length == 0) return string.Empty;
 
-        var text = Gb.GetString(bytes);
+        var encoding = Gb;
+        var charset = resp.Content.Headers.ContentType?.CharSet?.Trim(' ', '"', '\'');
+        if (!string.IsNullOrWhiteSpace(charset))
+        {
+            try { encoding = Encoding.GetEncoding(charset); }
+            catch (ArgumentException) { /* Unknown declarations retain the portal's GB fallback. */ }
+        }
+        var text = encoding.GetString(bytes);
         // 部分页面实际为 UTF-8 但声明 GB2312，出现大量替换符时回退
         if (text.Contains('\uFFFD'))
         {
