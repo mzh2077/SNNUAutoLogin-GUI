@@ -115,6 +115,8 @@ Check("单元格不足 5 列的行被跳过",
     DeviceListParser.Parse("<tbody id=\"ec_table_body\"><tr><td>1.2.3.4</td></tr></tbody>", null).Count == 0);
 Check("没有 tbody id 时解析出 0 台（不误抓）",
     DeviceListParser.Parse("<table><tr><td>1.2.3.4</td></tr></table>", null).Count == 0);
+Check("不带引号的 tbody id 也能正常解析",
+    DeviceListParser.Parse("<table><tbody id=ec_table_body><tr><td>10.0.0.2</td><td>aa:bb:cc:dd:ee:ff</td><td>2026-12-01 10:00:00</td><td>手机</td><td>宿舍</td><td>&nbsp;</td></tr></tbody></table>", "10.0.0.2").Count == 1);
 
 // ── 边界：当前 IP 不在列表里时，没有设备被标为本机 ──────────────────────
 var none = DeviceListParser.Parse(Synthetic, "10.255.255.255");

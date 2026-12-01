@@ -307,19 +307,20 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
                 return;
             }
 
+            int effectivePort = result.Port > 0 ? result.Port : port;
             var devices = new List<OnlineDevice>(result.Devices.Count);
             foreach (var d in result.Devices)
             {
-                d.Ports.Add(port);
+                d.Ports.Add(effectivePort);
                 devices.Add(d);
             }
 
             lock (_snapshotGate)
             {
                 if (version != _networkVersion) return;
-                _snapshot = new Snapshot(port, devices, result.FrameUrl);
+                _snapshot = new Snapshot(effectivePort, devices, result.FrameUrl);
                 _canOperate = true;
-                Port = port;
+                Port = effectivePort;
                 Devices = devices;
                 State = DeviceListState.Ready;
                 Error = "";
