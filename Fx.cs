@@ -83,7 +83,11 @@ public static class Fx
         if (el is null) return;
 
         float from = (float)el.Opacity;
-        el.Opacity = to;
+        int token = NextToken(el);
+
+        // 若有延迟启动（delayMs > 0），不能提前把基准 Opacity 设为 to，
+        // 否则在 0..BeginTime 期间控件会先闪现成不透明再突然跳回 from。
+        if (delayMs <= 0) el.Opacity = to;
 
         var anim = new DoubleAnimation
         {
@@ -99,6 +103,14 @@ public static class Fx
 
         var sb = new Storyboard();
         sb.Children.Add(anim);
+        if (delayMs > 0)
+        {
+            sb.Completed += (_, _) =>
+            {
+                if (Tokens.GetOrCreateValue(el).Value != token) return;
+                el.Opacity = to;
+            };
+        }
         sb.Begin();
     }
 

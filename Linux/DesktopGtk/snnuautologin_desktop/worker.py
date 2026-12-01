@@ -6,8 +6,9 @@ GTK 不是线程安全的，任何控件操作都必须在主循环里做，所�
 
 from __future__ import annotations
 
+import queue
+import threading
 import traceback
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 from gi.repository import GLib
@@ -15,8 +16,18 @@ from gi.repository import GLib
 
 class Worker:
     def __init__(self) -> None:
-        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent")
+        self._queue: queue.Queue[Callable[[], None]] = queue.Queue()
+        self._thread = threading.Thread(target=self._loop, name="agent-worker", daemon=True)
+        self._thread.start()
         self._active = 0
+
+    def _loop(self) -> None:
+        while True:
+            job = self._queue.get()
+            try:
+                job()
+            finally:
+                self._queue.task_done()
 
     @property
     def active(self) -> int:
@@ -39,7 +50,7 @@ class Worker:
             else:
                 GLib.idle_add(self._deliver, on_done, result)
 
-        self._pool.submit(run)
+        self._queue.put(run)
 
     def _deliver(self, callback: Callable[[Any], None] | None, value: Any) -> bool:
         # 先减计数，回调里还能继续发新请求。

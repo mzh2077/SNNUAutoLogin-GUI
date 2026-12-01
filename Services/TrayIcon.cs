@@ -93,6 +93,8 @@ public sealed class TrayIcon : IDisposable
     private IntPtr _icon;
     private TrayMenuState _state = new();
     private bool _added;
+    private bool _version4;
+    private bool _menuOpen;
     private bool _disposed;
 
     // 图标按 状态 × 任务栏主题 组合，句柄加载后缓存，避免每次状态变化都读写磁盘。
@@ -100,6 +102,7 @@ public sealed class TrayIcon : IDisposable
     private bool _lightTaskbar = true;
     private string _assetDir = AppContext.BaseDirectory;
     private readonly Dictionary<string, IntPtr> _iconCache = new();
+    private readonly HashSet<IntPtr> _sharedIcons = new();
 
     public bool IsVisible => _added && !_disposed;
 
@@ -156,7 +159,7 @@ public sealed class TrayIcon : IDisposable
             if (_added)
             {
                 data.uTimeoutOrVersion = NOTIFYICON_VERSION_4;
-                Shell_NotifyIconW(NIM_SETVERSION, ref data);
+                _version4 = Shell_NotifyIconW(NIM_SETVERSION, ref data);
             }
         }
         else
@@ -249,7 +252,9 @@ public sealed class TrayIcon : IDisposable
                 return IntPtr.Zero;
             }
 
-            if (mouse is WM_RBUTTONUP or WM_CONTEXTMENU)
+            // NOTIFYICON_VERSION_4 下右键会先后触发 WM_RBUTTONUP 和 WM_CONTEXTMENU；
+            // 只响应 WM_CONTEXTMENU（同时覆盖右键与键盘 Shift+F10），避免菜单弹两次。
+            if (_version4 ? mouse == WM_CONTEXTMENU : mouse is WM_RBUTTONUP or WM_CONTEXTMENU)
             {
                 ShowMenu();
                 return IntPtr.Zero;
@@ -269,24 +274,26 @@ public sealed class TrayIcon : IDisposable
 
     private void ShowMenu()
     {
+        if (_menuOpen || _disposed) return;
         var menu = CreatePopupMenu();
         if (menu == IntPtr.Zero) return;
 
+        _menuOpen = true;
         try
         {
-            AppendMenu(menu, MF_STRING | MF_DEFAULT, CmdShow, "显示主窗口");
-            AppendMenu(menu, MF_STRING, CmdLogin, "立即登录");
-            AppendMenu(menu, MF_SEPARATOR, 0, null);
+            AppendMenu(menu, MF_STRING | MF_DEFAULT, (UIntPtr)CmdShow, "显示主窗口");
+            AppendMenu(menu, MF_STRING, (UIntPtr)CmdLogin, "立即登录");
+            AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
 
             AppendMenu(menu, MF_STRING | (_state.AutoStart ? MF_CHECKED : 0),
-                CmdToggleAutoStart, "开机自动登录");
+                (UIntPtr)CmdToggleAutoStart, "开机自动登录");
             AppendMenu(menu, MF_STRING | (_state.AutoReconnect ? MF_CHECKED : 0),
-                CmdToggleReconnect, "断线自动重连");
+                (UIntPtr)CmdToggleReconnect, "断线自动重连");
             AppendMenu(menu, MF_STRING | (_state.MinimizeToTray ? MF_CHECKED : 0),
-                CmdToggleTray, "关闭窗口时最小化到托盘");
+                (UIntPtr)CmdToggleTray, "关闭窗口时最小化到托盘");
 
-            AppendMenu(menu, MF_SEPARATOR, 0, null);
-            AppendMenu(menu, MF_STRING, CmdExit, "退出");
+            AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
+            AppendMenu(menu, MF_STRING, (UIntPtr)CmdExit, "退出");
 
             GetCursorPos(out POINT pt);
 
@@ -307,6 +314,7 @@ public sealed class TrayIcon : IDisposable
         }
         finally
         {
+            _menuOpen = false;
             DestroyMenu(menu);
         }
     }
@@ -359,12 +367,16 @@ public sealed class TrayIcon : IDisposable
         }
         catch { }
 
-        if (icon == IntPtr.Zero) icon = LoadAppIcon(Path.Combine(_assetDir, "SNNUAutoLogin.exe"));
+        if (icon == IntPtr.Zero)
+        {
+            (icon, bool shared) = LoadAppIcon(Path.Combine(_assetDir, "SNNUAutoLogin.exe"));
+            if (shared && icon != IntPtr.Zero) _sharedIcons.Add(icon);
+        }
         _iconCache[key] = icon;
         return icon;
     }
 
-    private static IntPtr LoadAppIcon(string exePath)
+    private static (IntPtr Handle, bool Shared) LoadAppIcon(string exePath)
     {
         try
         {
@@ -373,14 +385,14 @@ public sealed class TrayIcon : IDisposable
                 if (small != IntPtr.Zero)
                 {
                     if (large != IntPtr.Zero) DestroyIcon(large);
-                    return small;
+                    return (small, false);
                 }
-                if (large != IntPtr.Zero) return large;
+                if (large != IntPtr.Zero) return (large, false);
             }
         }
         catch { }
 
-        return LoadIconW(IntPtr.Zero, (IntPtr)32512); // IDI_APPLICATION
+        return (LoadIconW(IntPtr.Zero, (IntPtr)32512), true); // IDI_APPLICATION（共享句柄，不可 DestroyIcon）
     }
 
     public void Dispose()
@@ -399,9 +411,10 @@ public sealed class TrayIcon : IDisposable
 
             foreach (var icon in _iconCache.Values)
             {
-                if (icon != IntPtr.Zero) DestroyIcon(icon);
+                if (icon != IntPtr.Zero && !_sharedIcons.Contains(icon)) DestroyIcon(icon);
             }
             _iconCache.Clear();
+            _sharedIcons.Clear();
             _icon = IntPtr.Zero;
 
             if (_hwnd != IntPtr.Zero)
@@ -492,7 +505,7 @@ public sealed class TrayIcon : IDisposable
     private static extern IntPtr CreatePopupMenu();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern bool AppendMenu(IntPtr menu, uint flags, int id, string? item);
+    private static extern bool AppendMenu(IntPtr menu, uint flags, UIntPtr id, string? item);
 
     [DllImport("user32.dll")]
     private static extern bool DestroyMenu(IntPtr menu);

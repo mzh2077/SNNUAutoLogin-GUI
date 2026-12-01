@@ -146,6 +146,22 @@ def test_malformed_json_is_reported() -> None:
             raise AssertionError("坏 JSON 应当抛 AgentError")
 
 
+def test_reset_connection_reports_unavailable() -> None:
+    class ResetSocket:
+        def sendall(self, _data: bytes) -> None:
+            raise ConnectionResetError("reset by peer")
+
+        def close(self) -> None:
+            pass
+
+    try:
+        client.send({"command": "status"}, connect=lambda _timeout: ResetSocket())  # type: ignore[arg-type]
+    except client.AgentUnavailable as exc:
+        assert "断开" in str(exc), exc
+    else:
+        raise AssertionError("连接重置应当抛 AgentUnavailable")
+
+
 def test_missing_runtime_dir_is_reported() -> None:
     import os
 

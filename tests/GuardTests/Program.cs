@@ -53,6 +53,10 @@ try
     Check(mixed.Count == 2, "非法规则只丢单条，其余保留");
     Check(dropped.Count == 1, "丢弃的规则有说明");
 
+    var dupIdWired = new ConnectionRule { Id = wired.Id, MatchType = ConnectionMatchType.Wired, Account = "dup", Operator = Operator.Campus };
+    var dupResult = ConnectionRuleSet.ValidateSet(new List<ConnectionRule> { wired, dupIdWired }, out var dupDropped);
+    Check(dupResult.Count == 1 && dupDropped.Count == 1, "重复规则 Id 不得绕过唯一性校验");
+
     var sorted = ConnectionRuleSet.Sorted(new List<ConnectionRule> { ssid1, any, wired });
     Check(sorted.Count == 3 && sorted[0].MatchType == ConnectionMatchType.Wired
           && sorted[1].MatchType == ConnectionMatchType.WirelessAny
@@ -260,6 +264,8 @@ try
     Check(guard.Status.State != DeviceGuardState.Stopped, "失败 2 次还不算到上限");
     await guard.DisposeNowAsync();
     Check(guard.Status.State == DeviceGuardState.Stopped, "连续处置失败达上限后停止");
+    await guard.ProbeNowAsync();
+    Check(guard.Status.State == DeviceGuardState.Stopped, "手动检测不覆盖已停止状态");
 
     // 设备列表获取失败 → 跳过本轮，不处置
     var guard2 = new DeviceGuardService(
@@ -329,6 +335,13 @@ try
     fake[526] = (byte)'c';
     var (parsed, parsedOk) = NetworkAccessService.ParseSsid(fake);
     Check(parsedOk && parsed == "abc", "SSID 缓冲按规范偏移（520）解析");
+
+    var utf8Buf = new byte[560];
+    var utf8Bytes = System.Text.Encoding.UTF8.GetBytes("校园网");
+    utf8Buf[520] = (byte)utf8Bytes.Length;
+    Array.Copy(utf8Bytes, 0, utf8Buf, 524, utf8Bytes.Length);
+    var (utf8Ssid, utf8Ok) = NetworkAccessService.ParseSsid(utf8Buf);
+    Check(utf8Ok && utf8Ssid == "校园网", "规范偏移支持 UTF-8 中文 SSID");
 
     // 偏移 8 是 profileName 的头（UTF-16 的 'm' = 0x6D），不是 SSID 长度。
     // 以前把它当长度读会得到 109，才导致「永远取不到 SSID」。

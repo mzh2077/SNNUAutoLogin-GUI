@@ -13,6 +13,7 @@ internal static class LinuxProcess
             RedirectStandardError = true
         };
         info.Environment["LC_ALL"] = "C.UTF-8";
+        info.Environment.Remove("LANGUAGE");
         foreach (var argument in args) info.ArgumentList.Add(argument);
         return info;
     }
@@ -36,8 +37,15 @@ internal static class LinuxProcess
                 var error = process.StandardError.ReadToEndAsync(timeout.Token);
                 if (input is not null)
                 {
-                    await process.StandardInput.WriteAsync(input.AsMemory(), timeout.Token);
-                    process.StandardInput.Close();
+                    try
+                    {
+                        await process.StandardInput.WriteAsync(input.AsMemory(), timeout.Token);
+                        process.StandardInput.Close();
+                    }
+                    catch (IOException)
+                    {
+                        // 子进程提前退出（EPIPE）时交给 WaitForExitAsync 与退出码判定，不向上抛异常
+                    }
                 }
                 await process.WaitForExitAsync(timeout.Token);
                 await error;
