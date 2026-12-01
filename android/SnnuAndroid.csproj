@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>org.snnuautologin.prototype</ApplicationId>
+    <ApplicationTitle>SNNU 校园网助手</ApplicationTitle>
+    <ApplicationDisplayVersion>2.0.2</ApplicationDisplayVersion>
+    <ApplicationVersion>20002</ApplicationVersion>
+    <SupportedOSPlatformVersion>23</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <RunAOTCompilation>false</RunAOTCompilation>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Shared/SNNUAutoLogin.Core.csproj" />
+  </ItemGroup>
+</Project>
