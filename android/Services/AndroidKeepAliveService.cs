@@ -125,7 +125,7 @@ public sealed class AndroidKeepAliveService : Service
             {
                 var wm = ApplicationContext?.GetSystemService(WifiService) as WifiManager;
 #pragma warning disable CS0618, CA1422
-                _wifiLock = wm?.CreateWifiLock(WifiMode.FullHighPerf, "snnu:wifilock");
+                _wifiLock = wm?.CreateWifiLock(Android.Net.WifiMode.FullHighPerf, "snnu:wifilock");
 #pragma warning restore CS0618, CA1422
                 _wifiLock?.SetReferenceCounted(false);
             }

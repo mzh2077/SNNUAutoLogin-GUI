@@ -8,6 +8,7 @@ using Android.Text;
 using Android.Util;
 using Android.Views;
 using Android.Widget;
+using WidgetOrientation = Android.Widget.Orientation;
 
 namespace SnnuAndroid.UI;
 
@@ -31,7 +32,7 @@ public static class WinUiControls
         int screenW = ctx.Resources?.DisplayMetrics?.WidthPixels ?? maxW;
         int colW = Math.Min(screenW, maxW);
 
-        var content = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        var content = new LinearLayout(ctx) { Orientation = WidgetOrientation.Vertical };
         int hPad = t.Dp(16);
         int topPad = t.Dp(16);
         int bottomPad = t.Dp(24);
@@ -125,7 +126,7 @@ public static class WinUiControls
     {
         var card = new LinearLayout(ctx)
         {
-            Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical
+            Orientation = horizontal ? WidgetOrientation.Horizontal : WidgetOrientation.Vertical
         };
         card.Background = CreateCardDrawable(t);
         card.SetPadding(t.Dp(16), t.Dp(12), t.Dp(16), t.Dp(12));
@@ -279,7 +280,7 @@ public static class WinUiControls
     {
         var host = new LinearLayout(ctx)
         {
-            Orientation = Orientation.Horizontal
+            Orientation = WidgetOrientation.Horizontal
         };
         host.SetGravity(GravityFlags.CenterVertical);
         host.Background = CreateControlBoxDrawable(t, focused: false);
@@ -370,7 +371,7 @@ public static class WinUiControls
             card.AddView(iv);
         }
 
-        var textCol = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        var textCol = new LinearLayout(ctx) { Orientation = WidgetOrientation.Vertical };
         textCol.AddView(CreateRowTitle(ctx, t, title));
         if (!string.IsNullOrWhiteSpace(description))
         {
@@ -440,7 +441,7 @@ public static class WinUiControls
             return tv;
         }
 
-        public override View GetDropDownView(int position, View? convertView, ViewGroup parent)
+        public override View GetDropDownView(int position, View? convertView, ViewGroup? parent)
         {
             var tv = convertView as TextView ?? new TextView(Context!);
             tv.Text = GetItem(position) ?? "";
@@ -552,14 +553,14 @@ public sealed class WinUiExpander : LinearLayout
         FluentIconKind? icon, View? trailingControl, bool expandedByDefault) : base(ctx)
     {
         _theme = t;
-        Orientation = Orientation.Vertical;
+        Orientation = WidgetOrientation.Vertical;
         Background = WinUiControls.CreateCardDrawable(t);
         var rootLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         rootLp.BottomMargin = t.Dp(4);
         LayoutParameters = rootLp;
 
-        Header = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
+        Header = new LinearLayout(ctx) { Orientation = WidgetOrientation.Horizontal };
         Header.SetGravity(GravityFlags.CenterVertical);
         Header.SetPadding(t.Dp(16), t.Dp(12), t.Dp(14), t.Dp(12));
         Header.SetMinimumHeight(t.Dp(62));
@@ -574,7 +575,7 @@ public sealed class WinUiExpander : LinearLayout
             Header.AddView(iv);
         }
 
-        var textCol = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        var textCol = new LinearLayout(ctx) { Orientation = WidgetOrientation.Vertical };
         textCol.AddView(WinUiControls.CreateRowTitle(ctx, t, title));
         if (!string.IsNullOrWhiteSpace(description))
         {
@@ -603,7 +604,7 @@ public sealed class WinUiExpander : LinearLayout
         Header.AddView(_chevron);
 
         _divider = WinUiControls.CreateDivider(ctx, t);
-        Body = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        Body = new LinearLayout(ctx) { Orientation = WidgetOrientation.Vertical };
         Body.SetPadding(t.Dp(16), t.Dp(12), t.Dp(16), t.Dp(14));
         Body.SetBackgroundColor(t.CardSecondary);
 
@@ -687,12 +688,12 @@ public sealed class WinUiNavBar : LinearLayout
     public WinUiNavBar(Context ctx, WinUiTheme t, (string Label, FluentIconKind Icon)[] items) : base(ctx)
     {
         _theme = t;
-        Orientation = Orientation.Vertical;
+        Orientation = WidgetOrientation.Vertical;
         SetBackgroundColor(t.Card);
 
         AddView(WinUiControls.CreateDivider(ctx, t));
 
-        var row = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
+        var row = new LinearLayout(ctx) { Orientation = WidgetOrientation.Horizontal };
         row.SetPadding(t.Dp(6), t.Dp(4), t.Dp(6), t.Dp(6));
 
         for (int i = 0; i < items.Length; i++)
@@ -701,7 +702,7 @@ public sealed class WinUiNavBar : LinearLayout
             var (label, kind) = items[i];
             var tab = new LinearLayout(ctx)
             {
-                Orientation = Orientation.Vertical,
+                Orientation = WidgetOrientation.Vertical,
                 Clickable = true,
                 Focusable = true
             };

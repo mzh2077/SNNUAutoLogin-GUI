@@ -820,9 +820,12 @@ public sealed class HomePageView
     private void ShowMoreMenu()
     {
         var popup = new PopupMenu(_activity, _moreBtn);
-        popup.Menu!.Add(0, 1, 0, "刷新状态");
-        popup.Menu.Add(0, 2, 1, "切换出口运营商");
-        popup.Menu.Add(0, 3, 2, "断开本机连接");
+        if (popup.Menu is { } menu)
+        {
+            menu.Add(0, 1, 0, "刷新状态");
+            menu.Add(0, 2, 1, "切换出口运营商");
+            menu.Add(0, 3, 2, "断开本机连接");
+        }
         popup.MenuItemClick += async (_, e) =>
         {
             switch (e.Item?.ItemId)
