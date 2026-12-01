@@ -215,15 +215,28 @@ chmod 0755 "$appdir/AppRun"
 sed -i "s|__SNNU_VERSION__|$pretty|g" "$appdir/AppRun"
 
 rm -f "$out"
+# 容器和 CI 里没有 FUSE，只能解压后跑；必须在探测 --help 前设置，否则 --help 本身就会因缺少 FUSE 失败
+export APPIMAGE_EXTRACT_AND_RUN=1
+export ARCH="$arch"
+
 # 新版 appimagetool 会要求 appstream 元数据，没有就报错，加 --no-appstream 绕开；
 # 老版（AppImageKit 的 continuous）不认这个开关，所以先问一下它支不支持。
 builder=("$tool")
-if "$tool" --help 2>&1 | grep -q -- '--no-appstream'; then
+help_text="$("$tool" --help < /dev/null 2>&1 || true)"
+if printf '%s\n' "$help_text" | grep -q -- '--no-appstream'; then
     builder+=(--no-appstream)
 fi
-# 容器和 CI 里没有 FUSE，只能解压后跑
-export APPIMAGE_EXTRACT_AND_RUN=1
-export ARCH="$arch"
+if printf '%s\n' "$help_text" | grep -q -- '--runtime-file'; then
+    runtime_file="${APPIMAGE_RUNTIME_FILE:-}"
+    if [[ -z "$runtime_file" || ! -s "$runtime_file" ]] && command -v curl >/dev/null 2>&1; then
+        runtime_file="$work/runtime-$arch"
+        curl -fsSL --retry 3 -o "$runtime_file" \
+            "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-$arch" || rm -f "$runtime_file"
+    fi
+    if [[ -s "$runtime_file" ]]; then
+        builder+=(--runtime-file "$runtime_file")
+    fi
+fi
 
 if ! "${builder[@]}" --comp zstd "$appdir" "$out" < /dev/null; then
     printf 'zstd 压缩没成，退回 appimagetool 的默认压缩再试一次。\n' >&2

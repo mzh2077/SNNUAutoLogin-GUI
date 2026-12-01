@@ -29,8 +29,8 @@ jobs:
         run: |
           apt-get update
           apt-get install -y ca-certificates curl git libicu-dev libssl-dev zlib1g dpkg-dev xvfb xauth python3
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
       - run: dotnet run --project tests/LinuxCoreTests -c Release
@@ -70,6 +70,11 @@ jobs:
           done
           test -x /usr/local/bin/appimagetool
           APPIMAGE_EXTRACT_AND_RUN=1 appimagetool --version < /dev/null || true
+          mkdir -p /usr/local/share/appimagetool
+          curl -fsSL --retry 3 -o /usr/local/share/appimagetool/runtime-x86_64 \
+            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+          test -s /usr/local/share/appimagetool/runtime-x86_64
+          echo "APPIMAGE_RUNTIME_FILE=/usr/local/share/appimagetool/runtime-x86_64" >> "$GITHUB_ENV"
       - name: Build packages
         run: bash Linux/packaging/build.sh "${{ steps.version.outputs.value }}"
       - name: Check package metadata and checksums
@@ -170,7 +175,7 @@ jobs:
           test -x "$data"/agent-*/snnuautologin
           test -s "$data"/agent-*/snnuautologin.dll
           cat "$data"/agent.log || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: SNNUAutoLogin-linux-x64-${{ matrix.distro }}
@@ -180,7 +185,7 @@ jobs:
             artifacts/linux/*.AppImage
             artifacts/linux/SHA256SUMS.txt
       # 截图单独一个 artifact：几十 MB 的 deb 里夹四张图，无论是谁去看都得整包下。
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && matrix.distro == 'ubuntu-24.04'
         with:
           name: SNNUAutoLogin-linux-ui-shots
