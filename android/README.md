@@ -35,9 +35,10 @@ dotnet build SnnuAndroid.csproj -c Debug -p:AndroidPackageFormats=apk -p:EmbedAs
 
 如未自动找到 Android SDK 或 JDK，可向命令传入 `-p:AndroidSdkDirectory=...` 和 `-p:JavaSdkDirectory=...`。
 
-## 自动构建 APK（GitHub Actions）
+## 自动构建 APK 与固定签名（GitHub Actions）
 
-[`.github/workflows/android.yml`](../.github/workflows/android.yml) 会在 `android/**`、`Shared/**`、`Services/**`、`SNNUAutoLogin.csproj` 或工作流本身变更时自动构建并校验 APK：
+[`.github/workflows/android.yml`](../.github/workflows/android.yml) 会在 `android/**`、`Shared/**`、`Services/**`、`SNNUAutoLogin.csproj` 或工作流本身变更时自动构建、签名并在 Android 14 模拟器上完成启动冒烟测试：
 
-- 运行记录底部的 **Artifacts** 中提供 `SNNUAutoLogin-Android-<version>` 下载，解压后包含 `SNNUAutoLogin-<version>-android.apk` 与 `SHA256SUMS.txt`。
-- 若仓库配置了 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` secrets，Release 构建会自动使用正式签名证书；未配置时默认使用调试证书签名。
+- **固定签名保证可覆盖升级**：仓库内置了固定的社区测试签名密钥 [`android/snnu-debug.keystore`](snnu-debug.keystore)（`fixed-debug`），确保每次 CI 构建出的 APK 签名完全一致，手机可直接覆盖升级并保留本地设置与凭据。
+- **私有正式签名（可选）**：若仓库配置了 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` secrets，工作流会优先使用你的私有正式证书（`release`）签名。
+- **产物下载**：运行记录底部的 **Artifacts** 中提供 `SNNUAutoLogin-Android-<version>` 下载，解压后包含 `SNNUAutoLogin-<version>-android.apk` 与 `SHA256SUMS.txt`。

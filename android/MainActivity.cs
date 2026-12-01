@@ -1,6 +1,7 @@
 using System;
 using Android;
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.Graphics;
 using Android.Graphics.Drawables;
@@ -23,10 +24,10 @@ public sealed class MainActivity : Activity
     private const int ReqNotifications = 1001;
     private const int ReqLocation = 1002;
 
-    private AndroidAppRuntime _rt = null!;
+    private AndroidAppRuntime? _rt;
     private WinUiTheme _t = null!;
-    private Handler _clockHandler = null!;
-    private Java.Lang.IRunnable _clockTick = null!;
+    private Handler? _clockHandler;
+    private Java.Lang.IRunnable? _clockTick;
 
     private FrameLayout _pageHost = null!;
     private WinUiNavBar _navBar = null!;
@@ -40,86 +41,109 @@ public sealed class MainActivity : Activity
 
     private int _currentPage;
     private bool _subscribed;
+    private bool _uiReady;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
 
-        _rt = AndroidAppRuntime.Current ?? new AndroidAppRuntime(this);
-        _rt.Start();
-        _t = new WinUiTheme(this);
-
-        ConfigureSystemBars();
-
-        var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        root.SetBackgroundColor(_t.Backdrop);
-
-        root.AddView(BuildTitleBar(), new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
-
-        _pageHost = new FrameLayout(this);
-        root.AddView(_pageHost, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MatchParent, 0, 1f));
-
-        _homePage = new HomePageView(this, _t, _rt, () => SwitchPage(1));
-        _settingsPage = new SettingsPageView(this, _t, _rt, RequestNotificationPermission, ShowToast);
-        _advancedPage = new AdvancedPageView(this, _t, _rt, RequestLocationPermission, ShowToast);
-        _aboutPage = new AboutPageView(this, _t, _rt, ShowToast);
-
-        _pageHost.AddView(_homePage.Root);
-        _pageHost.AddView(_settingsPage.Root);
-        _pageHost.AddView(_advancedPage.Root);
-        _pageHost.AddView(_aboutPage.Root);
-
-        _navBar = new WinUiNavBar(this, _t, new[]
+        try
         {
-            ("主页", FluentIconKind.Home),
-            ("设置", FluentIconKind.Settings),
-            ("高级设置", FluentIconKind.Advanced),
-            ("关于", FluentIconKind.About)
-        });
-        _navBar.TabSelected += SwitchPage;
-        root.AddView(_navBar, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+            _t = new WinUiTheme(this);
+            _rt = AndroidAppRuntime.Current ?? new AndroidAppRuntime(this);
+            _rt.Start();
 
-        SetContentView(root);
-        SwitchPage(0);
-        UpdateHeaderBadge();
+            if (SnnuApplication.StartupException is { } startupEx)
+                _rt.AddDiagnostic($"Recovered startup exception: {startupEx}");
 
-        _clockHandler = new Handler(Looper.MainLooper!);
-        _clockTick = new Java.Lang.Runnable(() =>
+            var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            root.SetFitsSystemWindows(true);
+            root.SetBackgroundColor(_t.Backdrop);
+
+            root.AddView(BuildTitleBar(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
+            _pageHost = new FrameLayout(this);
+            root.AddView(_pageHost, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MatchParent, 0, 1f));
+
+            _homePage = new HomePageView(this, _t, _rt, () => SwitchPage(1));
+            _settingsPage = new SettingsPageView(this, _t, _rt, RequestNotificationPermission, ShowToast);
+            _advancedPage = new AdvancedPageView(this, _t, _rt, RequestLocationPermission, ShowToast);
+            _aboutPage = new AboutPageView(this, _t, _rt, ShowToast);
+
+            _pageHost.AddView(_homePage.Root);
+            _pageHost.AddView(_settingsPage.Root);
+            _pageHost.AddView(_advancedPage.Root);
+            _pageHost.AddView(_aboutPage.Root);
+
+            _navBar = new WinUiNavBar(this, _t, new[]
+            {
+                ("主页", FluentIconKind.Home),
+                ("设置", FluentIconKind.Settings),
+                ("高级设置", FluentIconKind.Advanced),
+                ("关于", FluentIconKind.About)
+            });
+            _navBar.TabSelected += SwitchPage;
+            root.AddView(_navBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
+            SetContentView(root);
+            ConfigureSystemBars();
+
+            SwitchPage(0);
+            UpdateHeaderBadge();
+
+            _clockHandler = new Handler(Looper.MainLooper!);
+            _clockTick = new Java.Lang.Runnable(() =>
+            {
+                _homePage.TickClock();
+                _clockHandler.PostDelayed(_clockTick, 1000);
+            });
+
+            _uiReady = true;
+            SubscribeRuntime();
+            if (_rt.Store.Settings.MinimizeToTray)
+                RequestNotificationPermission();
+        }
+        catch (Exception ex)
         {
-            _homePage.TickClock();
-            _clockHandler.PostDelayed(_clockTick, 1000);
-        });
-
-        SubscribeRuntime();
-        if (_rt.Store.Settings.MinimizeToTray)
-            RequestNotificationPermission();
+            _uiReady = false;
+            SnnuApplication.RecordFatal("MainActivity.OnCreate", ex);
+            ShowStartupErrorFallback(ex);
+        }
     }
 
     protected override void OnResume()
     {
         base.OnResume();
+        if (!_uiReady || _rt is null) return;
+
+        _rt.SyncKeepAliveService(this);
         _homePage.RefreshAll();
         _settingsPage.Refresh();
         _advancedPage.RefreshAll();
         _aboutPage.RefreshUpdateState();
         UpdateHeaderBadge();
 
-        _clockHandler.RemoveCallbacks(_clockTick);
-        _clockHandler.PostDelayed(_clockTick, 1000);
+        if (_clockHandler is not null && _clockTick is not null)
+        {
+            _clockHandler.RemoveCallbacks(_clockTick);
+            _clockHandler.PostDelayed(_clockTick, 1000);
+        }
     }
 
     protected override void OnPause()
     {
-        _clockHandler.RemoveCallbacks(_clockTick);
+        if (_clockHandler is not null && _clockTick is not null)
+            _clockHandler.RemoveCallbacks(_clockTick);
         base.OnPause();
     }
 
     protected override void OnDestroy()
     {
-        _clockHandler.RemoveCallbacks(_clockTick);
+        if (_clockHandler is not null && _clockTick is not null)
+            _clockHandler.RemoveCallbacks(_clockTick);
         UnsubscribeRuntime();
         base.OnDestroy();
     }
@@ -127,6 +151,8 @@ public sealed class MainActivity : Activity
     public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
     {
         base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (!_uiReady || _rt is null) return;
+
         if (requestCode == ReqLocation)
         {
             _rt.NotifyPermissionUpdated();
@@ -134,7 +160,52 @@ public sealed class MainActivity : Activity
         }
         else if (requestCode == ReqNotifications)
         {
-            AndroidKeepAliveService.SyncServiceState(this, _rt);
+            _rt.SyncKeepAliveService(this);
+        }
+    }
+
+    private void ShowStartupErrorFallback(Exception ex)
+    {
+        try
+        {
+            var theme = _t ?? new WinUiTheme(this);
+            var (scroll, col) = WinUiControls.CreateScrollPage(this, theme);
+            col.AddView(WinUiControls.CreatePageTitle(this, theme, "启动异常"));
+
+            var card = WinUiControls.CreateCard(this, theme, bottomMarginDp: 8);
+            var desc = WinUiControls.CreateRowDesc(this, theme, "应用界面初始化失败，请复制下方错误信息反馈：");
+            card.AddView(desc);
+
+            var errView = new TextView(this) { Text = ex.ToString() };
+            errView.Typeface = Typeface.Monospace;
+            errView.SetTextSize(ComplexUnitType.Sp, 11);
+            errView.SetTextColor(theme.Critical);
+            errView.SetTextIsSelectable(true);
+            card.AddView(errView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+            {
+                TopMargin = theme.Dp(10)
+            });
+
+            var copyBtn = WinUiControls.CreateAccentButton(this, theme, "复制错误日志");
+            copyBtn.Click += (_, _) =>
+            {
+                var cm = GetSystemService(ClipboardService) as Android.Content.ClipboardManager;
+                if (cm is not null)
+                    cm.PrimaryClip = ClipData.NewPlainText("SNNU 启动异常", ex.ToString());
+                Toast.MakeText(this, "已复制错误日志", ToastLength.Short)?.Show();
+            };
+            card.AddView(copyBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+            {
+                TopMargin = theme.Dp(12)
+            });
+
+            col.AddView(card);
+            SetContentView(scroll);
+        }
+        catch
+        {
         }
     }
 
@@ -171,7 +242,7 @@ public sealed class MainActivity : Activity
             RightMargin = _t.Dp(6)
         });
 
-        _headerStatus = new TextView(this) { Text = _rt.StateLabel };
+        _headerStatus = new TextView(this) { Text = _rt?.StateLabel ?? "待机" };
         _headerStatus.SetTextSize(ComplexUnitType.Sp, 12);
         _headerStatus.SetTextColor(_t.TextSecondary);
         pill.AddView(_headerStatus);
@@ -199,6 +270,7 @@ public sealed class MainActivity : Activity
 
     private void UpdateHeaderBadge()
     {
+        if (_rt is null) return;
         _headerStatus.Text = _rt.StateLabel;
         var color = _rt.State switch
         {
@@ -216,39 +288,47 @@ public sealed class MainActivity : Activity
 
     private void ConfigureSystemBars()
     {
-        var window = Window;
-        if (window is null) return;
-        window.SetStatusBarColor(_t.Backdrop);
-        window.SetNavigationBarColor(_t.Card);
-
-        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        try
         {
-            var ctrl = window.InsetsController;
-            if (ctrl is not null)
-            {
-                int mask = (int)(WindowInsetsControllerAppearance.LightStatusBars
-                    | WindowInsetsControllerAppearance.LightNavigationBars);
-                ctrl.SetSystemBarsAppearance(_t.IsDark ? 0 : mask, mask);
-            }
-        }
-        else
-        {
+            var window = Window;
+            if (window is null) return;
 #pragma warning disable CS0618, CA1422
-            int flags = (int)window.DecorView.SystemUiVisibility;
-            if (!_t.IsDark)
+            window.SetStatusBarColor(_t.Backdrop);
+            window.SetNavigationBarColor(_t.Card);
+#pragma warning restore CS0618, CA1422
+
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
             {
-                flags |= (int)SystemUiFlags.LightStatusBar;
-                if (OperatingSystem.IsAndroidVersionAtLeast(26))
-                    flags |= (int)SystemUiFlags.LightNavigationBar;
+                var ctrl = window.InsetsController;
+                if (ctrl is not null)
+                {
+                    int mask = (int)(WindowInsetsControllerAppearance.LightStatusBars
+                        | WindowInsetsControllerAppearance.LightNavigationBars);
+                    ctrl.SetSystemBarsAppearance(_t.IsDark ? 0 : mask, mask);
+                }
             }
             else
             {
-                flags &= ~(int)SystemUiFlags.LightStatusBar;
-                if (OperatingSystem.IsAndroidVersionAtLeast(26))
-                    flags &= ~(int)SystemUiFlags.LightNavigationBar;
-            }
-            window.DecorView.SystemUiVisibility = (StatusBarVisibility)flags;
+#pragma warning disable CS0618, CA1422
+                int flags = (int)window.DecorView.SystemUiVisibility;
+                if (!_t.IsDark)
+                {
+                    flags |= (int)SystemUiFlags.LightStatusBar;
+                    if (OperatingSystem.IsAndroidVersionAtLeast(26))
+                        flags |= (int)SystemUiFlags.LightNavigationBar;
+                }
+                else
+                {
+                    flags &= ~(int)SystemUiFlags.LightStatusBar;
+                    if (OperatingSystem.IsAndroidVersionAtLeast(26))
+                        flags &= ~(int)SystemUiFlags.LightNavigationBar;
+                }
+                window.DecorView.SystemUiVisibility = (StatusBarVisibility)flags;
 #pragma warning restore CS0618, CA1422
+            }
+        }
+        catch
+        {
         }
     }
 
@@ -268,12 +348,12 @@ public sealed class MainActivity : Activity
     private void ShowToast(string message)
     {
         Toast.MakeText(this, message, ToastLength.Short)?.Show();
-        if (_currentPage == 0) _homePage.ShowNotice(message);
+        if (_currentPage == 0 && _uiReady) _homePage.ShowNotice(message);
     }
 
     private void SubscribeRuntime()
     {
-        if (_subscribed) return;
+        if (_subscribed || _rt is null) return;
         _subscribed = true;
         _rt.StateChanged += OnStateChanged;
         _rt.DevicesChanged += OnDevicesChanged;
@@ -288,7 +368,7 @@ public sealed class MainActivity : Activity
 
     private void UnsubscribeRuntime()
     {
-        if (!_subscribed) return;
+        if (!_subscribed || _rt is null) return;
         _subscribed = false;
         _rt.StateChanged -= OnStateChanged;
         _rt.DevicesChanged -= OnDevicesChanged;
@@ -303,24 +383,27 @@ public sealed class MainActivity : Activity
 
     private void OnStateChanged(ConnState _, LoginResult? __)
     {
+        if (!_uiReady) return;
         UpdateHeaderBadge();
         _homePage.RefreshStatus();
     }
 
-    private void OnDevicesChanged() => _homePage.RefreshDevices();
-    private void OnGuardChanged(DeviceGuardStatus s) => _advancedPage.RefreshGuardStatus(s);
-    private void OnLogsChanged() => _homePage.RefreshLogs();
-    private void OnRawLogsChanged() => _advancedPage.RefreshRawLogs();
+    private void OnDevicesChanged() { if (_uiReady) _homePage.RefreshDevices(); }
+    private void OnGuardChanged(DeviceGuardStatus s) { if (_uiReady) _advancedPage.RefreshGuardStatus(s); }
+    private void OnLogsChanged() { if (_uiReady) _homePage.RefreshLogs(); }
+    private void OnRawLogsChanged() { if (_uiReady) _advancedPage.RefreshRawLogs(); }
     private void OnSettingsChanged()
     {
+        if (!_uiReady) return;
         _homePage.RefreshGuideAndQuickSettings();
         _settingsPage.Refresh();
         _advancedPage.RefreshAll();
     }
-    private void OnCaptchaChanged() => _homePage.RefreshCaptcha();
-    private void OnNetworkInfoChanged() => _advancedPage.RefreshRulesAndNetwork();
+    private void OnCaptchaChanged() { if (_uiReady) _homePage.RefreshCaptcha(); }
+    private void OnNetworkInfoChanged() { if (_uiReady) _advancedPage.RefreshRulesAndNetwork(); }
     private void OnUpdateAvailable()
     {
+        if (!_uiReady) return;
         _homePage.RefreshUpdateBanner();
         _aboutPage.RefreshUpdateState();
     }

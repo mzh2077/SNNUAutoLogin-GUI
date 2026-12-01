@@ -17,6 +17,6 @@ public sealed class AndroidBootReceiver : BroadcastReceiver
         rt.AddLog("收到系统启动广播，准备自动连接校园网");
         rt.Coordinator.SetStartupLogin(true);
         rt.Start();
-        AndroidKeepAliveService.SyncServiceState(context, rt);
+        rt.SyncKeepAliveService(context, allowWithoutNotificationPermission: true);
     }
 }

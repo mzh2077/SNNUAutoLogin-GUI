@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 覆盖版本号（例如 2.0.2），留空则读取 SNNUAutoLogin.csproj
+        description: 覆盖版本号（例如 2.0.3），留空则读取 SNNUAutoLogin.csproj
         required: false
         default: ''
       configuration:
@@ -145,7 +145,14 @@ jobs:
             )
             echo "signing=release" >> "$GITHUB_OUTPUT"
           else
-            echo "signing=debug" >> "$GITHUB_OUTPUT"
+            publish_args+=(
+              -p:AndroidKeyStore=true
+              -p:AndroidSigningKeyStore="${GITHUB_WORKSPACE}/android/snnu-debug.keystore"
+              -p:AndroidSigningStorePass=android
+              -p:AndroidSigningKeyAlias=androiddebugkey
+              -p:AndroidSigningKeyPass=android
+            )
+            echo "signing=fixed-debug" >> "$GITHUB_OUTPUT"
           fi
 
           dotnet publish "${publish_args[@]}"
@@ -174,7 +181,10 @@ jobs:
           fi
 
           apk="${packages[0]}"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk"
+          cert_info="$("$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk")"
+          printf '%s\n' "$cert_info"
+          cert_sha="$(printf '%s\n' "$cert_info" | grep -oP 'SHA-256 digest:\s*\K[0-9a-fA-F]+' | head -n 1)"
+
           badging="$("$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$apk")"
           grep -qF "package: name='org.snnuautologin.prototype'" <<< "$badging"
           grep -qF "android.permission.INTERNET" <<< "$badging"
@@ -194,12 +204,85 @@ jobs:
             echo "### Android APK Build Summary"
             echo "- **Version**: \`${VERSION}\` (versionCode \`${VERSION_CODE}\`)"
             echo "- **Configuration**: \`${CONFIGURATION}\`"
-            echo "- **Signing**: \`${SIGNING}\`"
+            echo "- **Signing**: \`${SIGNING}\` (cert SHA-256 \`${cert_sha:-unknown}\`)"
             echo "- **File**: \`${APK_NAME}\` (${apk_size} bytes)"
             echo "- **SHA-256**: \`${apk_sha}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Emulator launch smoke test
+        shell: bash
+        run: |
+          APK_NAME="${{ steps.meta.outputs.apk_name }}"
+          ls -la /dev/kvm || true
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::error::/dev/kvm is unavailable on runner; cannot run Android emulator smoke test"
+            exit 1
+          fi
+          sudo chmod 666 /dev/kvm || true
+
+          sdkmanager 'emulator' 'system-images;android-34;default;x86_64'
+          echo no | avdmanager create avd --force -n snnu-smoke -k 'system-images;android-34;default;x86_64'
+
+          emu_pid=""
+          cleanup_emu() {
+            adb emu kill 2>/dev/null || true
+            if [[ -n "$emu_pid" ]]; then
+              kill "$emu_pid" 2>/dev/null || true
+              wait "$emu_pid" 2>/dev/null || true
+            fi
+          }
+          trap cleanup_emu EXIT
+
+          "$ANDROID_HOME/emulator/emulator" -avd snnu-smoke \
+            -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
+            -no-snapshot-save -wipe-data > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emu_pid=$!
+
+          adb wait-for-device
+          boot_ok=0
+          for _ in $(seq 1 90); do
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
+              boot_ok=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$boot_ok" -ne 1 ]]; then
+            echo "Emulator did not finish booting in time" >&2
+            tail -n 60 "$RUNNER_TEMP/emulator.log" >&2 || true
+            exit 1
+          fi
+
+          adb shell input keyevent 82 || true
+          adb logcat -c
+          adb install -r "artifacts/android/release/${APK_NAME}"
+
+          component="$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER org.snnuautologin.prototype | tail -n 1 | tr -d '\r')"
+          echo "Resolved launcher activity: $component"
+          adb shell am start -W -n "$component"
+          sleep 8
+
+          mkdir -p artifacts/android/shots
+          adb exec-out screencap -p > artifacts/android/shots/emulator-home.png || true
+
+          app_pid="$(adb shell pidof org.snnuautologin.prototype 2>/dev/null | tr -d '\r')"
+          echo "Running app PID: ${app_pid:-<none>}"
+          adb logcat -d -v time > "$RUNNER_TEMP/logcat.txt"
+
+          if [[ -z "$app_pid" ]] || grep -qE "FATAL EXCEPTION|Unhandled Exception|AndroidRuntime.*org\.snnuautologin" "$RUNNER_TEMP/logcat.txt"; then
+            echo "=== CRASH DETECTED IN LOGCAT ===" >&2
+            grep -E "AndroidRuntime|FATAL EXCEPTION|mono|monodroid|snnuautologin|MainActivity|SnnuApplication|KeepAlive" "$RUNNER_TEMP/logcat.txt" | tail -n 120 >&2 || true
+            exit 1
+          fi
+
+          echo "Emulator launch smoke test passed (PID=$app_pid)"
       - uses: actions/upload-artifact@v6
         with:
           name: SNNUAutoLogin-Android-${{ steps.meta.outputs.version }}
           path: artifacts/android/release/
           if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: SNNUAutoLogin-Android-smoke-screenshot
+          path: artifacts/android/shots/
+          if-no-files-found: ignore

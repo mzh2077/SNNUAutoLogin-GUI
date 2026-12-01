@@ -3,6 +3,7 @@ using Android;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Graphics.Drawables;
 using Android.Net.Wifi;
 using Android.OS;
 using SNNUAutoLogin.Services;
@@ -26,41 +27,60 @@ public sealed class AndroidKeepAliveService : Service
     private WifiManager.WifiLock? _wifiLock;
     private bool _subscribed;
 
+    public static bool IsRunning { get; private set; }
+
     public override IBinder? OnBind(Intent? intent) => null;
 
     public override void OnCreate()
     {
         base.OnCreate();
-        EnsureChannel(this);
-        var rt = AndroidAppRuntime.Current;
-        if (rt is not null && !_subscribed)
+        IsRunning = true;
+        try
         {
-            rt.StateChanged += OnRuntimeChanged;
-            rt.SettingsChanged += OnRuntimeChanged;
-            _subscribed = true;
+            EnsureChannel(this);
+            var rt = AndroidAppRuntime.Current;
+            if (rt is not null && !_subscribed)
+            {
+                rt.StateChanged += OnRuntimeChanged;
+                rt.SettingsChanged += OnRuntimeChanged;
+                _subscribed = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            AndroidAppRuntime.Current?.AddDiagnostic($"KeepAliveService.OnCreate failed: {ex}");
         }
     }
 
     public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
     {
-        var rt = AndroidAppRuntime.Current;
-        string? action = intent?.Action;
-
-        if (action == ActionReconnect && rt is not null)
+        try
         {
-            _ = rt.Coordinator.ManualConnectAsync(reconnect: true);
-        }
-        else if (action == ActionDisconnect && rt is not null)
-        {
-            _ = rt.DisconnectSelfAsync();
-        }
+            var rt = AndroidAppRuntime.Current;
+            string? action = intent?.Action;
 
-        UpdateNotificationAndLocks();
+            if (action == ActionReconnect && rt is not null)
+            {
+                _ = rt.Coordinator.ManualConnectAsync(reconnect: true);
+            }
+            else if (action == ActionDisconnect && rt is not null)
+            {
+                _ = rt.DisconnectSelfAsync();
+            }
+
+            UpdateNotificationAndLocks();
+        }
+        catch (Exception ex)
+        {
+            AndroidAppRuntime.Current?.AddDiagnostic($"KeepAliveService.OnStartCommand failed: {ex}");
+            StopSelf();
+        }
         return StartCommandResult.Sticky;
     }
 
     public override void OnDestroy()
     {
+        IsRunning = false;
         var rt = AndroidAppRuntime.Current;
         if (rt is not null && _subscribed)
         {
@@ -78,28 +98,37 @@ public sealed class AndroidKeepAliveService : Service
 
     private void UpdateNotificationAndLocks()
     {
-        var rt = AndroidAppRuntime.Current;
-        if (rt is not null && !rt.Store.Settings.MinimizeToTray)
+        try
         {
-            ReleaseLocks();
-            if (OperatingSystem.IsAndroidVersionAtLeast(24))
-                StopForeground(StopForegroundFlags.Remove);
-            else
+            var rt = AndroidAppRuntime.Current;
+            if (rt is not null && !rt.Store.Settings.MinimizeToTray)
             {
+                ReleaseLocks();
+                if (OperatingSystem.IsAndroidVersionAtLeast(24))
+                    StopForeground(StopForegroundFlags.Remove);
+                else
+                {
 #pragma warning disable CS0618, CA1422
-                StopForeground(true);
+                    StopForeground(true);
 #pragma warning restore CS0618, CA1422
+                }
+                StopSelf();
+                return;
             }
-            StopSelf();
-            return;
-        }
 
-        SyncLocks(rt?.Store.Settings.KeepAliveOnLock == true);
-        var notification = BuildNotification(this, rt);
-        if (OperatingSystem.IsAndroidVersionAtLeast(29))
-            StartForeground(NotificationId, notification, ForegroundService.TypeDataSync);
-        else
-            StartForeground(NotificationId, notification);
+            SyncLocks(rt?.Store.Settings.KeepAliveOnLock == true);
+            var notification = BuildNotification(this, rt);
+            if (OperatingSystem.IsAndroidVersionAtLeast(29))
+                StartForeground(NotificationId, notification, ForegroundService.TypeDataSync);
+            else
+                StartForeground(NotificationId, notification);
+        }
+        catch (Exception ex)
+        {
+            AndroidAppRuntime.Current?.AddDiagnostic($"KeepAliveService.UpdateNotification failed: {ex}");
+            ReleaseLocks();
+            StopSelf();
+        }
     }
 
     private void SyncLocks(bool hold)
@@ -156,33 +185,34 @@ public sealed class AndroidKeepAliveService : Service
         finally { _wifiLock = null; }
     }
 
-    public static void SyncServiceState(Context context, AndroidAppRuntime runtime)
+    public static void SyncServiceState(
+        Context context, AndroidAppRuntime runtime, bool allowWithoutNotificationPermission = false)
     {
         try
         {
-            if (OperatingSystem.IsAndroidVersionAtLeast(33)
-                && context.CheckSelfPermission(Manifest.Permission.PostNotifications) != Permission.Granted)
-            {
-                // Android 13+ 未授通知权限时仍允许后台运行，但前台通知不可见时避免无谓重启；
-                // 若用户已开启守护则尝试启动服务。
-            }
-
             var intent = new Intent(context, typeof(AndroidKeepAliveService));
-            if (runtime.Store.Settings.MinimizeToTray)
-            {
-                intent.SetAction(ActionSync);
-                if (OperatingSystem.IsAndroidVersionAtLeast(26))
-                    context.StartForegroundService(intent);
-                else
-                    context.StartService(intent);
-            }
-            else
+            if (!runtime.Store.Settings.MinimizeToTray)
             {
                 context.StopService(intent);
+                return;
             }
+
+            if (!allowWithoutNotificationPermission
+                && OperatingSystem.IsAndroidVersionAtLeast(33)
+                && context.CheckSelfPermission(Manifest.Permission.PostNotifications) != Permission.Granted)
+            {
+                return;
+            }
+
+            intent.SetAction(ActionSync);
+            if (OperatingSystem.IsAndroidVersionAtLeast(26))
+                context.StartForegroundService(intent);
+            else
+                context.StartService(intent);
         }
-        catch
+        catch (Exception ex)
         {
+            runtime.AddDiagnostic($"SyncServiceState failed: {ex}");
         }
     }
 
@@ -254,17 +284,16 @@ public sealed class AndroidKeepAliveService : Service
 #pragma warning restore CS0618, CA1422
         }
 
-        builder.SetSmallIcon(Resource.Mipmap.ic_launcher)
+        builder.SetSmallIcon(Resource.Drawable.ic_stat_snnu)
             .SetContentTitle(title)
             .SetContentText(text)
             .SetOngoing(true)
             .SetOnlyAlertOnce(true)
             .SetContentIntent(openPending);
 
-#pragma warning disable CS0618, CA1422
-        builder.AddAction(new Notification.Action.Builder(0, "立即重连", reconnectPending).Build());
-        builder.AddAction(new Notification.Action.Builder(0, "断开连接", disconnectPending).Build());
-#pragma warning restore CS0618, CA1422
+        var actionIcon = Icon.CreateWithResource(context, Resource.Drawable.ic_stat_snnu);
+        builder.AddAction(new Notification.Action.Builder(actionIcon, "立即重连", reconnectPending).Build());
+        builder.AddAction(new Notification.Action.Builder(actionIcon, "断开连接", disconnectPending).Build());
 
         return builder.Build();
     }

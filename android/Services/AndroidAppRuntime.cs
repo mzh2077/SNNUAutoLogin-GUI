@@ -136,13 +136,21 @@ public sealed class AndroidAppRuntime : IDisposable
         if (_disposed || _started) return;
         _started = true;
 
-        Access.StartWatching();
-        RegisterScreenReceiver();
+        try { Access.StartWatching(); }
+        catch (Exception ex) { AddDiagnostic($"Access.StartWatching failed: {ex}"); }
+
+        try { RegisterScreenReceiver(); }
+        catch (Exception ex) { AddDiagnostic($"RegisterScreenReceiver failed: {ex}"); }
+
         ApplyLockPolicy();
 
         Coordinator.Start();
         Guard.Start();
-        AndroidKeepAliveService.SyncServiceState(_context, this);
+    }
+
+    public void SyncKeepAliveService(Context foregroundContext, bool allowWithoutNotificationPermission = false)
+    {
+        AndroidKeepAliveService.SyncServiceState(foregroundContext, this, allowWithoutNotificationPermission);
     }
 
     public IReadOnlyList<LogEntry> LogSnapshot
@@ -262,7 +270,6 @@ public sealed class AndroidAppRuntime : IDisposable
         if (becameOnline && Devices.State == DeviceListState.Idle)
             _ = Devices.RefreshAsync(Profiles.Resolve().Port);
 
-        AndroidKeepAliveService.SyncServiceState(_context, this);
         NotifyUi(() => StateChanged?.Invoke(state, result));
     }
 
