@@ -87,8 +87,11 @@ public sealed class DeviceListResult
     /// <summary>在线控制页地址；强制下线要带上它的查询参数。</summary>
     public string? FrameUrl { get; init; }
 
-    public static DeviceListResult Ok(IReadOnlyList<OnlineDevice> devices, string? frameUrl) =>
-        new() { Success = true, Devices = devices, FrameUrl = frameUrl };
+    /// <summary>实际成功拉取到设备列表的门户端口（0 表示沿用调用方传入的端口）。</summary>
+    public int Port { get; init; }
+
+    public static DeviceListResult Ok(IReadOnlyList<OnlineDevice> devices, string? frameUrl, int port = 0) =>
+        new() { Success = true, Devices = devices, FrameUrl = frameUrl, Port = port };
 
     public static DeviceListResult Fail(string msg) => new() { Success = false, Message = msg };
 }
@@ -108,7 +111,7 @@ public sealed class DeviceListResult
 public static class DeviceListParser
 {
     private static readonly Regex BodyRegex = new(
-        @"<tbody[^>]*\bid\s*=\s*[""']ec_table_body[""'][^>]*>([\s\S]*?)</tbody>",
+        @"<tbody[^>]*\bid\s*=\s*[""']?ec_table_body\b[""']?[^>]*>([\s\S]*?)</tbody>",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex RowRegex = new(

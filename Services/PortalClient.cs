@@ -92,6 +92,9 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
     /// <summary>最近一次用过会话的端口：强制下线要走同一份 Cookie。</summary>
     private int _sessionPort = 8603;
 
+    /// <summary>最近一次确认认证成功/已在线的端口：端口轮转后优先回查它。</summary>
+    private int _authenticatedPort;
+
     /// <summary>最近一次解析到的登录页，按端口分开（不同端口的登录页不能混用）。</summary>
     private readonly ConcurrentDictionary<int, LoginPage?> _pages = new();
 
@@ -232,6 +235,8 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
 
             if (html.Contains("当前登录账号", StringComparison.Ordinal))
             {
+                Volatile.Write(ref _authenticatedPort, port);
+                Interlocked.Exchange(ref _sessionPort, port);
                 var acc = Match(html, @"当前登录账号[：:]\s*(?:<[^>]+>\s*)*([^<\s]+)");
                 var ip = Match(html, @"当前IP[：:]\s*(?:<[^>]+>\s*)*([0-9]{1,3}(?:\.[0-9]{1,3}){3})");
                 var time = Match(html, @"登录时间[：:]\s*(?:<[^>]+>\s*)*([0-9]{4}-[0-9]{2}-[0-9]{2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2})");
@@ -257,51 +262,115 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
     /// <summary>
     /// 取当前账号下的在线设备列表。
     ///
-    /// 协议：userstatus.jsp 页面里嵌了一个 iframe（zili/auth_my_state.php），
-    /// 设备表格在 iframe 里。iframe 页面是 UTF-8 编码，和外层的 GB2312 不一样。
+    /// 协议：userstatus.jsp 页面里嵌了一个 iframe（zili/auth_my_state.php），设备表格在 iframe 里。
+    /// 实际校园网环境下，门户根路径每隔一会儿可能轮转到另一个接入端口（不同端口各自隔离 Cookie），
+    /// 或刚开机已在线时直接访问 userstatus.jsp 还没建好 Tomcat 会话；因此按
+    /// 「目标端口（含一次 login 会话引导）→ 已认证端口 → 门户分配端口 → 主端口兜底」顺序查询。
     /// </summary>
     public async Task<DeviceListResult> GetOnlineDevicesAsync(int port, CancellationToken ct = default)
     {
+        var (primary, frameFailed) = await TryGetOnlineDevicesOnPortAsync(port, ct).ConfigureAwait(false);
+        if (primary.Success || frameFailed) return primary;
+
+        var tried = new HashSet<int> { port };
+
+        int authPort = Volatile.Read(ref _authenticatedPort);
+        if (authPort > 0 && tried.Add(authPort))
+        {
+            var (res, f) = await TryGetOnlineDevicesOnPortAsync(authPort, ct).ConfigureAwait(false);
+            if (res.Success || f) return res;
+        }
+
+        int? discovered = await DiscoverAssignedPortAsync(ct).ConfigureAwait(false);
+        if (discovered is > 0 && tried.Add(discovered.Value))
+        {
+            var (res, f) = await TryGetOnlineDevicesOnPortAsync(discovered.Value, ct).ConfigureAwait(false);
+            if (res.Success || f) return res;
+        }
+
+        if (_testTransport is null)
+        {
+            foreach (int candidate in new[] { 8603, 8601, 8602 })
+            {
+                if (!tried.Add(candidate)) continue;
+                var (res, f) = await TryGetOnlineDevicesOnPortAsync(candidate, ct).ConfigureAwait(false);
+                if (res.Success || f) return res;
+            }
+        }
+
+        return primary;
+    }
+
+    private async Task<(DeviceListResult Result, bool FrameFailed)> TryGetOnlineDevicesOnPortAsync(int port, CancellationToken ct)
+    {
         try
         {
-            Interlocked.Exchange(ref _sessionPort, port);
-
             using var resp = await ClientFor(port)
                 .GetAsync(RootFor(port) + "userstatus.jsp", ct).ConfigureAwait(false);
             var html = await ReadHtmlAsync(resp, ct).ConfigureAwait(false);
 
             if (!resp.IsSuccessStatusCode)
-                return DeviceListResult.Fail($"设备状态页返回 HTTP {(int)resp.StatusCode}");
+                return (DeviceListResult.Fail($"设备状态页返回 HTTP {(int)resp.StatusCode}"), false);
 
-            // 没登录时这个页面没有 iframe，也没有「当前登录账号」
             var currentIp = Match(html, @"当前IP[：:]\s*(?:<[^>]+>\s*)*([0-9]{1,3}(?:\.[0-9]{1,3}){3})");
-            var frameUrl = Match(html, @"<iframe[^>]*\ssrc\s*=\s*[""']([^""']+)[""']");
+            var frameUrl = ExtractDeviceFrameUrl(html);
+            var baseUri = resp.RequestMessage?.RequestUri ?? new Uri(RootFor(port) + "userstatus.jsp");
+
+            // 若已有外网认证（BRAS IP 绑定），直接打 userstatus.jsp 可能因为没有 Tomcat 会话而缺 iframe；
+            // 访问一次 /snnuportal/login 会按 IP 自动恢复会话并跳回在线页。
+            if (string.IsNullOrEmpty(frameUrl))
+            {
+                using var loginResp = await ClientFor(port)
+                    .GetAsync(RootFor(port) + "login", ct).ConfigureAwait(false);
+                if (loginResp.IsSuccessStatusCode)
+                {
+                    var loginHtml = await ReadHtmlAsync(loginResp, ct).ConfigureAwait(false);
+                    frameUrl = ExtractDeviceFrameUrl(loginHtml);
+                    currentIp ??= Match(loginHtml, @"当前IP[：:]\s*(?:<[^>]+>\s*)*([0-9]{1,3}(?:\.[0-9]{1,3}){3})");
+                    baseUri = loginResp.RequestMessage?.RequestUri ?? baseUri;
+
+                    if (string.IsNullOrEmpty(frameUrl) && loginHtml.Contains("当前登录账号", StringComparison.Ordinal))
+                    {
+                        using var retryResp = await ClientFor(port)
+                            .GetAsync(RootFor(port) + "userstatus.jsp", ct).ConfigureAwait(false);
+                        if (retryResp.IsSuccessStatusCode)
+                        {
+                            var retryHtml = await ReadHtmlAsync(retryResp, ct).ConfigureAwait(false);
+                            frameUrl = ExtractDeviceFrameUrl(retryHtml);
+                            currentIp ??= Match(retryHtml, @"当前IP[：:]\s*(?:<[^>]+>\s*)*([0-9]{1,3}(?:\.[0-9]{1,3}){3})");
+                            baseUri = retryResp.RequestMessage?.RequestUri ?? baseUri;
+                        }
+                    }
+                }
+            }
+
             if (string.IsNullOrEmpty(frameUrl))
             {
                 Note($"DEVICE parse port={port} status={(int)resp.StatusCode} html_chars={html.Length} missing_iframe=true");
-                return DeviceListResult.Fail("未认证，无法获取在线设备");
+                return (DeviceListResult.Fail("未认证，无法获取在线设备"), false);
             }
 
             // Resolve relative iframe paths and HTML-encoded query separators against the
             // actual status page. Keep the authenticated client/cookies for the frame request.
-            var baseUri = resp.RequestMessage?.RequestUri ?? new Uri(RootFor(port) + "userstatus.jsp");
             if (!Uri.TryCreate(baseUri, WebUtility.HtmlDecode(frameUrl), out var frameUri)
                 || !PortalRequestHandler.IsPortalAddress(frameUri))
-                return DeviceListResult.Fail("设备列表地址无效或不属于认证门户");
+                return (DeviceListResult.Fail("设备列表地址无效或不属于认证门户"), true);
             frameUrl = frameUri.AbsoluteUri;
             using var frameResp = await ClientFor(port).GetAsync(frameUri, ct).ConfigureAwait(false);
             if (!frameResp.IsSuccessStatusCode)
-                return DeviceListResult.Fail($"设备列表页返回 HTTP {(int)frameResp.StatusCode}");
-            var frameBytes = await frameResp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-            var frameHtml = Encoding.UTF8.GetString(frameBytes);
+                return (DeviceListResult.Fail($"设备列表页返回 HTTP {(int)frameResp.StatusCode}"), true);
 
+            var frameHtml = await ReadFrameHtmlAsync(frameResp, ct).ConfigureAwait(false);
             var devices = DeviceListParser.Parse(frameHtml, currentIp);
-            Note($"DEVICE parse port={port} status={(int)frameResp.StatusCode} bytes={frameBytes.Length} devices={devices.Count}");
-            return DeviceListResult.Ok(devices, frameUrl);
+
+            Interlocked.Exchange(ref _sessionPort, port);
+            Volatile.Write(ref _authenticatedPort, port);
+            Note($"DEVICE parse port={port} status={(int)frameResp.StatusCode} chars={frameHtml.Length} devices={devices.Count}");
+            return (DeviceListResult.Ok(devices, frameUrl, port), false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            return DeviceListResult.Fail("连接超时");
+            return (DeviceListResult.Fail("连接超时"), false);
         }
         catch (OperationCanceledException)
         {
@@ -310,7 +379,7 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         catch (Exception ex)
         {
             Note($"DEVICE failure port={port}\n{ex}");
-            return DeviceListResult.Fail(Describe(ex));
+            return (DeviceListResult.Fail(Describe(ex)), false);
         }
     }
 
@@ -449,7 +518,12 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         }
 
         if (page is null) return LoginResult.Fail("无法解析登录页（Portal 可能已改版）");
-        if (page.AlreadyOnline) return LoginResult.Online(null, null, null);
+        if (page.AlreadyOnline)
+        {
+            Volatile.Write(ref _authenticatedPort, port);
+            Interlocked.Exchange(ref _sessionPort, port);
+            return LoginResult.Online(null, null, null);
+        }
 
         if (!page.HasPasswordField && page.CaptchaField is null)
             return LoginResult.Fail("登录页里没有密码输入框（Portal 可能已改版）");
@@ -503,6 +577,8 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
 
                 if (html.Contains("当前登录账号", StringComparison.Ordinal))
                 {
+                    Volatile.Write(ref _authenticatedPort, port);
+                    Interlocked.Exchange(ref _sessionPort, port);
                     var acc = Match(html, @"当前登录账号[：:]\s*(?:<[^>]+>\s*)*([^<\s]+)") ?? account;
                     var ip = Match(html, @"当前IP[：:]\s*(?:<[^>]+>\s*)*([0-9]{1,3}(?:\.[0-9]{1,3}){3})");
                     var time = Match(html, @"登录时间[：:]\s*(?:<[^>]+>\s*)*([0-9]{4}-[0-9]{2}-[0-9]{2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2})");
@@ -725,24 +801,57 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         return sb.ToString();
     }
 
-    private static async Task<string> ReadHtmlAsync(HttpResponseMessage resp, CancellationToken ct)
+    private static readonly Regex IframeTagRegex = new(@"<iframe\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static string? ExtractDeviceFrameUrl(string html)
+    {
+        if (string.IsNullOrEmpty(html)) return null;
+
+        string? firstCandidate = null;
+        foreach (Match m in IframeTagRegex.Matches(html))
+        {
+            var attrs = ParseAttributes(m.Value);
+            if (!attrs.TryGetValue("src", out var src)) continue;
+
+            src = src.Trim();
+            if (src.Length == 0
+                || src.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase)
+                || src.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (src.Contains("auth_my_state", StringComparison.OrdinalIgnoreCase)
+                || src.Contains("/zili/", StringComparison.OrdinalIgnoreCase))
+                return src;
+
+            firstCandidate ??= src;
+        }
+        return firstCandidate;
+    }
+
+    private static Task<string> ReadHtmlAsync(HttpResponseMessage resp, CancellationToken ct) =>
+        ReadTextAsync(resp, Gb, Encoding.UTF8, ct);
+
+    private static Task<string> ReadFrameHtmlAsync(HttpResponseMessage resp, CancellationToken ct) =>
+        ReadTextAsync(resp, Encoding.UTF8, Gb, ct);
+
+    private static async Task<string> ReadTextAsync(
+        HttpResponseMessage resp, Encoding defaultEncoding, Encoding fallbackEncoding, CancellationToken ct)
     {
         var bytes = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         if (bytes.Length == 0) return string.Empty;
 
-        var encoding = Gb;
+        var encoding = defaultEncoding;
         var charset = resp.Content.Headers.ContentType?.CharSet?.Trim(' ', '"', '\'');
         if (!string.IsNullOrWhiteSpace(charset))
         {
             try { encoding = Encoding.GetEncoding(charset); }
-            catch (ArgumentException) { /* Unknown declarations retain the portal's GB fallback. */ }
+            catch (ArgumentException) { /* Unknown declarations retain the portal's default fallback. */ }
         }
         var text = encoding.GetString(bytes);
-        // 部分页面实际为 UTF-8 但声明 GB2312，出现大量替换符时回退
         if (text.Contains('\uFFFD'))
         {
-            var utf8 = Encoding.UTF8.GetString(bytes);
-            if (!utf8.Contains('\uFFFD')) return utf8;
+            var alt = fallbackEncoding.GetString(bytes);
+            if (!alt.Contains('\uFFFD')) return alt;
         }
         return text;
     }

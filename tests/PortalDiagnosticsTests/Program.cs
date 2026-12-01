@@ -83,6 +83,27 @@ using (var shared = new PortalClient(fixture.CreateTransport))
 using (var separate = new PortalClient(fixture.CreateTransport))
     Check(!(await separate.GetOnlineDevicesAsync(8603)).Success,
         "regression fixture rejects a second unauthenticated client");
+
+// 1. 端口轮转兜底：在 8601 登录后，经 8602 刷新设备列表时应自动回查已认证的 8601
+var rotation = new PortRotationFixture();
+using (var client = new PortalClient(rotation.CreateTransport))
+{
+    var loginRes = await client.LoginAsync(8601, "fixture-user", "fixture-password", Operator.Campus);
+    Check(loginRes.Success, "login on port 8601 succeeds");
+    using var devices = new DeviceManager(EventDispatcher.Inline, client, ownsClient: false);
+    await devices.RefreshAsync(8602);
+    Check(devices.State == DeviceListState.Ready && devices.Port == 8601 && devices.Devices.Count == 1,
+        "device refresh falls back to authenticated port after port rotation");
+}
+
+// 2. 无 cookie 时通过 GET /snnuportal/login 自动引导会话并解析（含干扰 iframe、不带引号属性与 GB18030 设备页）
+var bootstrap = new BootstrapFixture();
+using (var client = new PortalClient(bootstrap.CreateTransport))
+{
+    var list = await client.GetOnlineDevicesAsync(8603);
+    Check(list.Success && list.Devices.Count == 1 && list.Devices[0].DeviceName == "中文电脑",
+        "device query bootstraps session via /login and parses unquoted iframe/tbody with GB18030");
+}
 Console.WriteLine($"{count} diagnostics checks passed.");
 
 sealed class Credentials : ICredentialSource
@@ -130,4 +151,60 @@ sealed class SessionFixture
 sealed class Transport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
 {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => send(request, ct);
+}
+
+sealed class PortRotationFixture
+{
+    public HttpMessageHandler CreateTransport(int port)
+    {
+        bool authenticated = false;
+        return new Transport((request, _) =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            HttpResponseMessage Text(string html) => new(HttpStatusCode.OK)
+                { Content = new StringContent(html, System.Text.Encoding.UTF8) };
+            if (port == 80)
+                return Task.FromResult(Text("<script>window.location='http://202.117.144.205:8602/snnuportal/login.jsp'</script>"));
+            if (request.Method == HttpMethod.Post && port == 8601)
+            {
+                authenticated = true;
+                return Task.FromResult(Text("当前登录账号: fixture-user"));
+            }
+            if (path.Contains("auth_my_state"))
+                return Task.FromResult(Text("<tbody id='ec_table_body'><tr><td>10.0.0.1</td><td>00:11:22:33:44:55</td><td>2026-12-01 12:00:00</td><td>PC</td><td>Dorm</td><td></td></tr></tbody>"));
+            if (path.Contains("userstatus"))
+                return Task.FromResult(Text(authenticated
+                    ? "当前登录账号: fixture-user 当前IP: 10.0.0.1 <iframe src='../zili/auth_my_state.php'></iframe>"
+                    : "未认证"));
+            return Task.FromResult(Text("<form action='/snnuportal/login'><input name='account'><input type='password' name='password'></form>"));
+        });
+    }
+}
+
+sealed class BootstrapFixture
+{
+    public HttpMessageHandler CreateTransport(int port)
+    {
+        bool sessionReady = false;
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var gb = System.Text.Encoding.GetEncoding("gb18030");
+        return new Transport((request, _) =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            HttpResponseMessage GbText(string html) => new(HttpStatusCode.OK)
+                { Content = new ByteArrayContent(gb.GetBytes(html)) };
+            if (path.EndsWith("/login", StringComparison.Ordinal))
+            {
+                sessionReady = true;
+                return Task.FromResult(GbText("当前登录账号: fixture-user 当前IP: 10.0.0.8"));
+            }
+            if (path.Contains("auth_my_state"))
+                return Task.FromResult(GbText("<tbody id=ec_table_body><tr><td>10.0.0.8</td><td>aa:bb:cc:dd:ee:01</td><td>2026-12-01 12:00:00</td><td>中文电脑</td><td>Lab</td><td></td></tr></tbody>"));
+            if (path.Contains("userstatus"))
+                return Task.FromResult(GbText(sessionReady
+                    ? "当前登录账号: fixture-user 当前IP: 10.0.0.8 <iframe src='about:blank'></iframe><iframe src=../zili/auth_my_state.php?ts=1></iframe>"
+                    : "未认证"));
+            return Task.FromResult(GbText("未认证"));
+        });
+    }
 }
