@@ -1,10 +1,10 @@
-param([Parameter(Mandatory)][string]$Installer, [string]$ExpectedVersion)
+﻿param([Parameter(Mandatory)][string]$Installer, [string]$ExpectedVersion)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Run installer smoke tests only on a disposable GitHub Actions runner.' }
 if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'SNNUAutoLogin')) { throw 'Existing user data found; refusing installer smoke test.' }
 # 版本号从 csproj 读，避免每次改版本都要同步改这里
 if (!$ExpectedVersion) {
-    [xml]$projectXml = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\SNNUAutoLogin.csproj')
+    [xml]$projectXml = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\SNNUAutoLogin.csproj') -Encoding UTF8 -Raw
     $ExpectedVersion = $projectXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 }
 $ExpectedFileVersion = "$ExpectedVersion.0"

@@ -37,6 +37,7 @@ internal sealed class LinuxNetworkAccess : INetworkAccessService
         {
             try { signal.Release(); }
             catch (SemaphoreFullException) { }
+            catch (ObjectDisposedException) { }
         }
         NetworkAddressChangedEventHandler addressChanged = (_, _) => Signal();
         NetworkChange.NetworkAddressChanged += addressChanged;

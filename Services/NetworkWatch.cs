@@ -18,7 +18,8 @@ public sealed class NetworkWatch : IDisposable
     private readonly Action _onChanged;
 
     private DispatcherQueueTimer? _debounce;   // 复用同一个定时器，避免每次网络变化都新建一个
-    private int _cooldown;      // 1 = 去抖窗口内，已排队的触发会被丢弃
+    private int _cooldown;      // 1 = 去抖窗口内
+    private int _pending;       // 1 = 冷却窗口内又收到新事件（如 DHCP 完成），窗口结束补触发一次
     private bool _started;
     private bool _disposed;
 
@@ -51,35 +52,49 @@ public sealed class NetworkWatch : IDisposable
     private void Schedule()
     {
         if (_disposed) return;
-        if (Interlocked.Exchange(ref _cooldown, 1) == 1) return;
-
-        _dispatcher.TryEnqueue(() =>
+        if (Interlocked.Exchange(ref _cooldown, 1) == 1)
         {
-            if (_disposed) return;
+            Interlocked.Exchange(ref _pending, 1);
+            return;
+        }
 
-            try { _onChanged(); }
-            finally
+        if (!_dispatcher.TryEnqueue(TriggerAndArmCooldown))
+        {
+            Volatile.Write(ref _cooldown, 0);
+        }
+    }
+
+    private void TriggerAndArmCooldown()
+    {
+        if (_disposed) return;
+
+        try { _onChanged(); }
+        finally
+        {
+            // 去抖窗口结束后才允许下一次触发（定时器跑在 UI 线程，无需加锁）
+            var t = _debounce;
+            if (t is null)
             {
-                // 去抖窗口结束后才允许下一次触发（定时器跑在 UI 线程，无需加锁）
-                var t = _debounce;
-                if (t is null)
-                {
-                    t = _dispatcher.CreateTimer();
-                    t.Interval = TimeSpan.FromMilliseconds(DebounceMs);
-                    t.IsRepeating = false;
-                    t.Tick += OnDebounceTick;
-                    _debounce = t;
-                }
-
-                t.Stop();
-                t.Start();
+                t = _dispatcher.CreateTimer();
+                t.Interval = TimeSpan.FromMilliseconds(DebounceMs);
+                t.IsRepeating = false;
+                t.Tick += OnDebounceTick;
+                _debounce = t;
             }
-        });
+
+            t.Stop();
+            t.Start();
+        }
     }
 
     private void OnDebounceTick(DispatcherQueueTimer sender, object args)
     {
         sender.Stop();
+        if (Interlocked.Exchange(ref _pending, 0) == 1 && !_disposed)
+        {
+            TriggerAndArmCooldown();
+            return;
+        }
         Volatile.Write(ref _cooldown, 0);
     }
 

@@ -29,7 +29,7 @@ catch (OperationCanceledException)
     Console.Error.WriteLine("操作已取消或等待后台响应超时。");
     return 2;
 }
-catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
+catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException)
 {
     Console.Error.WriteLine(ex.Message);
     return 2;
