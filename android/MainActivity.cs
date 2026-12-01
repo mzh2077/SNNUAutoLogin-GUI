@@ -18,6 +18,7 @@ namespace SnnuAndroid;
 public sealed class MainActivity : Activity
 {
     private readonly PortalClient _portal = new();
+    private readonly PortalPortDiscovery _portDiscovery;
     private readonly CancellationTokenSource _lifetime = new();
     private EditText _account = null!;
     private EditText _password = null!;
@@ -28,6 +29,12 @@ public sealed class MainActivity : Activity
     private Button _refresh = null!;
     private TextView _status = null!;
     private bool _awaitingCaptcha;
+    private int? _captchaPort;
+
+    public MainActivity()
+    {
+        _portDiscovery = new PortalPortDiscovery(_portal);
+    }
 
     protected override void OnCreate(Bundle? state)
     {
@@ -73,6 +80,14 @@ public sealed class MainActivity : Activity
         }
     }
 
+    private async Task<int> ResolvePortAsync(CancellationToken token)
+    {
+        if (_awaitingCaptcha && _captchaPort is > 0)
+            return _captchaPort.Value;
+
+        return await _portDiscovery.DiscoverAsync(token) ?? PortalClient.KnownPorts[0];
+    }
+
     private async Task LoginAsync(CancellationToken token)
     {
         string account = _account.Text?.Trim() ?? "";
@@ -85,18 +100,31 @@ public sealed class MainActivity : Activity
         }
 
         _status.Text = "正在登录…";
+        int port = await ResolvePortAsync(token);
         var outlet = (Operator)_operator.SelectedItemPosition;
         var result = _awaitingCaptcha
-            ? await _portal.LoginAsync(account, password, outlet, code, token)
-            : await _portal.LoginAsync(account, password, outlet, token);
+            ? await _portal.LoginAsync(port, account, password, outlet, code, token)
+            : await _portal.LoginAsync(port, account, password, outlet, token);
         token.ThrowIfCancellationRequested();
-        _status.Text = result.Message;
+        _status.Text = result.Success && !string.IsNullOrWhiteSpace(result.Ip)
+            ? $"{result.Message}（IP: {result.Ip}）"
+            : result.Message;
         _awaitingCaptcha = result.NeedCaptcha;
         _code.Visibility = _refresh.Visibility = _image.Visibility =
             _awaitingCaptcha ? ViewStates.Visible : ViewStates.Gone;
         _code.Text = "";
-        if (_awaitingCaptcha) await RefreshCaptchaAsync(token);
-        else _image.SetImageDrawable(null);
+        if (_awaitingCaptcha)
+        {
+            _captchaPort = port;
+            await RefreshCaptchaAsync(token);
+        }
+        else
+        {
+            _captchaPort = null;
+            _image.SetImageDrawable(null);
+            if (!result.Success)
+                _portDiscovery.Invalidate();
+        }
         if (result.Success) _password.Text = "";
     }
 
@@ -104,7 +132,9 @@ public sealed class MainActivity : Activity
     {
         _image.SetImageDrawable(null);
         _code.Text = "";
-        var captcha = await _portal.FetchCaptchaAsync(token);
+        int port = _captchaPort ?? await ResolvePortAsync(token);
+        _captchaPort = port;
+        var captcha = await _portal.FetchCaptchaAsync(port, token);
         token.ThrowIfCancellationRequested();
         var bitmap = captcha is null ? null : BitmapFactory.DecodeByteArray(captcha.Bytes, 0, captcha.Bytes.Length);
         _image.SetImageBitmap(bitmap);
@@ -114,7 +144,9 @@ public sealed class MainActivity : Activity
     protected override void OnDestroy()
     {
         _lifetime.Cancel();
+        _portDiscovery.Dispose();
         _portal.Dispose();
+        _lifetime.Dispose();
         base.OnDestroy();
     }
 }

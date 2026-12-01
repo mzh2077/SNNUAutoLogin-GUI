@@ -1,15 +1,38 @@
 name: Android APK
 
 on:
-  pull_request:
-    paths:
-      - 'android/**'
-      - '.github/workflows/android.yml'
   push:
     paths:
       - 'android/**'
+      - 'Shared/**'
+      - 'Services/**'
+      - 'SNNUAutoLogin.csproj'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'Shared/**'
+      - 'Services/**'
+      - 'SNNUAutoLogin.csproj'
       - '.github/workflows/android.yml'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 覆盖版本号（例如 2.0.2），留空则读取 SNNUAutoLogin.csproj
+        required: false
+        default: ''
+      configuration:
+        description: 构建配置
+        required: false
+        type: choice
+        default: Release
+        options:
+          - Release
+          - Debug
+
+concurrency:
+  group: android-apk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -18,44 +41,165 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 8.0.428
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
-      - name: Install Android build dependencies
+      - name: Resolve version and build settings
+        id: meta
+        shell: bash
         run: |
-          dotnet new globaljson --sdk-version 8.0.428
+          version="${{ inputs.version }}"
+          if [[ -z "$version" ]]; then
+            version="$(grep -oP '(?<=<Version>)[^<]+' SNNUAutoLogin.csproj | head -n 1)"
+          fi
+          if [[ -z "$version" ]]; then
+            echo "Unable to resolve version" >&2
+            exit 1
+          fi
+
+          if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+            version_code=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
+          elif [[ "$version" =~ ^([0-9]+)\.([0-9]+) ]]; then
+            version_code=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 ))
+          else
+            version_code=1
+          fi
+          if (( version_code < 1 )); then
+            version_code=1
+          fi
+
+          configuration="${{ inputs.configuration }}"
+          if [[ -z "$configuration" ]]; then
+            configuration="Release"
+          fi
+
+          if [[ "$configuration" == "Release" ]]; then
+            apk_name="SNNUAutoLogin-${version}-android.apk"
+          else
+            apk_name="SNNUAutoLogin-${version}-android-debug.apk"
+          fi
+
+          {
+            echo "version=${version}"
+            echo "version_code=${version_code}"
+            echo "configuration=${configuration}"
+            echo "apk_name=${apk_name}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Run shared core tests
+        shell: bash
+        run: |
+          dotnet new globaljson --sdk-version 8.0.428 --force
+          dotnet run --project tests/PortalDiagnosticsTests -c Release
+      - name: Install Android build dependencies
+        shell: bash
+        run: |
           dotnet workload install android --skip-manifest-update
           sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
-      - name: Build test APK
-        run: >
-          dotnet build android/SnnuAndroid.csproj -c Debug
-          -p:AndroidPackageFormats=apk
-          -p:EmbedAssembliesIntoApk=true
-          -p:AndroidSdkDirectory="$ANDROID_HOME"
-          -p:JavaSdkDirectory="$JAVA_HOME"
+      - name: Build and sign APK
+        id: build
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          CONFIGURATION="${{ steps.meta.outputs.configuration }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          VERSION_CODE="${{ steps.meta.outputs.version_code }}"
+
+          cleanup() {
+            rm -f "${RUNNER_TEMP}/release.keystore"
+          }
+          trap cleanup EXIT
+
+          publish_args=(
+            android/SnnuAndroid.csproj
+            -c "$CONFIGURATION"
+            -p:AndroidPackageFormats=apk
+            -p:EmbedAssembliesIntoApk=true
+            -p:ApplicationDisplayVersion="$VERSION"
+            -p:ApplicationVersion="$VERSION_CODE"
+            -p:AndroidSdkDirectory="$ANDROID_HOME"
+            -p:JavaSdkDirectory="$JAVA_HOME"
+          )
+
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" && -n "${ANDROID_KEYSTORE_PASSWORD:-}" && -n "${ANDROID_KEY_ALIAS:-}" && -n "${ANDROID_KEY_PASSWORD:-}" ]]; then
+            keystore_path="${RUNNER_TEMP}/release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+            chmod 600 "$keystore_path"
+            publish_args+=(
+              -p:AndroidKeyStore=true
+              -p:AndroidSigningKeyStore="$keystore_path"
+              -p:AndroidSigningStorePass="$ANDROID_KEYSTORE_PASSWORD"
+              -p:AndroidSigningKeyAlias="$ANDROID_KEY_ALIAS"
+              -p:AndroidSigningKeyPass="$ANDROID_KEY_PASSWORD"
+            )
+            echo "signing=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "signing=debug" >> "$GITHUB_OUTPUT"
+          fi
+
+          dotnet publish "${publish_args[@]}"
       - name: Verify and stage APK
         shell: bash
         run: |
-          mapfile -t packages < <(find android/bin/Debug -name '*-Signed.apk' -type f)
+          CONFIGURATION="${{ steps.meta.outputs.configuration }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          VERSION_CODE="${{ steps.meta.outputs.version_code }}"
+          APK_NAME="${{ steps.meta.outputs.apk_name }}"
+          SIGNING="${{ steps.build.outputs.signing }}"
+
+          packages=()
+          publish_dir="android/bin/${CONFIGURATION}/net8.0-android/publish"
+          fallback_dir="android/bin/${CONFIGURATION}/net8.0-android"
+
+          if [[ -d "$publish_dir" ]]; then
+            mapfile -t packages < <(find "$publish_dir" -maxdepth 1 -name '*-Signed.apk' -type f)
+          fi
+          if [[ ${#packages[@]} -eq 0 && -d "$fallback_dir" ]]; then
+            mapfile -t packages < <(find "$fallback_dir" -maxdepth 1 -name '*-Signed.apk' -type f)
+          fi
           if [[ ${#packages[@]} -ne 1 ]]; then
-            echo "Expected one signed test APK, found ${#packages[@]}" >&2
+            echo "Expected one signed APK, found ${#packages[@]}" >&2
             exit 1
           fi
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "${packages[0]}"
-          mkdir -p artifacts/android
-          cd artifacts/android
-          cp "../../${packages[0]}" SNNUAutoLogin-Android-test.apk
-          sha256sum SNNUAutoLogin-Android-test.apk > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+
+          apk="${packages[0]}"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk"
+          badging="$("$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$apk")"
+          grep -qF "package: name='org.snnuautologin.prototype'" <<< "$badging"
+          grep -qF "android.permission.INTERNET" <<< "$badging"
+          test "$(stat -c%s "$apk")" -gt 1048576
+
+          mkdir -p artifacts/android/release
+          cp "$apk" "artifacts/android/release/${APK_NAME}"
+          (
+            cd artifacts/android/release
+            sha256sum "$APK_NAME" > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          apk_size="$(stat -c%s "artifacts/android/release/${APK_NAME}")"
+          apk_sha="$(awk '{print $1}' artifacts/android/release/SHA256SUMS.txt)"
+          {
+            echo "### Android APK Build Summary"
+            echo "- **Version**: \`${VERSION}\` (versionCode \`${VERSION_CODE}\`)"
+            echo "- **Configuration**: \`${CONFIGURATION}\`"
+            echo "- **Signing**: \`${SIGNING}\`"
+            echo "- **File**: \`${APK_NAME}\` (${apk_size} bytes)"
+            echo "- **SHA-256**: \`${apk_sha}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
         with:
-          name: SNNUAutoLogin-Android-test
-          path: artifacts/android/
+          name: SNNUAutoLogin-Android-${{ steps.meta.outputs.version }}
+          path: artifacts/android/release/
           if-no-files-found: error
