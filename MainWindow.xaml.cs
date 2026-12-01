@@ -1866,7 +1866,7 @@ public sealed partial class MainWindow : Window
         ApplyState(state, result, animate: true);
         RefreshRulesUi(onlyIfChanged: true);
         if (!_rt.IsUiTest && !_manualConnecting && state == ConnState.Online
-            && _rt.Devices.State is DeviceListState.Idle or DeviceListState.Failed)
+            && _rt.Devices.State != DeviceListState.Ready)
             _ = RefreshDevicesAsync();
     }
 

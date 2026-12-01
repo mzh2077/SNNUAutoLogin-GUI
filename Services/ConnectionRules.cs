@@ -145,7 +145,13 @@ public static class ConnectionRuleSet
                 break;
             }
 
-            if (rule is not null && !string.IsNullOrWhiteSpace(rule.Id) && !seenIds.Add(rule.Id))
+            if (rule is null)
+            {
+                dropped.Add("规则为空");
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(rule.Id) && !seenIds.Add(rule.Id))
             {
                 dropped.Add("规则标识重复");
                 continue;
@@ -154,7 +160,7 @@ public static class ConnectionRuleSet
             var error = Validate(rule, accepted);
             if (error is not null)
             {
-                if (rule is not null && !string.IsNullOrWhiteSpace(rule.Id))
+                if (!string.IsNullOrWhiteSpace(rule.Id))
                     seenIds.Remove(rule.Id);
                 dropped.Add(error);
                 continue;
