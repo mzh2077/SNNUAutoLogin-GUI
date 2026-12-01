@@ -94,12 +94,15 @@ public sealed class MainActivity : Activity
             SwitchPage(0);
             UpdateHeaderBadge();
 
-            _clockHandler = new Handler(Looper.MainLooper!);
-            _clockTick = new Java.Lang.Runnable(() =>
+            var handler = new Handler(Looper.MainLooper!);
+            Java.Lang.IRunnable? tick = null;
+            tick = new Java.Lang.Runnable(() =>
             {
                 _homePage.TickClock();
-                _clockHandler.PostDelayed(_clockTick, 1000);
+                handler.PostDelayed(tick!, 1000);
             });
+            _clockHandler = handler;
+            _clockTick = tick;
 
             _uiReady = true;
             SubscribeRuntime();

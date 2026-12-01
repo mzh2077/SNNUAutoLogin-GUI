@@ -117,7 +117,7 @@ jobs:
           VERSION_CODE="${{ steps.meta.outputs.version_code }}"
 
           cleanup() {
-            rm -f "${RUNNER_TEMP}/release.keystore"
+            rm -f "${RUNNER_TEMP}/release.keystore" "${RUNNER_TEMP}/fixed-debug.keystore"
           }
           trap cleanup EXIT
 
@@ -145,9 +145,20 @@ jobs:
             )
             echo "signing=release" >> "$GITHUB_OUTPUT"
           else
+            keystore_path="${RUNNER_TEMP}/fixed-debug.keystore"
+            src_list="$(keytool -J-Duser.language=en -list -keystore "${GITHUB_WORKSPACE}/android/snnu-debug.keystore" -storetype PKCS12 -storepass android)"
+            src_alias="$(printf '%s\n' "$src_list" | awk -F',' '/PrivateKeyEntry/{gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1; exit}')"
+            if [[ -z "$src_alias" ]]; then
+              echo "::error::Failed to find PrivateKeyEntry alias in android/snnu-debug.keystore: $src_list"
+              exit 1
+            fi
+            keytool -J-Duser.language=en -importkeystore \
+              -srckeystore "${GITHUB_WORKSPACE}/android/snnu-debug.keystore" -srcstoretype PKCS12 -srcstorepass android -srcalias "$src_alias" -srckeypass android \
+              -destkeystore "$keystore_path" -deststoretype PKCS12 -deststorepass android -destalias androiddebugkey -destkeypass android
+            chmod 600 "$keystore_path"
             publish_args+=(
               -p:AndroidKeyStore=true
-              -p:AndroidSigningKeyStore="${GITHUB_WORKSPACE}/android/snnu-debug.keystore"
+              -p:AndroidSigningKeyStore="$keystore_path"
               -p:AndroidSigningStorePass=android
               -p:AndroidSigningKeyAlias=androiddebugkey
               -p:AndroidSigningKeyPass=android
@@ -270,7 +281,11 @@ jobs:
 
           if [[ -z "$app_pid" ]] || grep -qE "FATAL EXCEPTION|Unhandled Exception|AndroidRuntime.*org\.snnuautologin" "$RUNNER_TEMP/logcat.txt"; then
             echo "=== CRASH DETECTED IN LOGCAT ===" >&2
-            grep -E "AndroidRuntime|FATAL EXCEPTION|mono|monodroid|snnuautologin|MainActivity|SnnuApplication|KeepAlive" "$RUNNER_TEMP/logcat.txt" | tail -n 120 >&2 || true
+            crash_lines="$(grep -E "AndroidRuntime|FATAL EXCEPTION|Unhandled Exception|mono|monodroid|snnuautologin|MainActivity|SnnuApplication|KeepAlive" "$RUNNER_TEMP/logcat.txt" | tail -n 120 || true)"
+            printf '%s\n' "$crash_lines" >&2
+            printf '%s\n' "$crash_lines" | grep -E "FATAL EXCEPTION|Exception|Error|mono-rt|AndroidRuntime" | head -n 12 | while IFS= read -r line; do
+              echo "::error title=AppCrash::$line"
+            done
             exit 1
           fi
 
