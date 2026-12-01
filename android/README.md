@@ -1,12 +1,26 @@
-# 陕师大校园网登录 Android 原型
+# SNNU 校园网助手（Android 版）
 
-连接校园 Wi-Fi 后，输入学号和密码，选择出口并点击登录。若门户要求图形验证码，界面会显示图片，支持换一张和手动提交。Android 端直接引用共享核心工程 [`Shared/SNNUAutoLogin.Core.csproj`](../Shared/SNNUAutoLogin.Core.csproj) 中的 `PortalClient` 与 `PortalPortDiscovery`，同步支持门户接入端口动态发现、会话隔离与跳转范围校验；学校门户使用明文 HTTP，请仅在可信的校园网络上测试。
+基于共享核心工程 [`Shared/SNNUAutoLogin.Core.csproj`](../Shared/SNNUAutoLogin.Core.csproj) 构建的 Android 客户端，采用 Windows 11 / WinUI 3（Fluent 2）浅色与深色自适应设计，功能与桌面端全面对齐。
 
-原型只支持前台手动登录。密码仅在当前界面中使用，不保存到磁盘。后台重连和开机启动尚未实现。
+## 主要功能
+
+- **主页**：首次引导配置、实时连接状态卡（当前账号 / 出口 / IP / 已连接时长 / 下次检查倒计时）、内联图形验证码识别与刷新、在线设备查看与强制下线、快捷设置及折叠事件日志。
+- **设置**：账号、出口运营商与本机加密凭据存储（Android Keystore `AES/GCM/NoPadding`），支持掉线自动重连、开机自动启动、息屏保活 / 息屏省电、前台守护常驻通知（含「立即重连」「断开连接」快捷按钮）。
+- **高级设置**：在线检查间隔调节（4–120 秒）、定时重新认证、同时在线设备监测与校内外网络连通性探测、按网络类型 / Wi-Fi SSID 自动切换账号的连接规则管理、最近 2000 条原始诊断日志查看与导出。
+- **关于**：版本号展示、GitHub Releases 更新检查、门户地址、源码仓库与问题反馈入口。
+
+## 权限说明
+
+- **网络与 Wi-Fi 状态**：判断当前网络接入方式并监听网络切换以触发重连。
+- **精确位置权限（可选）**：仅在配置「指定 Wi-Fi 名称（SSID）」连接规则时按需申请，用于读取当前 Wi-Fi SSID。
+- **前台服务与通知权限（Android 13+）**：用于展示「后台常驻通知」，减少系统息屏或切后台时误杀守护进程。
+- **开机广播与唤醒锁**：用于开机自启与「息屏时保持在线」。
+
+学校门户使用明文 HTTP（`202.117.144.205`），请仅在可信的校园网络环境下使用。
 
 ## 本地构建
 
-安装 .NET 8 SDK、Android 工作负载及其对应的 Android SDK 和 JDK。进入 `android` 目录后运行：
+安装 .NET 8 SDK、`android` 工作负载及其对应的 Android SDK 和 JDK。进入 `android` 目录后运行：
 
 ```powershell
 dotnet workload install android
@@ -23,9 +37,7 @@ dotnet build SnnuAndroid.csproj -c Debug -p:AndroidPackageFormats=apk -p:EmbedAs
 
 ## 自动构建 APK（GitHub Actions）
 
-[`.github/workflows/android.yml`](../.github/workflows/android.yml) 定义了 **Android APK** 自动构建工作流：
+[`.github/workflows/android.yml`](../.github/workflows/android.yml) 会在 `android/**`、`Shared/**`、`Services/**`、`SNNUAutoLogin.csproj` 或工作流本身变更时自动构建并校验 APK：
 
-- **自动触发**：当 `android/**`、`Shared/**`、`Services/**`、`SNNUAutoLogin.csproj` 或 `.github/workflows/android.yml` 发生 `push` 或 `pull_request` 时自动运行；也支持在 GitHub Actions 页面通过 **Run workflow**（`workflow_dispatch`）手动触发，并可指定 `version` 和 `configuration`（`Release` / `Debug`）。
-- **构建与校验**：先运行共享核心测试 `tests/PortalDiagnosticsTests`，再使用 `dotnet publish` 生成自包含 APK，并通过 `apksigner` 和 `aapt2` 校验签名、包名及 `INTERNET` 权限。
-- **签名配置**：默认使用 Android 调试证书签名；如果在仓库 Secrets 中配置了 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`，Release 构建会自动使用正式签名证书。
-- **产物下载**：构建完成后，在运行记录的 **Artifacts** 中下载 `SNNUAutoLogin-Android-<version>`，解压后包含 `SNNUAutoLogin-<version>-android.apk`（Debug 配置为 `-android-debug.apk`）及用于校验的 `SHA256SUMS.txt`。真机安装和校园网认证仍需实际验证。
+- 运行记录底部的 **Artifacts** 中提供 `SNNUAutoLogin-Android-<version>` 下载，解压后包含 `SNNUAutoLogin-<version>-android.apk` 与 `SHA256SUMS.txt`。
+- 若仓库配置了 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` secrets，Release 构建会自动使用正式签名证书；未配置时默认使用调试证书签名。
