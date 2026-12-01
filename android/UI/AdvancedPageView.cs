@@ -714,7 +714,7 @@ public sealed class AdvancedPageView
         foreach (var entry in raw)
             sb.Append('[').Append(entry.Time).Append("] ").AppendLine(entry.Text);
 
-        var cm = _activity.GetSystemService(Context.ClipboardService) as ClipboardManager;
+        var cm = _activity.GetSystemService(Context.ClipboardService) as Android.Content.ClipboardManager;
         if (cm is not null)
             cm.PrimaryClip = ClipData.NewPlainText("SNNU 原始日志", sb.ToString());
         _showMessage($"已复制全部 {raw.Count} 条诊断日志");

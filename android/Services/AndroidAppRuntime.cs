@@ -346,7 +346,7 @@ public sealed class AndroidAppRuntime : IDisposable
             var pm = _context.PackageManager;
             if (pm is null || string.IsNullOrEmpty(_context.PackageName)) return "2.0.3";
             var info = OperatingSystem.IsAndroidVersionAtLeast(33)
-                ? pm.GetPackageInfo(_context.PackageName, Android.Content.PM.PackageInfoFlags.Of(0))
+                ? pm.GetPackageInfo(_context.PackageName, Android.Content.PM.PackageManager.PackageInfoFlags.Of(0))
                 : GetPackageInfoLegacy(pm, _context.PackageName);
             return info?.VersionName ?? "2.0.3";
         }

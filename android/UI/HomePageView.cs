@@ -882,7 +882,7 @@ public sealed class HomePageView
 
     private void CopyToClipboard(string label, string text)
     {
-        var cm = _activity.GetSystemService(Context.ClipboardService) as ClipboardManager;
+        var cm = _activity.GetSystemService(Context.ClipboardService) as Android.Content.ClipboardManager;
         if (cm is not null)
             cm.PrimaryClip = ClipData.NewPlainText(label, text);
     }
