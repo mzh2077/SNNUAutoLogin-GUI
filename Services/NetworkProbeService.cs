@@ -260,6 +260,10 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
         {
             return Result(false, $"连接失败：{ex.Message}");
         }
+        catch (Exception ex)
+        {
+            return Result(false, $"探测失败：{ex.Message}");
+        }
     }
 
     public void Dispose()

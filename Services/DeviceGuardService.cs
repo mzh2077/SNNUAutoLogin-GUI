@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 
 namespace SNNUAutoLogin.Services;
 
-/// <summary>设备数守卫的状态。</summary>
+/// <summary>同时在线设备监测的状态。</summary>
 public enum DeviceGuardState
 {
     /// <summary>守卫关闭。</summary>
@@ -61,7 +61,7 @@ public sealed record DeviceGuardStatus
 }
 
 /// <summary>
-/// 设备数守卫。
+/// 同时在线设备监测。
 ///
 /// 逻辑很直白：账号下的在线设备数超过阈值，说明可能有人在蹭网或者会话已经废了；
 /// 这时候拿独立的外网探测确认一下「我这台机器到底还能不能出网」——
@@ -114,6 +114,17 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private string _lastMessage = "";
     private DateTime? _nextAllowedAt;
     private int _consecutiveFailures;
+
+    /// <summary>
+    /// 暂停周期评估。锁屏且用户关掉「锁屏保持」时打开：定时循环不再主动取设备数 / 探测外网，
+    /// 避免网络活动打断 S0 低电量待机。网络变化仍走 NotifyNetworkChanged 立即评估。
+    /// </summary>
+    private volatile bool _periodicPaused;
+    public bool PeriodicPaused
+    {
+        get => _periodicPaused;
+        set => _periodicPaused = value;
+    }
 
     /// <summary>状态变化（界面订阅）。</summary>
     public event Action<DeviceGuardStatus>? Changed;
@@ -213,14 +224,19 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
 
         while (!ct.IsCancellationRequested)
         {
-            try
+            // 息屏且不需要保活时跳过整轮评估：这里一发请求，S0 待机就被打断，风扇跟着转。
+            // 网络变化走 NotifyNetworkChanged，不受这个开关影响。
+            if (!_periodicPaused)
             {
-                await EvaluateAsync().ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { return; }
-            catch (Exception ex)
-            {
-                Write($"守卫评估异常：{ex.Message}");
+                try
+                {
+                    await EvaluateAsync().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { return; }
+                catch (Exception ex)
+                {
+                    Write($"守卫评估异常：{ex.Message}");
+                }
             }
 
             try
@@ -283,12 +299,14 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         if (!settings.DeviceGuardEnabled)
         {
             _failedProbeRounds = 0;
-            SetState(DeviceGuardState.Disabled, "设备数守卫已关闭");
+            SetState(DeviceGuardState.Disabled, "同时在线设备监测已关闭");
             return;
         }
         if (!_canEvaluate())
         {
             _failedProbeRounds = 0;
+            if (CurrentState() == DeviceGuardState.Probing)
+                SetState(RestingState(), "等待评估");
             return;
         }
 
@@ -353,7 +371,12 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
 
         var probe = await RunProbeAsync(targets, networkVersion, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        if (networkVersion != Volatile.Read(ref _networkVersion)) return;
+        if (networkVersion != Volatile.Read(ref _networkVersion))
+        {
+            if (CurrentState() == DeviceGuardState.Probing)
+                SetState(RestingState(), "网络已切换，等待重新评估");
+            return;
+        }
 
         if (probe.Success)
         {
@@ -386,22 +409,53 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         if (_disposed) return new ProbeResult { Success = false, Detail = "守卫未启动" };
         using var operation = _operations.TryEnter();
         if (operation is null) return new ProbeResult { Success = false, Detail = "守卫未启动" };
+
+        try { await _gate.WaitAsync(operation.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
+        {
+            return new ProbeResult { Success = false, Detail = "探测已取消" };
+        }
+
         int networkVersion = Volatile.Read(ref _networkVersion);
+        var previousState = CurrentState();
+        var previousMessage = CurrentMessage();
+        bool preservePrevious = previousState is DeviceGuardState.Disabled
+            or DeviceGuardState.Stopped or DeviceGuardState.Cooldown;
+        bool completed = false;
+        ProbeResult? completedProbe = null;
 
-        SetState(DeviceGuardState.Probing, "正在检测出网连通性…");
+        try
+        {
+            if (_disposed) return new ProbeResult { Success = false, Detail = "守卫未启动" };
 
-        int port = _effectivePort();
-        SetDeviceCount(_deviceCount, port);
+            if (!preservePrevious)
+                SetState(DeviceGuardState.Probing, "正在检测出网连通性…");
 
-        var probe = await RunProbeAsync(ProbeTargets(), networkVersion, operation.Token).ConfigureAwait(false);
-        if (networkVersion != Volatile.Read(ref _networkVersion))
-            return new ProbeResult { Success = false, Detail = "网络已切换，请重新检测" };
-        if (operation.Token.IsCancellationRequested) return probe;
+            int port = _effectivePort();
+            SetStatisticPort(port);
 
-        SetState(probe.Success ? DeviceGuardState.Idle : DeviceGuardState.Idle,
-            probe.Success ? $"出网正常（{probe.Detail}）" : $"出网异常（{probe.Detail}）");
+            var probe = await RunProbeAsync(ProbeTargets(), networkVersion, operation.Token,
+                updateState: !preservePrevious).ConfigureAwait(false);
+            if (networkVersion != Volatile.Read(ref _networkVersion))
+                return new ProbeResult { Success = false, Detail = "网络已切换，请重新检测" };
+            if (operation.Token.IsCancellationRequested) return probe;
 
-        return probe;
+            completed = true;
+            completedProbe = probe;
+            return probe;
+        }
+        finally
+        {
+            if (!preservePrevious)
+            {
+                var nextState = RestingState();
+                string message = completed && completedProbe is not null
+                    ? (completedProbe.Success ? $"出网正常（{completedProbe.Detail}）" : $"出网异常（{completedProbe.Detail}）")
+                    : nextState == DeviceGuardState.Cooldown ? DescribeCooldown() : previousMessage;
+                SetState(nextState, message);
+            }
+            _gate.Release();
+        }
     }
 
     /// <summary>「现在重新建立连接」：走一次完整处置。</summary>
@@ -493,10 +547,10 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     }
 
     private async Task<ProbeResult> RunProbeAsync((string Internal, string External, int Timeout) targets,
-        int networkVersion, CancellationToken ct)
+        int networkVersion, CancellationToken ct, bool updateState = true)
     {
         var timeout = TimeSpan.FromSeconds(targets.Timeout);
-        SetState(DeviceGuardState.Probing, "正在检测校内和校外连通性…");
+        if (updateState) SetState(DeviceGuardState.Probing, "正在检测校内和校外连通性…");
         var results = await Task.WhenAll(ProbeTargetAsync(targets.Internal, timeout, ct),
             ProbeTargetAsync(targets.External, timeout, ct)).ConfigureAwait(false);
         var result = new ProbeResult
@@ -543,6 +597,25 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private DeviceGuardState CurrentState()
     {
         lock (_stateGate) return _state;
+    }
+
+    private string CurrentMessage()
+    {
+        lock (_stateGate) return _lastMessage;
+    }
+
+    private DeviceGuardState RestingState()
+    {
+        if (!_store.Settings.DeviceGuardEnabled) return DeviceGuardState.Disabled;
+        if (_consecutiveFailures >= GuardMaxConsecutiveFailures) return DeviceGuardState.Stopped;
+        if (IsCoolingDown()) return DeviceGuardState.Cooldown;
+        return DeviceGuardState.Idle;
+    }
+
+    private void SetStatisticPort(int port)
+    {
+        lock (_stateGate) _statisticPort = port;
+        RaiseChanged();
     }
 
     private void SetState(DeviceGuardState state, string message)
@@ -627,3 +700,4 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         _gate.Dispose();
     }
 }
+

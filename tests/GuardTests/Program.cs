@@ -53,6 +53,10 @@ try
     Check(mixed.Count == 2, "非法规则只丢单条，其余保留");
     Check(dropped.Count == 1, "丢弃的规则有说明");
 
+    var dupIdWired = new ConnectionRule { Id = wired.Id, MatchType = ConnectionMatchType.Wired, Account = "dup", Operator = Operator.Campus };
+    var dupResult = ConnectionRuleSet.ValidateSet(new List<ConnectionRule> { wired, dupIdWired }, out var dupDropped);
+    Check(dupResult.Count == 1 && dupDropped.Count == 1, "重复规则 Id 不得绕过唯一性校验");
+
     var sorted = ConnectionRuleSet.Sorted(new List<ConnectionRule> { ssid1, any, wired });
     Check(sorted.Count == 3 && sorted[0].MatchType == ConnectionMatchType.Wired
           && sorted[1].MatchType == ConnectionMatchType.WirelessAny
@@ -98,6 +102,7 @@ try
     Console.WriteLine("\n生效档案");
 
     var empty = resolver.Resolve();
+    Check(access.SsidReads == 0, "没有指定 SSID 规则时不读取 SSID");
     Check(empty.IsDefault && empty.Account == "global-account" && empty.Port == 8603, "未命中规则时用全局默认");
     Check(empty.Password == "global-password", "未命中规则时用全局密码");
     Check(empty.Operator == Operator.Mobile, "未命中规则时用全局出口");
@@ -108,7 +113,10 @@ try
     access.Ssid = "校园网";
     access.SsidReliable = true;
 
-    var hit = resolver.Resolve();
+    var hit = resolver.Resolve(out var matchedAccess);
+    Check(matchedAccess is { SsidReliable: true, Ssid: "校园网" } && access.SsidReads == 1,
+        "界面得到用于档案判定的那次 SSID 读取结果");
+    Check(resolver.Resolve().Rule?.Id == hit.Rule?.Id, "登录和界面解析得到同一条规则");
     Check(!hit.IsDefault && hit.Account == "ssid-acc", "命中规则时用规则的账号");
     Check(hit.Operator == Operator.Telecom, "命中规则时用规则的出口");
     Check(hit.Port == 8603, "命中规则时端口仍是门户分配的那个，不受规则影响");
@@ -119,6 +127,18 @@ try
     store.Save();
     var noPwd = resolver.Resolve();
     Check(noPwd.Password == "global-password", "规则没设密码时回落到全局密码");
+
+    access.Ssid = "";
+    access.SsidReliable = false;
+    access.SsidAccessDenied = true;
+    var defaultAfterDenial = resolver.Resolve(out var deniedAccess);
+    Check(deniedAccess.SsidAccessDenied && defaultAfterDenial.IsDefault,
+        "拒绝读取 SSID 时标明失败原因并使用默认档案");
+
+    store.Settings.ConnectionRules = new List<ConnectionRule> { ruleSsid, ruleAny };
+    var anyAfterDenial = resolver.Resolve(out deniedAccess);
+    Check(deniedAccess.SsidAccessDenied && anyAfterDenial.Rule?.Id == "ra"
+        && anyAfterDenial.Operator == Operator.Mobile, "拒绝读取 SSID 时仍可命中无线任意规则");
 
     store.Settings.ConnectionRules = new List<ConnectionRule>();
     store.Save();
@@ -166,7 +186,7 @@ try
     Check(!canceled.Success && canceled.Detail.Contains("取消"), "主动取消与探测超时分开显示");
 
     // ══════════════ 守卫状态机 ══════════════
-    Console.WriteLine("\n设备数守卫");
+    Console.WriteLine("\n同时在线设备监测");
 
     int effectivePort = 8605;
     int reauthCalls = 0;
@@ -244,6 +264,8 @@ try
     Check(guard.Status.State != DeviceGuardState.Stopped, "失败 2 次还不算到上限");
     await guard.DisposeNowAsync();
     Check(guard.Status.State == DeviceGuardState.Stopped, "连续处置失败达上限后停止");
+    await guard.ProbeNowAsync();
+    Check(guard.Status.State == DeviceGuardState.Stopped, "手动检测不覆盖已停止状态");
 
     // 设备列表获取失败 → 跳过本轮，不处置
     var guard2 = new DeviceGuardService(
@@ -301,8 +323,8 @@ try
     var index = NetworkAccessService.BestInterfaceIndex(System.Net.IPAddress.Parse("223.5.5.5"));
     Check(index is null || index.Value > 0, "GetBestInterfaceEx 用 16 字节 sockaddr 不会报错");
 
-    var (ssid, reliable) = NetworkAccessService.ReadSsid(null);
-    Check(ssid.Length == 0 && !reliable, "网卡标识为空时降级为取不到 SSID");
+    var (ssid, reliable, accessDenied) = NetworkAccessService.ReadSsid(null);
+    Check(ssid.Length == 0 && !reliable && !accessDenied, "网卡标识为空时降级为取不到 SSID");
 
     // 真实布局：isState(4) | mode(4) | profileName[256]WCHAR(512) | DOT11_SSID
     // 所以 uSSIDLength 在偏移 520，SSID 字节从 524 开始。
@@ -313,6 +335,13 @@ try
     fake[526] = (byte)'c';
     var (parsed, parsedOk) = NetworkAccessService.ParseSsid(fake);
     Check(parsedOk && parsed == "abc", "SSID 缓冲按规范偏移（520）解析");
+
+    var utf8Buf = new byte[560];
+    var utf8Bytes = System.Text.Encoding.UTF8.GetBytes("校园网");
+    utf8Buf[520] = (byte)utf8Bytes.Length;
+    Array.Copy(utf8Bytes, 0, utf8Buf, 524, utf8Bytes.Length);
+    var (utf8Ssid, utf8Ok) = NetworkAccessService.ParseSsid(utf8Buf);
+    Check(utf8Ok && utf8Ssid == "校园网", "规范偏移支持 UTF-8 中文 SSID");
 
     // 偏移 8 是 profileName 的头（UTF-16 的 'm' = 0x6D），不是 SSID 长度。
     // 以前把它当长度读会得到 109，才导致「永远取不到 SSID」。
@@ -377,3 +406,4 @@ sealed class ProbeHttpHandler : HttpMessageHandler
         return new HttpResponseMessage(HttpStatusCode.OK);
     }
 }
+

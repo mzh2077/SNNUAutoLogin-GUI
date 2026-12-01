@@ -133,6 +133,7 @@ public static class ConnectionRuleSet
     {
         dropped = new List<string>();
         var accepted = new List<ConnectionRule>();
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
 
         if (rules is null) return accepted;
 
@@ -144,9 +145,17 @@ public static class ConnectionRuleSet
                 break;
             }
 
+            if (rule is not null && !string.IsNullOrWhiteSpace(rule.Id) && !seenIds.Add(rule.Id))
+            {
+                dropped.Add("规则标识重复");
+                continue;
+            }
+
             var error = Validate(rule, accepted);
             if (error is not null)
             {
+                if (rule is not null && !string.IsNullOrWhiteSpace(rule.Id))
+                    seenIds.Remove(rule.Id);
                 dropped.Add(error);
                 continue;
             }

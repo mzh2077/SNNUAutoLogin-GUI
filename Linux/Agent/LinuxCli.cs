@@ -167,15 +167,29 @@ internal static class LinuxCli
         if (Console.IsInputRedirected) throw new ArgumentException("重定向输入时请指定 --stdin");
         Console.Error.Write("密码：");
         var buffer = new System.Text.StringBuilder();
-        while (true)
+        bool previousTreatControlC = Console.TreatControlCAsInput;
+        Console.TreatControlCAsInput = true;
+        try
         {
-            var key = Console.ReadKey(intercept: true);
-            if (key.Key == ConsoleKey.Enter) break;
-            if (key.Key == ConsoleKey.Backspace)
+            while (true)
             {
-                if (buffer.Length > 0) buffer.Length--;
+                var key = Console.ReadKey(intercept: true);
+                if (key.Key == ConsoleKey.C && (key.Modifiers & ConsoleModifiers.Control) != 0)
+                {
+                    Console.Error.WriteLine();
+                    throw new OperationCanceledException();
+                }
+                if (key.Key == ConsoleKey.Enter) break;
+                if (key.Key == ConsoleKey.Backspace)
+                {
+                    if (buffer.Length > 0) buffer.Length--;
+                }
+                else if (!char.IsControl(key.KeyChar)) buffer.Append(key.KeyChar);
             }
-            else if (!char.IsControl(key.KeyChar)) buffer.Append(key.KeyChar);
+        }
+        finally
+        {
+            Console.TreatControlCAsInput = previousTreatControlC;
         }
         Console.Error.WriteLine();
         return buffer.ToString();

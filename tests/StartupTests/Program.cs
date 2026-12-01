@@ -24,6 +24,8 @@ Check(ReleaseUpdateCheck.FindNewerTag(releases, new Version(1, 6, 2, 0)) == "1.7
     "update check picks highest stable application version");
 Check(ReleaseUpdateCheck.FindNewerTag(releases, new Version(1, 7, 0, 0)) is null,
     "update check skips current, draft, preview and platform-specific releases");
+Check(ReleaseUpdateCheck.FindNewerTag(releases, new Version(1, 7, 0)) is null,
+    "update check normalizes 3-part installed version");
 
 string path = @"C:\Portable App\SNNUAutoLogin.exe";
 void CheckRegistration(Func<bool, string, bool> setEnabled, Func<string, bool> isEnabled,
@@ -127,9 +129,15 @@ using (var coordinator = new LoginCoordinator(new CredentialStore(), new Dispatc
         && coordinator.State == ConnState.Online, "status refresh times out without clearing verified state");
 
     PortalClient.StatusRequest = null;
+    PortalClient.Status = LoginResult.Fail("Portal unreachable");
+    bool observedPortalDown = false;
+    coordinator.StateChanged += (_, _) => observedPortalDown = coordinator.PortalDown;
+    await coordinator.RefreshAsync();
+    Check(observedPortalDown && coordinator.PortalDown, "PortalDown is set before StateChanged fires");
     PortalClient.Status = LoginResult.Fail("未认证");
     Check(await coordinator.RefreshStatusAsync() is null && coordinator.State == ConnState.Offline
-        && PortalClient.LoginCalls == 0, "status refresh confirms offline without logging in");
+        && !coordinator.PortalDown && PortalClient.LoginCalls == 0,
+        "status refresh confirms offline without logging in and clears PortalDown");
 }
 await Scenario("startup logs in once with reconnect off", true, null, offline, ok, 1, 1);
 await Scenario("manual launch respects reconnect off", false, null, offline, ok, 0);
@@ -170,6 +178,8 @@ using (var coordinator = new LoginCoordinator(new CredentialStore(), new Dispatc
 var switchStore = new CredentialStore();
 switchStore.Settings.Account = "test@mobile";
 using (var coordinator = new LoginCoordinator(switchStore, new DispatcherQueue()))
+    Check(coordinator.ActiveOperator == Operator.Mobile, "displayed active operator honors the account suffix");
+using (var coordinator = new LoginCoordinator(switchStore, new DispatcherQueue()))
 {
     PortalClient.LoginCalls = 0;
     PortalClient.Login = ok;
@@ -180,6 +190,7 @@ using (var coordinator = new LoginCoordinator(switchStore, new DispatcherQueue()
     await coordinator.ManualConnectAsync(Operator.Telecom);
     Check(PortalClient.LastOperator == Operator.Telecom && PortalClient.LastAccount == "test" && PortalClient.LastForce,
         "explicit outlet overrides the account suffix and forces login");
+    Check(coordinator.ActiveOperator == Operator.Telecom, "displayed active operator follows the temporary outlet override");
     await coordinator.ManualConnectAsync();
     Check(PortalClient.LastOperator == Operator.Telecom, "subsequent login keeps the temporary outlet");
     int previousDisconnects = PortalClient.DisconnectCalls;
@@ -187,4 +198,76 @@ using (var coordinator = new LoginCoordinator(switchStore, new DispatcherQueue()
     Check(PortalClient.DisconnectCallsAtLogin == previousDisconnects + 1 && PortalClient.LastForce
         && PortalClient.LastOperator == Operator.Telecom, "reconnect disconnects before forcing login on the current outlet");
 }
+var ruleResolver = new OutletRuleResolver();
+using (var coordinator = new LoginCoordinator(switchStore, new DispatcherQueue(), ruleResolver))
+{
+    PortalClient.DisconnectSucceeds = true;
+    PortalClient.Login = ok;
+    await coordinator.ManualConnectAsync(Operator.Unicom);
+    Check(PortalClient.LastOperator == Operator.Unicom && PortalClient.LastAccount == "rule-user"
+        && PortalClient.LastPort == 8605 && PortalClient.LastForce,
+        "explicit outlet uses rule credentials and assigned port but overrides rule operator and suffix");
+    await coordinator.ManualConnectAsync();
+    Check(PortalClient.LastOperator == Operator.Unicom, "rule does not undo the temporary outlet on reconnect");
+    coordinator.InvalidateNetwork();
+    await coordinator.ManualConnectAsync();
+    Check(PortalClient.LastOperator == Operator.Mobile && PortalClient.LastAccount == "rule-user@mobile",
+        "network change expires the temporary outlet and restores the rule");
+}
+
+// Advance only the scheduler anchor; these checks never wait for wall-clock hours.
+void MakePeriodicDue(LoginCoordinator coordinator)
+{
+    const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+    typeof(LoginCoordinator).GetField("_periodicAnchor", flags)!.SetValue(coordinator, DateTimeOffset.UtcNow.AddHours(-25));
+}
+var periodicStore = new CredentialStore();
+periodicStore.Settings.ReauthenticateIntervalHours = 24;
+using (var coordinator = new LoginCoordinator(periodicStore, new DispatcherQueue()))
+{
+    PortalClient.Status = ok;
+    PortalClient.Login = ok;
+    PortalClient.LoginCalls = 0;
+    PortalClient.DisconnectCalls = 0;
+    PortalClient.DisconnectSucceeds = true;
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 0, "periodic login waits for its interval");
+    MakePeriodicDue(coordinator);
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 1 && PortalClient.DisconnectCallsAtLogin == 1 && PortalClient.LastForce,
+        "periodic login disconnects before forced authentication even when reconnect is off");
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 1, "successful periodic login starts a fresh interval");
+    MakePeriodicDue(coordinator);
+    coordinator.SuppressAuto(true);
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 1, "periodic authentication respects suppression");
+    coordinator.SuppressAuto(false);
+    PortalClient.DisconnectSucceeds = false;
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 1, "failed periodic disconnect does not submit credentials");
+    PortalClient.DisconnectSucceeds = true;
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 1, "failed periodic attempt does not create a forced login storm");
+    MakePeriodicDue(coordinator);
+    periodicStore.Settings.ReauthenticateIntervalHours = 48;
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 1, "changing the interval resets the countdown");
+    MakePeriodicDue(coordinator);
+    periodicStore.Settings.ReauthenticateIntervalHours = 0;
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 1, "disabled periodic authentication never forces a login");
+}
 Console.WriteLine($"{checks} checks passed.");
+
+sealed class OutletRuleResolver : IConnectionProfileResolver
+{
+    private readonly ConnectionRule _rule = new() { Id = "wired-rule" };
+    public EffectiveProfile Resolve() => new()
+    {
+        Account = "rule-user@mobile", Password = "rule-password", Port = 8605,
+        Operator = Operator.Mobile, Rule = _rule, IsDefault = false
+    };
+    public void SetDiscoveredPort(int port) { }
+}
+

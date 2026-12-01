@@ -35,17 +35,30 @@ public sealed record AgentReply(bool Success, string Message = "")
 
 public static class AgentPaths
 {
-    public static string RuntimeDirectory => Path.Combine(
-        Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR")
-        ?? throw new InvalidOperationException("缺少 XDG_RUNTIME_DIR，请在正常的 Linux 用户会话运行。"),
-        "snnuautologin");
+    public static string RuntimeDirectory
+    {
+        get
+        {
+            string? runtimeDir = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+            if (string.IsNullOrWhiteSpace(runtimeDir) || !Path.IsPathRooted(runtimeDir))
+                throw new InvalidOperationException("缺少 XDG_RUNTIME_DIR，请在正常的 Linux 用户会话运行。");
+            return Path.Combine(runtimeDir, "snnuautologin");
+        }
+    }
 
     public static string SocketPath => Path.Combine(RuntimeDirectory, "agent.sock");
 
-    public static string ConfigDirectory => Path.Combine(
-        Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"),
-        "snnuautologin");
+    public static string ConfigDirectory
+    {
+        get
+        {
+            string? configHome = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+            string baseDir = !string.IsNullOrWhiteSpace(configHome) && Path.IsPathRooted(configHome)
+                ? configHome
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
+            return Path.Combine(baseDir, "snnuautologin");
+        }
+    }
 }
 
 public static class AgentClient

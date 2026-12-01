@@ -21,9 +21,12 @@ public sealed class LogEntry
 public sealed class AppRuntime : IAsyncDisposable
 {
     private const int MaxLogLines = 60;
+    internal const int MaxRawLogLines = 2000;
 
     private readonly List<LogEntry> _logs = new(MaxLogLines + 4);
+    private readonly List<LogEntry> _rawLogs = new();
     private readonly object _logGate = new();
+    private static readonly object TraceGate = new();
 
     private MainWindow? _window;
     private NetworkWatch? _netWatch;
@@ -34,6 +37,7 @@ public sealed class AppRuntime : IAsyncDisposable
     public static AppRuntime? Current { get; private set; }
 
     public CredentialStore Store { get; } = new();
+    internal bool IsUiTest { get; }
     public ThemeColors Theme { get; }
     public LoginCoordinator Coordinator { get; }
     public DeviceManager Devices { get; }
@@ -52,7 +56,7 @@ public sealed class AppRuntime : IAsyncDisposable
     /// <summary>独立外网探测。</summary>
     public NetworkProbeService Probe { get; }
 
-    /// <summary>设备数守卫。</summary>
+    /// <summary>同时在线设备监测。</summary>
     public DeviceGuardService Guard { get; }
 
     /// <summary>全程序共用一个门户客户端：省 HTTP 连接池，也保证同一端口的会话是同一份。</summary>
@@ -66,11 +70,27 @@ public sealed class AppRuntime : IAsyncDisposable
     public bool Exiting { get; private set; }
     internal bool ShutdownComplete { get; private set; }
 
+    /// <summary>认证门户当前是否不可达（多半是不在校园网）。界面用它区分「未连接」与「不在校园网」。</summary>
+    public bool PortalDown => Coordinator.PortalDown;
+
+    /// <summary>下一次巡检预计在第几秒后（0 表示正在巡检或已暂停）。</summary>
+    public int SecondsUntilNextCheck
+    {
+        get
+        {
+            if (Coordinator.LastCheckAt is not { } at) return 0;
+            var elapsed = (DateTime.Now - at).TotalSeconds;
+            int left = (int)Math.Ceiling(Coordinator.CurrentDelaySeconds - elapsed);
+            return Math.Clamp(left, 0, 999);
+        }
+    }
+
     /// <summary>状态中文标题（托盘提示与窗口共用）。</summary>
     public string StateLabel { get; private set; } = "待机";
 
     public event Action<ConnState, LoginResult?>? StateChanged;
     public event Action<string>? Logged;
+    public event Action<LogEntry>? RawLogged;
     public event Action? UpdateAvailable;
     public string? NewReleaseTag { get; private set; }
 
@@ -80,15 +100,19 @@ public sealed class AppRuntime : IAsyncDisposable
     /// <summary>旧 hosts 残留状态变化（清理完成后界面收起提示条）。</summary>
     public event Action? LegacyHostsChanged;
 
-    public AppRuntime(DispatcherQueue dispatcher, bool launchedAtStartup = false)
+    public AppRuntime(DispatcherQueue dispatcher, bool launchedAtStartup = false, bool uiTest = false)
     {
         Current = this;
         Dispatcher = dispatcher;
+        IsUiTest = uiTest;
+        if (uiTest)
+            Store = new CredentialStore(System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+                "SNNUAutoLogin-ui-" + Guid.NewGuid().ToString("N")));
 
         Store.Load();
 
         // 首次启动与便携目录移动后也要注册/修复；关闭时清除遗留项。
-        if (!StartupManager.SetEnabled(Store.Settings.AutoStart))
+        if (!uiTest && !StartupManager.SetEnabled(Store.Settings.AutoStart))
         {
             Store.Settings.AutoStart = StartupManager.IsEnabled();
             Store.Save();
@@ -106,9 +130,11 @@ public sealed class AppRuntime : IAsyncDisposable
         Profiles = new ConnectionProfileResolver(Store, Access, Ports);
 
         var eventDispatcher = new EventDispatcher(() => dispatcher.HasThreadAccess, action => dispatcher.TryEnqueue(() => action()));
-        Coordinator = new LoginCoordinator(Store, eventDispatcher, Profiles, Ports, launchedAtStartup);
+        Coordinator = new LoginCoordinator(Store, eventDispatcher, Profiles, Ports, launchedAtStartup, client: _portal);
         Coordinator.StateChanged += OnStateChanged;
         Coordinator.Log += AddLog;
+        // The shared portal has one diagnostic subscription below, including login requests.
+        _portal.Diagnostics += AddDiagnostic;
 
         // 门户客户端是共用的，所以这里不让 DeviceManager 负责释放它
         Devices = new DeviceManager(eventDispatcher, _portal, ownsClient: false);
@@ -167,6 +193,25 @@ public sealed class AppRuntime : IAsyncDisposable
         }
     }
 
+    public IReadOnlyList<LogEntry> RawLogSnapshot
+    {
+        get { lock (_logGate) return _rawLogs.ToArray(); }
+    }
+
+    public void AddDiagnostic(string text)
+    {
+        var entry = new LogEntry { Time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff"), Text = text };
+        lock (_logGate)
+        {
+            _rawLogs.Add(entry);
+            if (_rawLogs.Count > MaxRawLogLines) _rawLogs.RemoveRange(0, _rawLogs.Count - MaxRawLogLines);
+        }
+        TraceLine(text);
+        void Notify() { try { RawLogged?.Invoke(entry); } catch { } }
+        if (Dispatcher.HasThreadAccess) Notify();
+        else Dispatcher.TryEnqueue(Notify);
+    }
+
     // ────────────────────────── 托盘 ──────────────────────────
 
     /// <summary>注册托盘图标；失败只记日志，不影响巡检。</summary>
@@ -189,12 +234,21 @@ public sealed class AppRuntime : IAsyncDisposable
         }
     }
 
+    /// <summary>连接状态到托盘图标三态的映射：登录失败/需要验证码显示感叹号，已连接正常，其余未连接。</summary>
+    private static TrayIconKind IconKindOf(ConnState s) => s switch
+    {
+        ConnState.Online => TrayIconKind.Connected,
+        ConnState.Failed or ConnState.CaptchaRequired => TrayIconKind.Error,
+        _ => TrayIconKind.Disconnected
+    };
+
     private TrayMenuState MenuState() => new()
     {
         AutoStart = Store.Settings.AutoStart,
         AutoReconnect = Store.Settings.AutoReconnect,
         MinimizeToTray = Store.Settings.MinimizeToTray,
-        Tip = $"校园网自动登录 · {StateLabel}"
+        Tip = $"SNNU 校园网助手 · {StateLabel}",
+        IconKind = IconKindOf(State)
     };
 
     public void RefreshTray() => Tray?.UpdateState(MenuState());
@@ -266,7 +320,7 @@ public sealed class AppRuntime : IAsyncDisposable
         });
         _netWatch.Start();
 
-        // 设备数守卫：自己一个后台循环，不占巡检的锁
+        // 同时在线设备监测：自己一个后台循环，不占巡检的锁
         Guard.Start();
 
         // 启动期的临时分配（XAML 解析、字体排版、图标解码）用完就没价值了。
@@ -321,35 +375,54 @@ public sealed class AppRuntime : IAsyncDisposable
         }
     }
 
-    /// <summary>按「设置开关 + 当前锁屏状态」决定是否让系统保持运行。</summary>
+    /// <summary>按「设置开关 + 当前锁屏状态」决定是否让系统保持运行、是否暂停周期巡检。</summary>
     public void ApplyLockPolicy()
     {
         if (_disposed) return;
 
-        bool hold = Store.Settings.KeepAliveOnLock && IsSessionLocked;
-        _stayAwake.Set(hold);
+        bool keep = Store.Settings.KeepAliveOnLock;
+        bool locked = IsSessionLocked;
+        _stayAwake.Set(keep && locked);
+
+        // 关掉「锁屏保持」又锁上屏时，把周期巡检和守卫评估一起停掉：
+        // 这两条每 15 / 60 秒就要发一次网络请求，S0 待机会被反复打断，合盖后风扇就一阵一阵响。
+        // 网络变化、系统唤醒仍会触发单轮检测，不影响掉线后重连。
+        bool wasPaused = Coordinator.PeriodicPaused;
+        bool pause = locked && !keep;
+        Coordinator.PeriodicPaused = pause;
+        Guard.PeriodicPaused = pause;
+
+        if (wasPaused && !pause)
+        {
+            Coordinator.RequestImmediateCheck();
+            Guard.NotifyNetworkChanged();
+        }
     }
+
+    /// <summary>周期巡检是否已因息屏而暂停（界面用它改倒计时文案）。</summary>
+    public bool ChecksPaused => Coordinator.PeriodicPaused;
 
     private void OnSessionLockChanged(bool locked)
     {
         ApplyLockPolicy();
+        bool paused = Coordinator.PeriodicPaused;
 
         if (locked)
         {
-            AddLog(Store.Settings.KeepAliveOnLock
-                ? "已锁屏：保持认证在线，系统暂不睡眠"
-                : "已锁屏：按系统电源策略处理");
+            AddLog(paused
+                ? "已锁屏：暂停周期巡检，网络变化或解锁后恢复"
+                : "已锁屏：保持认证在线，系统暂不睡眠");
         }
         else
         {
-            AddLog("已解锁：恢复系统电源策略");
+            AddLog("已解锁：恢复周期巡检与系统电源策略");
 
             // 锁屏期间如果 Portal 要验证码，界面上是看不见的，解锁后再把窗口叫回来
             if (Coordinator.State == ConnState.CaptchaRequired) ShowWindow();
         }
 
-        // 锁屏 / 解锁各确认一次认证状态，避免正好卡在掉线的空档里
-        Coordinator.RequestImmediateCheck();
+        // 息屏且不需要保活时别主动敲门户，否则刚要待机就被叫醒
+        if (!paused) Coordinator.RequestImmediateCheck();
     }
 
     private void OnSystemResumed()
@@ -369,11 +442,12 @@ public sealed class AppRuntime : IAsyncDisposable
 
     private void OnStateChanged(ConnState state, LoginResult? result)
     {
+        AddDiagnostic($"STATE {State} -> {state} result={result?.Message ?? "(none)"}");
         State = state;
         LastResult = result;
         StateLabel = LabelOf(state);
 
-        Tray?.UpdateTip($"校园网自动登录 · {StateLabel}");
+        Tray?.UpdateState(MenuState());
 
         // 要验证码就得有人看着：把窗口叫回来（驻留托盘时也算）。
         // 锁屏时叫了也看不见，等解锁时再召回。
@@ -396,6 +470,7 @@ public sealed class AppRuntime : IAsyncDisposable
 
     public void AddLog(string text)
     {
+        AddDiagnostic(text);
         var entry = new LogEntry { Time = DateTime.Now.ToString("HH:mm:ss"), Text = text };
 
         lock (_logGate)
@@ -405,7 +480,6 @@ public sealed class AppRuntime : IAsyncDisposable
         }
 
         // 运行日志同时落一份到临时目录，程序关掉后还能查
-        TraceLine(text);
 
         // 调用方可能在后台线程（加速服务的测速/写入都在线程池里），
         // 而日志最终会写进绑定 ListView 的 ObservableCollection —— 必须在 UI 线程触发。
@@ -422,6 +496,12 @@ public sealed class AppRuntime : IAsyncDisposable
         }
     }
 
+    /// <summary>清空内存里的运行日志（界面上的「清空」按钮）。磁盘上的 trace 不动，方便事后排查。</summary>
+    public void ClearLogs()
+    {
+        lock (_logGate) _logs.Clear();
+    }
+
     /// <summary>
     /// 把一行运行日志追加到临时目录的 snnu_trace.txt。
     ///
@@ -432,9 +512,10 @@ public sealed class AppRuntime : IAsyncDisposable
     {
         try
         {
+            lock (TraceGate)
             System.IO.File.AppendAllText(
                 System.IO.Path.Combine(System.IO.Path.GetTempPath(), "snnu_trace.txt"),
-                $"[{DateTime.Now:HH:mm:ss.fff}] {text}\n");
+                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {text}\n");
         }
         catch { }
     }
@@ -542,3 +623,4 @@ public sealed class AppRuntime : IAsyncDisposable
         }
     }
 }
+

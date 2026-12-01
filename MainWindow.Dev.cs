@@ -16,6 +16,18 @@ public sealed partial class MainWindow
 {
     private bool _hooksRan;
 
+    /// <summary>导航诊断：把每一步追加到 %TEMP%\snnu_nav.txt（出问题时看断在哪）。</summary>
+    internal static void NavTrace(string s)
+    {
+        try
+        {
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "snnu_nav.txt"),
+                $"{DateTime.Now:HH:mm:ss.fff} {s}\n");
+        }
+        catch { }
+    }
+
     internal void RunStartupHooks()
     {
         if (_hooksRan) return;
@@ -27,6 +39,9 @@ public sealed partial class MainWindow
         if (argv.AsSpan().Contains("--captcha-demo")) Guard(RunCaptchaDemoAsync);
 
         if (argv.AsSpan().Contains("--module-probe")) Guard(RunModuleProbeAsync);
+
+        // 自检：用 AutomationPeer.Invoke 走一遍「点导航项」的路径，定位点击闪退
+        if (argv.AsSpan().Contains("--click-nav")) Guard(RunClickNavAsync);
 
         if (argv.AsSpan().Contains("--snapshot")) Guard(RunSnapshotAsync);
         else if (argv.AsSpan().Contains("--ui-test")) Guard(RunUiSelfTestAsync);
@@ -64,10 +79,62 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>用 AutomationPeer 的 Invoke 走一遍导航项「点击」，把每一步写进 snnu_nav.txt。</summary>
+    private async Task RunClickNavAsync()
+    {
+        await Task.Delay(2200);
+        NavTrace("== click-nav begin");
+
+        var items = new (string Tag, Microsoft.UI.Xaml.Controls.NavigationViewItem Item)[]
+        {
+            ("settings", NavSettings),
+            ("advanced", NavAdvanced),
+            ("about", NavAbout),
+            ("home", NavHome)
+        };
+
+        foreach (var (tag, item) in items)
+        {
+            NavTrace($"invoke {tag}");
+            try
+            {
+                var peer = Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer
+                    .CreatePeerForElement(item);
+                NavTrace($"  peer={peer?.GetType().Name ?? "null"}");
+                var pattern = peer?.GetPattern(Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke);
+                NavTrace($"  pattern={pattern?.GetType().Name ?? "null"}");
+                if (pattern is Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider inv)
+                {
+                    inv.Invoke();
+                    NavTrace($"  invoked ok, page={_page}");
+                }
+                else if (peer is Microsoft.UI.Xaml.Automation.Provider.ISelectionItemProvider sel)
+                {
+                    sel.Select();
+                    NavTrace($"  selected ok, page={_page}");
+                }
+            }
+            catch (Exception ex)
+            {
+                NavTrace($"  EX {ex.GetType().Name}: {ex.Message}");
+            }
+            await Task.Delay(700);
+        }
+
+        NavTrace("== click-nav end");
+        await CaptureAsync();
+        _rt.Exit();
+    }
+
     /// <summary>驻留托盘（内容树已释放）时点"退出"，进程必须真的结束、且不残留托盘图标。</summary>
     private async Task RunExitWhileHiddenAsync()
     {
         await Task.Delay(2200);
+        // The settings page starts collapsed; its input templates/theme resources
+        // must be realized before checking their effective border brushes.
+        ShowSettingsPage(true, animate: false);
+        await Task.Delay(260);
+        CheckFormInputBorders();
         HideToTray();
         await Task.Delay(2000);
 
@@ -78,6 +145,26 @@ public sealed partial class MainWindow
         _rt.Exit();
     }
 
+    private void CheckFormInputBorders()
+    {
+        foreach (var control in new Microsoft.UI.Xaml.Controls.Control[]
+        {
+            AccountBox, PwdBox, CaptchaBox, DeviceGuardProbeTargetBox, DeviceGuardExternalProbeTargetBox,
+            DeviceGuardThresholdBox, DeviceGuardTimeoutBox, DefaultOperatorBox,
+            ReauthenticateValueBox, ReauthenticateUnitBox
+        })
+        {
+            control.ApplyTemplate();
+            if (control.BorderBrush is not SolidColorBrush || !control.BorderThickness.Equals(new Thickness(1)))
+                throw new InvalidOperationException($"输入框边框样式错误：{control.Name} ({control.BorderBrush?.GetType().Name}, {control.BorderThickness})");
+        }
+
+        DeviceGuardThresholdBox.ApplyTemplate();
+        if (FindDescendant(DeviceGuardThresholdBox, "InputBox") is not Microsoft.UI.Xaml.Controls.TextBox
+            { BorderBrush: SolidColorBrush })
+            throw new InvalidOperationException("数字框的内部文本框未使用实色边框");
+    }
+
     private async Task RunMinimizeTestAsync()
     {
         await Task.Delay(3000);
@@ -85,9 +172,115 @@ public sealed partial class MainWindow
             p.Minimize();
     }
 
+    private Microsoft.UI.Xaml.Controls.ScrollViewer CurrentPageScroll() => _page switch
+    {
+        NavPage.Settings => SettingsPage,
+        NavPage.Advanced => AdvancedPage,
+        NavPage.About => AboutPage,
+        _ => HomePage
+    };
+
     private async Task RunSnapshotAsync()
     {
         await Task.Delay(2400);
+
+        var argv = Environment.GetCommandLineArgs();
+
+        // --demo-filled：填一个演示账号让首次引导卡收起，用来看正常有账号时的版式
+        if (argv.AsSpan().Contains("--demo-filled"))
+        {
+            AccountBox.Text = "demo-user";
+            PwdBox.Password = "demo1234";
+            AccText.Text = "demo-user";
+            UpdateGuideCard();
+        }
+
+        // SNNU_WIN_W=<逻辑像素>：按指定宽度截图，用来看 420 / 520 / 800 三档版式
+        if (_appWindow is not null
+            && int.TryParse(Environment.GetEnvironmentVariable("SNNU_WIN_W"), out int winW)
+            && winW is >= 400 and <= 1400)
+        {
+            double scaleW = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
+            if (scaleW <= 0) scaleW = 1.0;
+            _appWindow.Resize(new Windows.Graphics.SizeInt32((int)(winW * scaleW), _appWindow.Size.Height));
+            await Task.Delay(700);
+        }
+
+        // --page settings / advanced / about：截指定页；--advanced 顺手展开探测设置
+        // SNNU_ANIM=1：走带动画的导航（复现 Release 裁剪版点导航闪退用）
+        if (argv.AsSpan().Contains("--page"))
+        {
+            bool anim = Environment.GetEnvironmentVariable("SNNU_ANIM") == "1";
+            if (argv.AsSpan().Contains("advanced")) Navigate(NavPage.Advanced, animate: anim);
+            else if (argv.AsSpan().Contains("about")) Navigate(NavPage.About, animate: anim);
+            else if (argv.AsSpan().Contains("settings")) Navigate(NavPage.Settings, animate: anim);
+
+            if (argv.AsSpan().Contains("--advanced"))
+            {
+                GuardAdvancedExpander.IsExpanded = true;
+                ReauthenticateSwitch.IsOn = true;
+                DeviceGuardSwitch.IsOn = true;
+                ReauthExpander.IsExpanded = true;
+                DeviceGuardCard.IsExpanded = true;
+                RulesCard.IsExpanded = true;
+            }
+
+            await Task.Delay(500);
+
+            var scroll = CurrentPageScroll();
+
+            // --scroll-bottom：滚到页尾，用来看下半屏有没有错位
+            if (argv.AsSpan().Contains("--scroll-bottom"))
+            {
+                scroll.UpdateLayout();
+                scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+                await Task.Delay(500);
+            }
+
+            // SNNU_SCROLL_TO=<逻辑像素>：滚到指定位置，一次看中间那一段
+            if (int.TryParse(Environment.GetEnvironmentVariable("SNNU_SCROLL_TO"), out int offset))
+            {
+                scroll.ChangeView(null, offset, null, true);
+                await Task.Delay(400);
+            }
+        }
+
+        // --demo-events：灌几条假事件并展开日志，用来看事件列表的排版与合并计数
+        if (argv.AsSpan().Contains("--demo-events"))
+        {
+            string now = DateTime.Now.ToString("HH:mm:ss");
+            foreach (var text in new[]
+            {
+                "登录成功 · demo-user · 10.138.47.56",
+                "登录成功 · demo-user · 10.138.47.56",
+                "检测到未认证，正在自动登录…",
+                "认证门户不可达（可能不在校园网），已放慢巡检",
+                "登录失败：密码错误",
+                "网络状态变化，立即重新检测"
+            })
+            {
+                RecordEvent(new LogEntry { Time = now, Text = text });
+            }
+
+            LogCard.IsExpanded = true;
+            await Task.Delay(200);
+
+            // 事件加完内容变高，之前滚到的底部已失效，重新贴底
+            if (argv.AsSpan().Contains("--scroll-bottom"))
+            {
+                var sc = CurrentPageScroll();
+                sc.UpdateLayout();
+                sc.ChangeView(null, sc.ScrollableHeight, null, true);
+                await Task.Delay(400);
+            }
+        }
+
+        // --expand-devices：展开在线设备列表
+        if (argv.AsSpan().Contains("--expand-devices"))
+        {
+            DeviceCard.IsExpanded = true;
+            await Task.Delay(300);
+        }
 
         // --shot-full：先把窗口拉高，让右栏所有卡片进入可视区，便于一次看全版式
         if (Environment.GetCommandLineArgs().AsSpan().Contains("--shot-full") && _appWindow is not null)
@@ -95,10 +288,11 @@ public sealed partial class MainWindow
             try
             {
                 int height = int.TryParse(Environment.GetEnvironmentVariable("SNNU_SHOT_HEIGHT"), out var h)
-                    ? Math.Clamp(h, 700, 2200)
+                    ? Math.Clamp(h, 700, 2600)
                     : 1080;
 
-                _appWindow.Resize(new Windows.Graphics.SizeInt32(1040, height));
+                // 宽度保持当前值（480 逻辑像素），只把高度拉高，让整页进一屏
+                _appWindow.Resize(new Windows.Graphics.SizeInt32(_appWindow.Size.Width, height));
                 await Task.Delay(1000);
             }
             catch { }
@@ -251,26 +445,29 @@ public sealed partial class MainWindow
         await Task.Delay(2500);
         if (!_uiBuilt) return;
 
+        // 自检会来回改这个开关，结束前要还原，别把用户的设置留成另一个值
+        bool originalKeep = _rt.Store.Settings.KeepAliveOnLock;
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"setting          = {_rt.Store.Settings.KeepAliveOnLock}  wts={_rt.SessionWatchAvailable}");
         sb.AppendLine($"locked(before)   = {_rt.IsSessionLocked}");
-        sb.AppendLine($"awake(before)    = {_rt.StayAwakeActive}");
+        sb.AppendLine($"awake(before)    = {_rt.StayAwakeActive}  paused={_rt.ChecksPaused}");
 
         _rt.SimulateSessionLock(true);
         await Task.Delay(1500);
         sb.AppendLine($"locked(after)    = {_rt.IsSessionLocked}");
         sb.AppendLine($"awake(after)     = {_rt.StayAwakeActive}  applied=0x{_rt.StayAwakeApplied:X}  ok={_rt.StayAwakeResult != 0}");
+        sb.AppendLine($"paused(after)    = {_rt.ChecksPaused}（锁屏 + 关掉保持，期望 True）");
 
         // 关掉开关应立即释放，不需要等到解锁
         _rt.Store.Settings.KeepAliveOnLock = false;
         _rt.ApplyLockPolicy();
         await Task.Delay(700);
-        sb.AppendLine($"switch off       = awake {_rt.StayAwakeActive}（锁屏中，期望 False）");
+        sb.AppendLine($"switch off       = awake {_rt.StayAwakeActive}  paused={_rt.ChecksPaused}（锁屏中，期望 False / True）");
 
         _rt.Store.Settings.KeepAliveOnLock = true;
         _rt.ApplyLockPolicy();
         await Task.Delay(700);
-        sb.AppendLine($"switch on        = awake {_rt.StayAwakeActive}（期望 True）");
+        sb.AppendLine($"switch on        = awake {_rt.StayAwakeActive}  paused={_rt.ChecksPaused}（期望 True / False）");
 
         sb.AppendLine("--- powercfg /requests（锁屏中，需管理员才有输出）---");
         sb.AppendLine(ReadExecutionRequests());
@@ -278,9 +475,13 @@ public sealed partial class MainWindow
         _rt.SimulateSessionLock(false);
         await Task.Delay(1800);
         sb.AppendLine($"locked(unlock)   = {_rt.IsSessionLocked}");
-        sb.AppendLine($"awake(unlock)    = {_rt.StayAwakeActive}  applied=0x{_rt.StayAwakeApplied:X}（期望 False）");
+        sb.AppendLine($"awake(unlock)    = {_rt.StayAwakeActive}  applied=0x{_rt.StayAwakeApplied:X}  paused={_rt.ChecksPaused}（期望 False / False）");
         sb.AppendLine("--- powercfg /requests（解锁后，需管理员才有输出）---");
         sb.AppendLine(ReadExecutionRequests());
+
+        _rt.Store.Settings.KeepAliveOnLock = originalKeep;
+        _rt.ApplyLockPolicy();
+        sb.AppendLine($"restored keep    = {originalKeep}  paused={_rt.ChecksPaused}");
 
         System.IO.File.WriteAllText(
             System.IO.Path.Combine(System.IO.Path.GetTempPath(), "snnu_lock.txt"),
@@ -429,13 +630,15 @@ public sealed partial class MainWindow
                 $"appwindow  = {AppWindow.Size.Width} x {AppWindow.Size.Height}\n" +
                 $"root       = {Root.ActualWidth} x {Root.ActualHeight}\n" +
                 $"statusCard = {StatusCard.ActualWidth} x {StatusCard.ActualHeight}\n" +
+                $"tbInset    = {_titleBarInset:F1} ({_titleBarInsetText})\n" +
+                $"tbRegion   = {_titleBarRegion}\n" +
                 $"ringHost   = {RingHost.ActualWidth} x {RingHost.ActualHeight}\n" +
                 $"connectBtn = {ConnectBtn.ActualWidth} x {ConnectBtn.ActualHeight}\n" +
                 $"accountCard= {AccountCard.ActualWidth} x {AccountCard.ActualHeight}\n" +
                 $"behaviorCrd= {BehaviorCard.ActualWidth} x {BehaviorCard.ActualHeight}\n" +
                 $"logCard    = {LogCard.ActualWidth} x {LogCard.ActualHeight}\n" +
                 $"rtb        = {rtb.PixelWidth} x {rtb.PixelHeight}\n" +
-                $"interval   = {RectOf(IntervalBox)} val={IntervalBox.Value}\n" +
+                $"interval   = {RectOf(IntervalSlider)} val={IntervalSlider.Value}\n" +
                 $"toggle     = {RectOf(AutoStartSwitch)} minW={AutoStartSwitch.MinWidth} pad={AutoStartSwitch.Padding}\n" +
                 $"settingsOp = {_rt.Store.Settings.Operator} ({(int)_rt.Store.Settings.Operator})\n" +
                 $"theme      = dark={_theme.IsDark} accent=#{_theme.Accent.R:X2}{_theme.Accent.G:X2}{_theme.Accent.B:X2}\n" +
