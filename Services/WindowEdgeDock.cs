@@ -9,6 +9,7 @@ internal sealed class WindowEdgeDock : IDisposable
 {
     private readonly IntPtr _hwnd;
     private readonly Func<bool> _paused;
+    private readonly Action<Exception>? _onError;
     private readonly DispatcherQueueTimer _timer;
     private DockRect _restore;
     private DockRect _work;
@@ -20,12 +21,14 @@ internal sealed class WindowEdgeDock : IDisposable
     private bool _disposed;
     private long _outsideSince;
     private long _revealedUntil;
+    private long _lastErrorTick;
     internal bool IsHidden => _hidden;
 
-    public WindowEdgeDock(IntPtr hwnd, DispatcherQueue dispatcher, Func<bool> paused, bool startTimer = true)
+    public WindowEdgeDock(IntPtr hwnd, DispatcherQueue dispatcher, Func<bool> paused, bool startTimer = true, Action<Exception>? onError = null)
     {
         _hwnd = hwnd;
         _paused = paused;
+        _onError = onError;
         _timer = dispatcher.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(150);
         _timer.Tick += Tick;
@@ -34,13 +37,29 @@ internal sealed class WindowEdgeDock : IDisposable
 
     private void Tick(DispatcherQueueTimer sender, object args)
     {
-        if (GetCursorPos(out var pointer)) Poll(pointer.X, pointer.Y);
+        try
+        {
+            if (GetCursorPos(out var pointer)) Poll(pointer.X, pointer.Y);
+        }
+        catch (Exception ex)
+        {
+            ReportError(ex);
+        }
+    }
+
+    private void ReportError(Exception ex)
+    {
+        if (_onError is null) return;
+        long now = Environment.TickCount64;
+        if (_lastErrorTick != 0 && now - _lastErrorTick < 30_000) return;
+        _lastErrorTick = now;
+        try { _onError(ex); } catch { }
     }
 
     internal void Poll(int x, int y)
     {
         var pointer = new Point { X = x, Y = y };
-        if (_disposed || !IsWindowVisible(_hwnd)) return;
+        if (_disposed || _hwnd == IntPtr.Zero || !IsWindow(_hwnd) || !IsWindowVisible(_hwnd)) return;
         if (IsIconic(_hwnd)) return;
         if (IsZoomed(_hwnd))
         {
@@ -76,7 +95,7 @@ internal sealed class WindowEdgeDock : IDisposable
             _outsideSince = 0;
             return;
         }
-        double scale = Math.Max(1, GetDpiForWindow(_hwnd)) / 96.0;
+        double scale = Math.Max(96u, GetDpiForWindow(_hwnd)) / 96.0;
         var screen = info.Screen.ToRect();
         var edge = EdgeDockGeometry.FindEdge(visible, screen, work, (int)Math.Round(12 * scale));
         if (edge == DockEdge.None || HasAdjacentMonitor(screen, visible, edge))
@@ -115,31 +134,41 @@ internal sealed class WindowEdgeDock : IDisposable
         _outsideSince = 0;
         _revealedUntil = Environment.TickCount64 + 1000;
         if (!_hidden) return;
-        if (IsIconic(_hwnd) && _placementValid)
-        {
-            var placement = _placement;
-            placement.Show = 9;
-            SetWindowPlacement(_hwnd, ref placement);
-        }
-        if (GetWindowRect(_hwnd, out var raw))
-        {
-            var visible = VisibleBounds(raw);
-            _restore = _restore with { Width = visible.Width, Height = visible.Height };
-        }
-        var monitor = MonitorFromWindow(_hwnd, 2);
-        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        var restore = GetMonitorInfoW(monitor, ref info)
-            ? EdgeDockGeometry.Clamp(_restore, info.Work.ToRect()) : _restore;
-        MoveVisible(restore, new IntPtr(_wasTopmost ? -1 : -2));
         _hidden = false;
+        if (_hwnd == IntPtr.Zero || !IsWindow(_hwnd)) return;
+
+        try
+        {
+            if (IsIconic(_hwnd) && _placementValid)
+            {
+                var placement = _placement;
+                placement.Show = 9;
+                SetWindowPlacement(_hwnd, ref placement);
+            }
+            if (GetWindowRect(_hwnd, out var raw))
+            {
+                var visible = VisibleBounds(raw);
+                _restore = _restore with { Width = visible.Width, Height = visible.Height };
+            }
+            var monitor = MonitorFromWindow(_hwnd, 2);
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            var restore = GetMonitorInfoW(monitor, ref info)
+                ? EdgeDockGeometry.Clamp(_restore, info.Work.ToRect()) : _restore;
+            MoveVisible(restore, new IntPtr(_wasTopmost ? -1 : -2));
+        }
+        catch (Exception ex)
+        {
+            ReportError(ex);
+        }
     }
 
     private void ReleaseStrip()
     {
         if (!_hidden) return;
-        SetWindowPos(_hwnd, new IntPtr(_wasTopmost ? -1 : -2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
         _hidden = false;
         _outsideSince = 0;
+        if (_hwnd != IntPtr.Zero && IsWindow(_hwnd))
+            SetWindowPos(_hwnd, new IntPtr(_wasTopmost ? -1 : -2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
     }
 
     private bool MoveVisible(DockRect target, IntPtr order)
@@ -156,8 +185,8 @@ internal sealed class WindowEdgeDock : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
-        _timer.Stop();
-        _timer.Tick -= Tick;
+        try { _timer.Stop(); } catch { }
+        try { _timer.Tick -= Tick; } catch { }
         Reveal();
         _disposed = true;
     }
@@ -182,6 +211,7 @@ internal sealed class WindowEdgeDock : IDisposable
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(Point point, uint flags);
     [DllImport("user32.dll")] private static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfo info);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);

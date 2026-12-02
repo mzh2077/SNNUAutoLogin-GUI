@@ -120,32 +120,40 @@ public sealed class SessionGuard : IDisposable
 
     private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        switch (msg)
+        try
         {
-            case WM_WTSSESSION_CHANGE:
+            switch (msg)
             {
-                int code = (int)wParam.ToInt64();
-                if (code == WTS_SESSION_LOCK) RaiseLock(true);
-                else if (code == WTS_SESSION_UNLOCK) RaiseLock(false);
-                break;
-            }
-
-            case WM_POWERBROADCAST:
-            {
-                int code = (int)wParam.ToInt64();
-                if (code is PBT_APMRESUMEAUTOMATIC or PBT_APMRESUMESUSPEND)
+                case WM_WTSSESSION_CHANGE:
                 {
-                    try { Resumed?.Invoke(); } catch { }
+                    int code = (int)wParam.ToInt64();
+                    if (code == WTS_SESSION_LOCK) RaiseLock(true);
+                    else if (code == WTS_SESSION_UNLOCK) RaiseLock(false);
+                    break;
                 }
-                break;
-            }
 
-            case WM_CLOSE:
-                try { WTSUnRegisterSessionNotification(hWnd); } catch { }
-                DestroyWindow(hWnd);
-                _hwnd = IntPtr.Zero;
-                PostQuitMessage(0);
-                return IntPtr.Zero;
+                case WM_POWERBROADCAST:
+                {
+                    int code = (int)wParam.ToInt64();
+                    if (code is PBT_APMRESUMEAUTOMATIC or PBT_APMRESUMESUSPEND)
+                    {
+                        try { Resumed?.Invoke(); } catch { }
+                    }
+                    break;
+                }
+
+                case WM_CLOSE:
+                    if (!_disposed) return IntPtr.Zero;
+                    try { WTSUnRegisterSessionNotification(hWnd); } catch { }
+                    DestroyWindow(hWnd);
+                    _hwnd = IntPtr.Zero;
+                    PostQuitMessage(0);
+                    return IntPtr.Zero;
+            }
+        }
+        catch
+        {
+            // 不允许任何托管异常穿过 Win32 窗口过程边界
         }
 
         return DefWindowProcW(hWnd, msg, wParam, lParam);

@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using SNNUAutoLogin.Services;
@@ -9,8 +13,14 @@ namespace SNNUAutoLogin;
 
 public partial class App : Application
 {
+    private const int RecoveryWindowMs = 15_000;
+    private const int MaxRecoveriesPerWindow = 5;
+
+    private readonly object _recoveryGate = new();
+    private readonly Queue<long> _xamlRecoveries = new();
     private AppRuntime? _runtime;
     private Mutex? _singleInstance;
+    private bool _isTestMode;
 
     public App()
     {
@@ -18,21 +28,77 @@ public partial class App : Application
 
         UnhandledException += (_, e) =>
         {
-            CrashLog("Xaml", e.Exception);
-            e.Handled = false;
+            bool recover = !_isTestMode
+                && _runtime?.Exiting != true
+                && !IsFatalException(e.Exception)
+                && TryConsumeRecoveryBudget();
+            CrashLog("Xaml", e.Exception, handled: recover);
+            e.Handled = recover;
         };
 
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-            CrashLog("AppDomain", e.ExceptionObject as Exception);
+            CrashLog("AppDomain", e.ExceptionObject as Exception, handled: !e.IsTerminating);
+
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            CrashLog("UnobservedTask", e.Exception, handled: true);
+            e.SetObserved();
+        };
+
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            var rt = AppRuntime.Current;
+            AppRuntime.TraceLine(
+                $"LIFECYCLE ProcessExit pid={Environment.ProcessId} exiting={rt?.Exiting} shutdownComplete={rt?.ShutdownComplete}");
+        };
     }
 
-    private static void CrashLog(string source, Exception? ex)
+    private bool TryConsumeRecoveryBudget()
+    {
+        long now = Environment.TickCount64;
+        lock (_recoveryGate)
+        {
+            while (_xamlRecoveries.Count > 0 && now - _xamlRecoveries.Peek() > RecoveryWindowMs)
+                _xamlRecoveries.Dequeue();
+
+            if (_xamlRecoveries.Count >= MaxRecoveriesPerWindow)
+                return false;
+
+            _xamlRecoveries.Enqueue(now);
+            return true;
+        }
+    }
+
+    private static bool IsFatalException(Exception? ex)
+    {
+        for (var cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is OutOfMemoryException
+                or StackOverflowException
+                or AccessViolationException
+                or AppDomainUnloadedException
+                or BadImageFormatException
+                or InvalidProgramException
+                or SEHException
+                or TypeInitializationException)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void CrashLog(string source, Exception? ex, bool? handled = null)
     {
         try
         {
-            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "snnu_crash.txt");
-            System.IO.File.AppendAllText(path,
-                $"[{DateTime.Now:HH:mm:ss}] {source}\n{ex}\n\n");
+            string time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff");
+            var ver = typeof(App).Assembly.GetName().Version;
+            string handledText = handled is bool h ? $" handled={h}" : "";
+            var path = Path.Combine(Path.GetTempPath(), "snnu_crash.txt");
+            File.AppendAllText(path,
+                $"[{time}] {source}{handledText} pid={Environment.ProcessId} v={ver} os=\"{Environment.OSVersion}\"\n{ex?.ToString() ?? "(null)"}\n\n");
+            AppRuntime.TraceLine($"CRASH {source}{handledText}: {ex?.GetType().Name}: {ex?.Message}");
         }
         catch { }
     }
@@ -41,6 +107,10 @@ public partial class App : Application
     {
         var argv = Environment.GetCommandLineArgs();
         bool Has(string s) => argv.Any(a => a.Equals(s, StringComparison.OrdinalIgnoreCase));
+        _isTestMode = Has("--ui-test") || Has("--snapshot");
+
+        AppRuntime.TraceLine(
+            $"LIFECYCLE Start v={typeof(App).Assembly.GetName().Version} os=\"{Environment.OSVersion}\" pid={Environment.ProcessId} args=\"{string.Join(' ', argv.Skip(1))}\"");
 
         if (Has("--diag"))
         {
@@ -101,6 +171,7 @@ public partial class App : Application
         _singleInstance = new Mutex(true, @"Local\SNNUAutoLogin.SingleInstance", out bool createdNew);
         if (!createdNew)
         {
+            AppRuntime.TraceLine($"LIFECYCLE SingleInstanceExit pid={Environment.ProcessId}");
             // 已有实例在跑（它的窗口可能已经被释放）：广播唤醒，然后静默退出
             if (!Has("--tray")) TrayIcon.BroadcastWake();
             Exit();
