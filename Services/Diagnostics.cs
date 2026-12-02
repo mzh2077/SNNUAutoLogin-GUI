@@ -40,32 +40,76 @@ public static class Diagnostics
             if (!reachable)
             {
                 sb.AppendLine("       结论：当前不在校园网环境，或 Portal 服务不可达。");
-                return sb.ToString();
+            }
+            else
+            {
+                try
+                {
+                    var status = client.GetStatusAsync(port).GetAwaiter().GetResult();
+                    sb.AppendLine($"[状态] 是否在线    : {(status.Success ? "在线" : "离线")}");
+                    sb.AppendLine($"[状态] 账号        : {status.Account ?? "—"}");
+                    sb.AppendLine($"[状态] IP          : {status.Ip ?? "—"}");
+                    sb.AppendLine($"[状态] 登录时间    : {status.LoginTime ?? "—"}");
+                    sb.AppendLine($"[状态] 原始信息    : {status.Message}");
+                }
+                catch (Exception ex)
+                {
+                    sb.AppendLine($"[状态] 异常: {ex.GetType().Name} {ex.Message}");
+                }
             }
         }
         catch (Exception ex)
         {
             sb.AppendLine($"[网络] Portal 探测异常: {ex.GetType().Name} {ex.Message}");
-            return sb.ToString();
+        }
+
+        AppendRecentLogs(sb);
+        sb.AppendLine();
+        sb.AppendLine("诊断完成（只读，未改动任何认证状态）");
+        return sb.ToString();
+    }
+
+    private static void AppendRecentLogs(StringBuilder sb)
+    {
+        string temp = Path.GetTempPath();
+        AppendLogTail(sb, "最近异常记录 (snnu_crash.txt)", Path.Combine(temp, "snnu_crash.txt"), 30);
+        AppendLogTail(sb, "最近运行轨迹 (snnu_trace.txt)", Path.Combine(temp, "snnu_trace.txt"), 30);
+    }
+
+    private static void AppendLogTail(StringBuilder sb, string title, string path, int maxLines)
+    {
+        sb.AppendLine();
+        sb.AppendLine($"[{title}] {path}");
+        if (!File.Exists(path))
+        {
+            sb.AppendLine("  (无文件)");
+            return;
         }
 
         try
         {
-            var status = client.GetStatusAsync(port).GetAwaiter().GetResult();
-            sb.AppendLine($"[状态] 是否在线    : {(status.Success ? "在线" : "离线")}");
-            sb.AppendLine($"[状态] 账号        : {status.Account ?? "—"}");
-            sb.AppendLine($"[状态] IP          : {status.Ip ?? "—"}");
-            sb.AppendLine($"[状态] 登录时间    : {status.LoginTime ?? "—"}");
-            sb.AppendLine($"[状态] 原始信息    : {status.Message}");
+            var tail = new Queue<string>(maxLines);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            while (reader.ReadLine() is { } line)
+            {
+                if (tail.Count == maxLines) tail.Dequeue();
+                tail.Enqueue(line);
+            }
+
+            if (tail.Count == 0)
+            {
+                sb.AppendLine("  (空文件)");
+                return;
+            }
+
+            foreach (var line in tail)
+                sb.AppendLine("  " + line);
         }
         catch (Exception ex)
         {
-            sb.AppendLine($"[状态] 异常: {ex.GetType().Name} {ex.Message}");
+            sb.AppendLine($"  (读取失败：{ex.Message})");
         }
-
-        sb.AppendLine();
-        sb.AppendLine("诊断完成（只读，未改动任何认证状态）");
-        return sb.ToString();
     }
 
     public static string WriteReport()

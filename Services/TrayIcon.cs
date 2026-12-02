@@ -38,6 +38,7 @@ public sealed class TrayIcon : IDisposable
     public const int CmdExit = 1006;
 
     private const int WM_APP = 0x8000;
+    private const int WM_CLOSE = 0x0010;
     private const int WM_TRAYICON = WM_APP + 1;
     private const int WM_COMMAND = 0x0111;
     private const int WM_NULL = 0x0000;
@@ -96,6 +97,7 @@ public sealed class TrayIcon : IDisposable
     private bool _version4;
     private bool _menuOpen;
     private bool _disposed;
+    private long _lastReaddAttemptTick;
 
     // 图标按 状态 × 任务栏主题 组合，句柄加载后缓存，避免每次状态变化都读写磁盘。
     private TrayIconKind _iconKind = TrayIconKind.Disconnected;
@@ -108,6 +110,7 @@ public sealed class TrayIcon : IDisposable
 
     public event Action? ShowRequested;
     public event Action? CommandInvoked;
+    public event Action<Exception>? Error;
 
     public TrayIcon()
     {
@@ -137,44 +140,63 @@ public sealed class TrayIcon : IDisposable
     /// <summary>最近一次点击的菜单项（供宿主判断）。</summary>
     public int LastCommand { get; private set; } = -1;
 
+    public bool EnsureVisible(TrayMenuState state, string exePath)
+    {
+        if (IsVisible) return true;
+        if (_disposed) return false;
+        return Show(state, exePath);
+    }
+
     public bool Show(TrayMenuState state, string exePath)
     {
-        _state = state;
-        _iconKind = state.IconKind;
-        _lightTaskbar = IsLightTaskbar();
-        _assetDir = string.IsNullOrEmpty(exePath)
-            ? AppContext.BaseDirectory
-            : Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
-        _icon = PickIcon();
-
-        var data = BuildData();
-        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-        data.uCallbackMessage = WM_TRAYICON;
-        data.hIcon = _icon;
-        data.szTip = Clip(state.Tip, 127);
-
-        if (!_added)
+        if (_disposed || _hwnd == IntPtr.Zero) return false;
+        try
         {
-            _added = Shell_NotifyIconW(NIM_ADD, ref data);
+            _state = state;
+            _iconKind = state.IconKind;
+            _lightTaskbar = IsLightTaskbar();
+            _assetDir = string.IsNullOrEmpty(exePath)
+                ? AppContext.BaseDirectory
+                : Path.GetDirectoryName(exePath) ?? AppContext.BaseDirectory;
+            _icon = PickIcon();
+
+            var data = BuildData();
+            data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+            data.uCallbackMessage = WM_TRAYICON;
+            data.hIcon = _icon;
+            data.szTip = Clip(state.Tip, 127);
+
+            bool ok = false;
             if (_added)
             {
-                data.uTimeoutOrVersion = NOTIFYICON_VERSION_4;
-                _version4 = Shell_NotifyIconW(NIM_SETVERSION, ref data);
+                ok = Shell_NotifyIconW(NIM_MODIFY, ref data);
             }
-        }
-        else
-        {
-            _added = Shell_NotifyIconW(NIM_MODIFY, ref data);
-        }
+            if (!ok)
+            {
+                ok = Shell_NotifyIconW(NIM_ADD, ref data);
+                if (ok)
+                {
+                    data.uTimeoutOrVersion = NOTIFYICON_VERSION_4;
+                    _version4 = Shell_NotifyIconW(NIM_SETVERSION, ref data);
+                }
+            }
 
-        return _added;
+            _added = ok;
+            return _added;
+        }
+        catch (Exception ex)
+        {
+            _added = false;
+            try { Error?.Invoke(ex); } catch { }
+            return false;
+        }
     }
 
     /// <summary>只更新提示文字（状态变化时调用）。</summary>
     public void UpdateTip(string tip)
     {
         _state.Tip = tip;
-        if (!_added) return;
+        if (!_added || _disposed) return;
 
         var data = BuildData();
         data.uFlags = NIF_TIP;
@@ -184,13 +206,23 @@ public sealed class TrayIcon : IDisposable
 
     public void UpdateState(TrayMenuState state)
     {
+        if (_disposed) return;
         _state = state;
         bool light = IsLightTaskbar();
         bool iconChanged = state.IconKind != _iconKind || light != _lightTaskbar;
         _iconKind = state.IconKind;
         _lightTaskbar = light;
 
-        if (!_added) return;
+        if (!_added)
+        {
+            long now = Environment.TickCount64;
+            if (_lastReaddAttemptTick == 0 || now - _lastReaddAttemptTick >= 30_000)
+            {
+                _lastReaddAttemptTick = now;
+                Show(state, Environment.ProcessPath ?? "");
+            }
+            return;
+        }
 
         if (iconChanged)
         {
@@ -216,57 +248,69 @@ public sealed class TrayIcon : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        // 保留主题通知和资源命名兼容；两套资源现在都使用统一的彩色主图标。
-        if ((msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED)
-            && _added && IsLightTaskbar() != _lightTaskbar)
+        try
         {
-            _lightTaskbar = !_lightTaskbar;
-            _icon = PickIcon();
-            var d = BuildData();
-            d.uFlags = NIF_ICON;
-            d.hIcon = _icon;
-            Shell_NotifyIconW(NIM_MODIFY, ref d);
-        }
+            if (msg == WM_CLOSE && !_disposed)
+            {
+                return IntPtr.Zero;
+            }
 
-        if (msg == _taskbarCreatedMsg && _taskbarCreatedMsg != 0)
-        {
-            // 资源管理器重启后图标会被清掉，重新挂一次
-            _added = false;
-            Show(_state, Environment.ProcessPath ?? "");
-            return IntPtr.Zero;
-        }
+            // 保留主题通知和资源命名兼容；两套资源现在都使用统一的彩色主图标。
+            if ((msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED)
+                && _added && IsLightTaskbar() != _lightTaskbar)
+            {
+                _lightTaskbar = !_lightTaskbar;
+                _icon = PickIcon();
+                var d = BuildData();
+                d.uFlags = NIF_ICON;
+                d.hIcon = _icon;
+                Shell_NotifyIconW(NIM_MODIFY, ref d);
+            }
 
-        if (msg == WakeMessage && WakeMessage != 0)
-        {
-            ShowRequested?.Invoke();
-            return IntPtr.Zero;
-        }
+            if (msg == _taskbarCreatedMsg && _taskbarCreatedMsg != 0)
+            {
+                // 资源管理器重启后图标会被清掉，重新挂一次
+                _added = false;
+                Show(_state, Environment.ProcessPath ?? "");
+                return IntPtr.Zero;
+            }
 
-        if (msg == WM_TRAYICON)
-        {
-            int mouse = (int)(lParam.ToInt64() & 0xFFFF);
-
-            if (mouse is WM_LBUTTONUP or WM_LBUTTONDBLCLK)
+            if (msg == WakeMessage && WakeMessage != 0)
             {
                 ShowRequested?.Invoke();
                 return IntPtr.Zero;
             }
 
-            // NOTIFYICON_VERSION_4 下右键会先后触发 WM_RBUTTONUP 和 WM_CONTEXTMENU；
-            // 只响应 WM_CONTEXTMENU（同时覆盖右键与键盘 Shift+F10），避免菜单弹两次。
-            if (_version4 ? mouse == WM_CONTEXTMENU : mouse is WM_RBUTTONUP or WM_CONTEXTMENU)
+            if (msg == WM_TRAYICON)
             {
-                ShowMenu();
+                int mouse = (int)(lParam.ToInt64() & 0xFFFF);
+
+                if (mouse is WM_LBUTTONUP or WM_LBUTTONDBLCLK)
+                {
+                    ShowRequested?.Invoke();
+                    return IntPtr.Zero;
+                }
+
+                // NOTIFYICON_VERSION_4 下右键会先后触发 WM_RBUTTONUP 和 WM_CONTEXTMENU；
+                // 只响应 WM_CONTEXTMENU（同时覆盖右键与键盘 Shift+F10），避免菜单弹两次。
+                if (_version4 ? mouse == WM_CONTEXTMENU : mouse is WM_RBUTTONUP or WM_CONTEXTMENU)
+                {
+                    ShowMenu();
+                    return IntPtr.Zero;
+                }
+            }
+
+            if (msg == WM_COMMAND)
+            {
+                int id = (int)(wParam.ToInt64() & 0xFFFF);
+                LastCommand = id;
+                CommandInvoked?.Invoke();
                 return IntPtr.Zero;
             }
         }
-
-        if (msg == WM_COMMAND)
+        catch (Exception ex)
         {
-            int id = (int)(wParam.ToInt64() & 0xFFFF);
-            LastCommand = id;
-            CommandInvoked?.Invoke();
-            return IntPtr.Zero;
+            try { Error?.Invoke(ex); } catch { }
         }
 
         return DefWindowProcW(hwnd, msg, wParam, lParam);

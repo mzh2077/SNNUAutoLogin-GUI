@@ -21,6 +21,8 @@ public sealed class WindowCloseHook : IDisposable
     /// <summary>返回 true 表示已拦截（窗口保持存活）。</summary>
     public Func<bool>? InterceptClose { get; set; }
     public Action? DisplayChanged { get; set; }
+    public Action<Exception>? Error { get; set; }
+    public bool Installed => _installed;
     public bool IsInMoveSize { get; private set; }
 
     public WindowCloseHook(IntPtr hwnd)
@@ -40,22 +42,22 @@ public sealed class WindowCloseHook : IDisposable
 
     private IntPtr Handle(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data)
     {
-        if (msg == 0x0231) IsInMoveSize = true;
-        if (msg == 0x0232) IsInMoveSize = false;
-        if (!_disposed && msg is 0x007E or 0x02E0 or 0x001A) // display mode, DPI, work area
+        try
         {
-            try { DisplayChanged?.Invoke(); } catch { }
-        }
-        if (msg == WM_CLOSE && !_disposed)
-        {
-            try
+            if (msg == 0x0231) IsInMoveSize = true;
+            if (msg == 0x0232) IsInMoveSize = false;
+            if (!_disposed && msg is 0x007E or 0x02E0 or 0x001A) // display mode, DPI, work area
+            {
+                DisplayChanged?.Invoke();
+            }
+            if (msg == WM_CLOSE && !_disposed)
             {
                 if (InterceptClose?.Invoke() == true) return IntPtr.Zero;
             }
-            catch
-            {
-                // 拦截失败就放行，避免窗口关不掉
-            }
+        }
+        catch (Exception ex)
+        {
+            try { Error?.Invoke(ex); } catch { }
         }
 
         return DefSubclassProc(hWnd, msg, wParam, lParam);

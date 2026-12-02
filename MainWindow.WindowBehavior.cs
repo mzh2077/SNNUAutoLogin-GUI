@@ -22,12 +22,19 @@ public sealed partial class MainWindow
         if (Array.IndexOf(args, "--snapshot") >= 0 || Array.IndexOf(args, "--ui-test") >= 0) return;
         _edgeDock = new WindowEdgeDock(hwnd, DispatcherQueue, () =>
         {
-            if (!_uiBuilt || _hiddenToTray || _rt.Exiting || _openDialogs > 0 || _closeHook?.IsInMoveSize == true)
+            if (!_uiBuilt || _hiddenToTray || _windowClosed || _rt.Exiting || _openDialogs > 0 || _closeHook?.IsInMoveSize == true || Root is null)
                 return true;
-            if (Root.XamlRoot is not { } root) return true;
-            if (VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0) return true;
-            return _windowActive && FocusManager.GetFocusedElement(root) is TextBox or PasswordBox or NumberBox or ComboBox;
-        });
+            try
+            {
+                if (Root.XamlRoot is not { } root) return true;
+                if (VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0) return true;
+                return _windowActive && FocusManager.GetFocusedElement(root) is TextBox or PasswordBox or NumberBox or ComboBox;
+            }
+            catch
+            {
+                return true;
+            }
+        }, onError: ex => _rt.AddDiagnostic("EDGEDOCK " + ex));
     }
 
     private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)

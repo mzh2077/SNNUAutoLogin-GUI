@@ -35,11 +35,17 @@ public sealed class ThemeColors : IDisposable
 
     private void OnColorValuesChanged(UISettings sender, object args)
     {
+        if (_disposed) return;
         // 该回调来自后台线程，必须切回 UI 线程再改控件
         _dispatcher.TryEnqueue(() =>
         {
-            Refresh();
-            Changed?.Invoke();
+            if (_disposed) return;
+            try
+            {
+                Refresh();
+                Changed?.Invoke();
+            }
+            catch { }
         });
     }
 

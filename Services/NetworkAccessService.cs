@@ -167,20 +167,37 @@ public sealed class NetworkAccessService : INetworkAccessService
     {
         var list = new List<NetworkInterface>();
 
-        foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+        NetworkInterface[] interfaces;
+        try
         {
-            if (ni.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211))
-                continue;
+            interfaces = NetworkInterface.GetAllNetworkInterfaces();
+        }
+        catch
+        {
+            return list;
+        }
 
-            if (ni.OperationalStatus != OperationalStatus.Up) continue;
+        foreach (var ni in interfaces)
+        {
+            try
+            {
+                if (ni.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211))
+                    continue;
 
-            if (IsVirtual(ni.Description)) continue;
+                if (ni.OperationalStatus != OperationalStatus.Up) continue;
 
-            if (!HasUsableIpv4(ni)) continue;
+                if (IsVirtual(ni.Description)) continue;
 
-            if (!HasDefaultGateway(ni)) continue;
+                if (!HasUsableIpv4(ni)) continue;
 
-            list.Add(ni);
+                if (!HasDefaultGateway(ni)) continue;
+
+                list.Add(ni);
+            }
+            catch
+            {
+                // 网卡状态切换（如漫游/休眠唤醒/虚拟网卡重建）时可能短暂抛 NetworkInformationException
+            }
         }
 
         return list;
@@ -634,7 +651,7 @@ public sealed class NetworkAccessService : INetworkAccessService
         }
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 176)]
+    [StructLayout(LayoutKind.Explicit, Size = 256)]
     private struct MibIpInterfaceRow
     {
         [FieldOffset(0)] public ushort Family;

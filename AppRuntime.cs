@@ -27,6 +27,7 @@ public sealed class AppRuntime : IAsyncDisposable
     private readonly List<LogEntry> _rawLogs = new();
     private readonly object _logGate = new();
     private static readonly object TraceGate = new();
+    private static int _traceWriteCount;
 
     private MainWindow? _window;
     private NetworkWatch? _netWatch;
@@ -129,7 +130,7 @@ public sealed class AppRuntime : IAsyncDisposable
 
         Profiles = new ConnectionProfileResolver(Store, Access, Ports);
 
-        var eventDispatcher = new EventDispatcher(() => dispatcher.HasThreadAccess, action => dispatcher.TryEnqueue(() => action()));
+        var eventDispatcher = new EventDispatcher(() => dispatcher.HasThreadAccess, action => dispatcher.TryEnqueue(() => SafeInvoke("EVENT", action)));
         Coordinator = new LoginCoordinator(Store, eventDispatcher, Profiles, Ports, launchedAtStartup, client: _portal);
         Coordinator.StateChanged += OnStateChanged;
         Coordinator.Log += AddLog;
@@ -170,13 +171,13 @@ public sealed class AppRuntime : IAsyncDisposable
             var tag = await ReleaseUpdateCheck.FindUpdateAsync(installed).ConfigureAwait(false);
             if (tag is null) return;
 
-            Dispatcher.TryEnqueue(() =>
+            Dispatcher.TryEnqueue(() => SafeInvoke("UPDATE", () =>
             {
                 if (Exiting) return;
                 NewReleaseTag = tag;
                 AddLog($"发现新版本 {tag}");
                 UpdateAvailable?.Invoke();
-            });
+            }));
         }
         catch (System.Net.Http.HttpRequestException) { }
         catch (OperationCanceledException) { }
@@ -222,8 +223,9 @@ public sealed class AppRuntime : IAsyncDisposable
         try
         {
             Tray = new TrayIcon();
-            Tray.ShowRequested += () => Dispatcher.TryEnqueue(ShowWindow);
-            Tray.CommandInvoked += () => Dispatcher.TryEnqueue(OnTrayCommand);
+            Tray.ShowRequested += () => Dispatcher.TryEnqueue(() => SafeInvoke("TRAY-SHOW", ShowWindow));
+            Tray.CommandInvoked += () => Dispatcher.TryEnqueue(() => SafeInvoke("TRAY-CMD", OnTrayCommand));
+            Tray.Error += ex => AddDiagnostic("TRAY " + ex);
 
             bool ok = Tray.Show(MenuState(), Environment.ProcessPath ?? "");
             AddLog(ok ? "已驻留任务栏托盘" : "托盘图标注册失败（系统未接受）");
@@ -232,6 +234,14 @@ public sealed class AppRuntime : IAsyncDisposable
         {
             AddLog($"托盘图标创建失败：{ex.Message}");
         }
+    }
+
+    public bool EnsureTrayVisible()
+    {
+        if (IsUiTest || _disposed || Exiting) return false;
+        if (Tray is null) AttachTray();
+        else Tray.EnsureVisible(MenuState(), Environment.ProcessPath ?? "");
+        return Tray?.IsVisible == true;
     }
 
     /// <summary>连接状态到托盘图标三态的映射：登录失败/需要验证码显示感叹号，已连接正常，其余未连接。</summary>
@@ -270,19 +280,19 @@ public sealed class AppRuntime : IAsyncDisposable
             case TrayIcon.CmdToggleReconnect:
                 Store.Settings.AutoReconnect = !Store.Settings.AutoReconnect;
                 Store.Save();
-                SettingsChanged?.Invoke();
+                NotifySettingsChanged();
                 RefreshTray();
                 break;
 
             case TrayIcon.CmdToggleTray:
                 Store.Settings.MinimizeToTray = !Store.Settings.MinimizeToTray;
                 Store.Save();
-                SettingsChanged?.Invoke();
+                NotifySettingsChanged();
                 RefreshTray();
                 break;
 
             case TrayIcon.CmdExit:
-                Exit();
+                Exit("tray-menu");
                 break;
         }
     }
@@ -296,8 +306,20 @@ public sealed class AppRuntime : IAsyncDisposable
 
         Store.Settings.AutoStart = StartupManager.IsEnabled();
         Store.Save();
-        SettingsChanged?.Invoke();
+        NotifySettingsChanged();
         RefreshTray();
+    }
+
+    private void NotifySettingsChanged()
+    {
+        try { SettingsChanged?.Invoke(); }
+        catch (Exception ex) { AddDiagnostic("SETTINGS-CHANGED " + ex); }
+    }
+
+    private void SafeInvoke(string tag, Action action)
+    {
+        try { action(); }
+        catch (Exception ex) { AddDiagnostic($"{tag} {ex}"); }
     }
 
     // ────────────────────────── 巡检 ──────────────────────────
@@ -326,10 +348,8 @@ public sealed class AppRuntime : IAsyncDisposable
         // 启动期的临时分配（XAML 解析、字体排版、图标解码）用完就没价值了。
         // 6 秒后先归还一次，25 秒后再收一次尾 —— 以前只等 20 秒，任务管理器里
         // 前 20 秒一直挂着 170MB，看起来像是内存泄漏。
-        _ = Task.Delay(6000).ContinueWith(_ => MemoryOptimizer.Trim(force: true),
-            TaskScheduler.Default);
-        _ = Task.Delay(25000).ContinueWith(_ => MemoryOptimizer.Trim(force: true),
-            TaskScheduler.Default);
+        MemoryOptimizer.TrimInBackground(6000, force: true);
+        MemoryOptimizer.TrimInBackground(25000, force: true);
     }
 
     // ────────────────────────── 锁屏保持 ──────────────────────────
@@ -358,8 +378,8 @@ public sealed class AppRuntime : IAsyncDisposable
             _stayAwake.Start();
 
             _session = new SessionGuard();
-            _session.LockChanged += locked => Dispatcher.TryEnqueue(() => OnSessionLockChanged(locked));
-            _session.Resumed += () => Dispatcher.TryEnqueue(OnSystemResumed);
+            _session.LockChanged += locked => Dispatcher.TryEnqueue(() => SafeInvoke("SESSION-LOCK", () => OnSessionLockChanged(locked)));
+            _session.Resumed += () => Dispatcher.TryEnqueue(() => SafeInvoke("SESSION-RESUME", OnSystemResumed));
             _session.Start();
 
             if (!_session.Available)
@@ -452,9 +472,10 @@ public sealed class AppRuntime : IAsyncDisposable
         // 要验证码就得有人看着：把窗口叫回来（驻留托盘时也算）。
         // 锁屏时叫了也看不见，等解锁时再召回。
         if (state == ConnState.CaptchaRequired && !IsSessionLocked)
-            Dispatcher.TryEnqueue(ShowWindow);
+            Dispatcher.TryEnqueue(() => SafeInvoke("CAPTCHA-SHOW", ShowWindow));
 
-        StateChanged?.Invoke(state, result);
+        try { StateChanged?.Invoke(state, result); }
+        catch (Exception ex) { AddDiagnostic("STATE-CHANGED " + ex); }
     }
 
     public static string LabelOf(ConnState s) => s switch
@@ -513,9 +534,22 @@ public sealed class AppRuntime : IAsyncDisposable
         try
         {
             lock (TraceGate)
-            System.IO.File.AppendAllText(
-                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "snnu_trace.txt"),
-                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {text}\n");
+            {
+                string temp = System.IO.Path.GetTempPath();
+                string tracePath = System.IO.Path.Combine(temp, "snnu_trace.txt");
+                if ((++_traceWriteCount & 0xFF) == 0 && System.IO.File.Exists(tracePath))
+                {
+                    var info = new System.IO.FileInfo(tracePath);
+                    if (info.Length > 2 * 1024 * 1024)
+                    {
+                        string prevPath = System.IO.Path.Combine(temp, "snnu_trace.prev.txt");
+                        System.IO.File.Move(tracePath, prevPath, overwrite: true);
+                    }
+                }
+                System.IO.File.AppendAllText(
+                    tracePath,
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {text}\n");
+            }
         }
         catch { }
     }
@@ -574,10 +608,11 @@ public sealed class AppRuntime : IAsyncDisposable
         if (ReferenceEquals(_window, window)) _window = null;
     }
 
-    public async void Exit()
+    public async void Exit(string reason = "unspecified")
     {
         if (Exiting) return;
-        _window?.PersistToStore();
+        AddDiagnostic($"LIFECYCLE Exit requested reason={reason} pid={Environment.ProcessId}");
+        try { _window?.PersistToStore(); } catch { }
         Exiting = true;
         try
         {
@@ -590,7 +625,7 @@ public sealed class AppRuntime : IAsyncDisposable
         finally
         {
             ShutdownComplete = true;
-            Application.Current.Exit();
+            try { Application.Current.Exit(); } catch { }
         }
     }
 
