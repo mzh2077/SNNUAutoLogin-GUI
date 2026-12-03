@@ -27,6 +27,8 @@ public sealed class AppRuntime : IAsyncDisposable
     private readonly List<LogEntry> _rawLogs = new();
     private readonly object _logGate = new();
     private static readonly object TraceGate = new();
+    private static readonly List<string> TraceBuffer = new(64);
+    private static bool _traceFlushScheduled;
     private static int _traceWriteCount;
 
     private MainWindow? _window;
@@ -345,11 +347,12 @@ public sealed class AppRuntime : IAsyncDisposable
         // 同时在线设备监测：自己一个后台循环，不占巡检的锁
         Guard.Start();
 
-        // 启动期的临时分配（XAML 解析、字体排版、图标解码）用完就没价值了。
-        // 6 秒后先归还一次，25 秒后再收一次尾 —— 以前只等 20 秒，任务管理器里
-        // 前 20 秒一直挂着 170MB，看起来像是内存泄漏。
-        MemoryOptimizer.TrimInBackground(6000, force: true);
-        MemoryOptimizer.TrimInBackground(25000, force: true);
+        // 启动期的临时分配（XAML 解析、字体排版、图标解码）仅在无可见窗口时回收，
+        // 避免交互期间 EmptyWorkingSet 触发页面错误导致窗口卡顿。
+        MemoryOptimizer.TrimInBackground(6000, force: true, emptyWorkingSet: true,
+            shouldTrim: () => _window is null || _window.IsHiddenToTray);
+        MemoryOptimizer.TrimInBackground(25000, force: true, emptyWorkingSet: true,
+            shouldTrim: () => _window is null || _window.IsHiddenToTray);
     }
 
     // ────────────────────────── 锁屏保持 ──────────────────────────
@@ -524,34 +527,80 @@ public sealed class AppRuntime : IAsyncDisposable
     }
 
     /// <summary>
-    /// 把一行运行日志追加到临时目录的 snnu_trace.txt。
-    ///
-    /// 界面上的日志只在内存里，程序一关就没了 —— 出问题时（比如守卫为什么没触发）
-    /// 没有痕迹根本查不了。这里只写日志文案，不含任何凭据内容。
+    /// 把一行运行日志追加到临时目录的 snnu_trace.txt（异步批量落盘，避免在 UI 线程同步写文件卡顿）。
     /// </summary>
     internal static void TraceLine(string text)
     {
         try
         {
+            string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {text}\n";
+            bool schedule = false;
+            bool immediate = false;
             lock (TraceGate)
             {
-                string temp = System.IO.Path.GetTempPath();
-                string tracePath = System.IO.Path.Combine(temp, "snnu_trace.txt");
-                if ((++_traceWriteCount & 0xFF) == 0 && System.IO.File.Exists(tracePath))
+                TraceBuffer.Add(line);
+                if (TraceBuffer.Count >= 64)
                 {
-                    var info = new System.IO.FileInfo(tracePath);
-                    if (info.Length > 2 * 1024 * 1024)
-                    {
-                        string prevPath = System.IO.Path.Combine(temp, "snnu_trace.prev.txt");
-                        System.IO.File.Move(tracePath, prevPath, overwrite: true);
-                    }
+                    immediate = true;
                 }
-                System.IO.File.AppendAllText(
-                    tracePath,
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {text}\n");
+                else if (!_traceFlushScheduled)
+                {
+                    _traceFlushScheduled = true;
+                    schedule = true;
+                }
+            }
+
+            if (immediate)
+            {
+                _ = Task.Run(FlushTrace);
+            }
+            else if (schedule)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(250).ConfigureAwait(false);
+                        FlushTrace();
+                    }
+                    catch { }
+                });
             }
         }
         catch { }
+    }
+
+    internal static void FlushTrace()
+    {
+        try
+        {
+            lock (TraceGate)
+            {
+                _traceFlushScheduled = false;
+                if (TraceBuffer.Count == 0) return;
+
+                string chunk = string.Concat(TraceBuffer);
+                TraceBuffer.Clear();
+                AppendTraceChunkToDisk(chunk);
+            }
+        }
+        catch { }
+    }
+
+    private static void AppendTraceChunkToDisk(string chunk)
+    {
+        string temp = System.IO.Path.GetTempPath();
+        string tracePath = System.IO.Path.Combine(temp, "snnu_trace.txt");
+        if ((++_traceWriteCount & 0x3F) == 0 && System.IO.File.Exists(tracePath))
+        {
+            var info = new System.IO.FileInfo(tracePath);
+            if (info.Length > 2 * 1024 * 1024)
+            {
+                string prevPath = System.IO.Path.Combine(temp, "snnu_trace.prev.txt");
+                System.IO.File.Move(tracePath, prevPath, overwrite: true);
+            }
+        }
+        System.IO.File.AppendAllText(tracePath, chunk);
     }
 
     // ────────────────────────── 旧版 hosts 残留 ──────────────────────────
@@ -625,6 +674,7 @@ public sealed class AppRuntime : IAsyncDisposable
         finally
         {
             ShutdownComplete = true;
+            FlushTrace();
             try { Application.Current.Exit(); } catch { }
         }
     }

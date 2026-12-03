@@ -50,6 +50,7 @@ public partial class App : Application
             var rt = AppRuntime.Current;
             AppRuntime.TraceLine(
                 $"LIFECYCLE ProcessExit pid={Environment.ProcessId} exiting={rt?.Exiting} shutdownComplete={rt?.ShutdownComplete}");
+            AppRuntime.FlushTrace();
         };
     }
 
@@ -99,6 +100,7 @@ public partial class App : Application
             File.AppendAllText(path,
                 $"[{time}] {source}{handledText} pid={Environment.ProcessId} v={ver} os=\"{Environment.OSVersion}\"\n{ex?.ToString() ?? "(null)"}\n\n");
             AppRuntime.TraceLine($"CRASH {source}{handledText}: {ex?.GetType().Name}: {ex?.Message}");
+            AppRuntime.FlushTrace();
         }
         catch { }
     }

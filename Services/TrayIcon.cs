@@ -102,6 +102,7 @@ public sealed class TrayIcon : IDisposable
     // 图标按 状态 × 任务栏主题 组合，句柄加载后缓存，避免每次状态变化都读写磁盘。
     private TrayIconKind _iconKind = TrayIconKind.Disconnected;
     private bool _lightTaskbar = true;
+    private string _lastTip = "";
     private string _assetDir = AppContext.BaseDirectory;
     private readonly Dictionary<string, IntPtr> _iconCache = new();
     private readonly HashSet<IntPtr> _sharedIcons = new();
@@ -182,11 +183,13 @@ public sealed class TrayIcon : IDisposable
             }
 
             _added = ok;
+            _lastTip = ok ? data.szTip : "";
             return _added;
         }
         catch (Exception ex)
         {
             _added = false;
+            _lastTip = "";
             try { Error?.Invoke(ex); } catch { }
             return false;
         }
@@ -198,20 +201,22 @@ public sealed class TrayIcon : IDisposable
         _state.Tip = tip;
         if (!_added || _disposed) return;
 
+        string clipped = Clip(tip, 127);
+        if (string.Equals(clipped, _lastTip, StringComparison.Ordinal)) return;
+
         var data = BuildData();
         data.uFlags = NIF_TIP;
-        data.szTip = Clip(tip, 127);
-        Shell_NotifyIconW(NIM_MODIFY, ref data);
+        data.szTip = clipped;
+        if (Shell_NotifyIconW(NIM_MODIFY, ref data))
+            _lastTip = clipped;
     }
 
     public void UpdateState(TrayMenuState state)
     {
         if (_disposed) return;
         _state = state;
-        bool light = IsLightTaskbar();
-        bool iconChanged = state.IconKind != _iconKind || light != _lightTaskbar;
+        bool iconChanged = state.IconKind != _iconKind;
         _iconKind = state.IconKind;
-        _lightTaskbar = light;
 
         if (!_added)
         {
@@ -446,6 +451,7 @@ public sealed class TrayIcon : IDisposable
 
         try
         {
+            _lastTip = "";
             if (_added)
             {
                 var data = BuildData();

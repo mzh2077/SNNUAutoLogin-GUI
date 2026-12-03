@@ -25,14 +25,19 @@ public static class MemoryOptimizer
     private static int _trimming;
 
     /// <summary>在后台线程延迟归还托管内存并修剪工作集，避免在 WinUI STA UI 线程上阻塞。</summary>
-    public static void TrimInBackground(int delayMs = 0, bool force = false)
+    public static void TrimInBackground(
+        int delayMs = 0,
+        bool force = false,
+        bool emptyWorkingSet = true,
+        Func<bool>? shouldTrim = null)
     {
         _ = Task.Run(async () =>
         {
             try
             {
                 if (delayMs > 0) await Task.Delay(delayMs).ConfigureAwait(false);
-                Trim(force);
+                if (shouldTrim is not null && !shouldTrim()) return;
+                Trim(force, emptyWorkingSet);
             }
             catch
             {
@@ -41,7 +46,7 @@ public static class MemoryOptimizer
     }
 
     /// <summary>归还未引用的托管内存并修剪工作集。最小间隔 15 秒，避免频繁 page fault。</summary>
-    public static void Trim(bool force = false)
+    public static void Trim(bool force = false, bool emptyWorkingSet = true)
     {
         if (Interlocked.CompareExchange(ref _trimming, 1, 0) != 0) return;
 
@@ -53,9 +58,8 @@ public static class MemoryOptimizer
 
             GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-            EmptyWorkingSet(GetCurrentProcess());
+            if (emptyWorkingSet)
+                EmptyWorkingSet(GetCurrentProcess());
         }
         catch
         {

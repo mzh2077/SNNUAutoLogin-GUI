@@ -71,6 +71,7 @@ public static class Diagnostics
 
     private static void AppendRecentLogs(StringBuilder sb)
     {
+        AppRuntime.FlushTrace();
         string temp = Path.GetTempPath();
         AppendLogTail(sb, "最近异常记录 (snnu_crash.txt)", Path.Combine(temp, "snnu_crash.txt"), 30);
         AppendLogTail(sb, "最近运行轨迹 (snnu_trace.txt)", Path.Combine(temp, "snnu_trace.txt"), 30);
