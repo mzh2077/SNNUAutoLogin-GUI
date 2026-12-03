@@ -41,6 +41,8 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<UiLog> Events = new();
     private readonly List<UiLog> _eventSource = new(MaxEvents + 2);
     private readonly Queue<LogEntry> _pendingLogs = new();
+    private readonly Queue<LogEntry> _pendingRawLogs = new();
+    private bool _rawLogLoaded;
     private DispatcherQueueTimer? _logFlush;
     private DispatcherQueueTimer? _uiClock;
 
@@ -55,6 +57,7 @@ public sealed partial class MainWindow : Window
     private bool _displayLayoutQueued;
     private bool _manualConnecting;
     private bool _rawLogRefreshQueued;
+    private bool _titleBarRegionApplied;
     private Operator? _requestedOperator;
     private Task? _deviceRefreshTask;
     private bool _deviceRefreshAgain;
@@ -69,6 +72,8 @@ public sealed partial class MainWindow : Window
     private bool _legacyDismissed;
     private bool _legacyCleaning;
     private bool _hasSystemBackdrop;
+
+    internal bool IsHiddenToTray => _hiddenToTray;
 
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
 
@@ -124,17 +129,11 @@ public sealed partial class MainWindow : Window
         string backdropKind = "none";
         try
         {
-            if (MicaController.IsSupported())
+            if (Environment.OSVersion.Version.Build >= 22000 && MicaController.IsSupported())
             {
                 SystemBackdrop = new MicaBackdrop();
                 _hasSystemBackdrop = true;
                 backdropKind = "mica";
-            }
-            else if (DesktopAcrylicController.IsSupported())
-            {
-                SystemBackdrop = new DesktopAcrylicBackdrop();
-                _hasSystemBackdrop = true;
-                backdropKind = "acrylic";
             }
         }
         catch (Exception ex)
@@ -142,7 +141,7 @@ public sealed partial class MainWindow : Window
             _hasSystemBackdrop = false;
             _rt.AddDiagnostic("BACKDROP-ERR " + ex.Message);
         }
-        _rt.AddDiagnostic($"BACKDROP kind={backdropKind} supported={_hasSystemBackdrop}");
+        _rt.AddDiagnostic($"BACKDROP kind={backdropKind} supported={_hasSystemBackdrop} build={Environment.OSVersion.Version.Build}");
         ApplyBackdropFallbackBackground();
 
         appWindow.Changed += OnAppWindowChanged;
@@ -224,6 +223,7 @@ public sealed partial class MainWindow : Window
             }
             if (!_uiBuilt) return;
             _titleBarInset = double.NaN;
+            _titleBarRegionApplied = false;
             ApplyTitleBarMetrics();
             UpdateTitleBarInset();
             UpdateTitleBarInteractiveRegion();
@@ -357,7 +357,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void UpdateTitleBarInteractiveRegion()
     {
-        if (_appWindow is null) return;
+        if (_appWindow is null || _titleBarRegionApplied) return;
 
         try
         {
@@ -366,6 +366,7 @@ public sealed partial class MainWindow : Window
             InputNonClientPointerSource.GetForWindowId(id)
                 .SetRegionRects(NonClientRegionKind.Passthrough, Array.Empty<RectInt32>());
             _titleBarRegion = "none";
+            _titleBarRegionApplied = true;
         }
         catch (Exception ex)
         {
@@ -412,9 +413,12 @@ public sealed partial class MainWindow : Window
 
     private void ScheduleFitToggles()
     {
-        FitToggleWidths();
-        DispatcherQueue.TryEnqueue(FitToggleWidths);
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, FitToggleWidths);
+        if (FitToggleWidths()) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (FitToggleWidths()) return;
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => FitToggleWidths());
+        });
     }
 
     // ────────────────────────── 设置页输入卡自适应 ──────────────────────────
@@ -643,6 +647,9 @@ public sealed partial class MainWindow : Window
         // These values describe the previous controls, not the new XAML tree.
         _inputsStacked = null;
         _titleBarInset = double.NaN;
+        _titleBarRegionApplied = false;
+        _rawLogLoaded = false;
+        _pendingRawLogs.Clear();
 
         // 生成的 InitializeComponent() 带 _contentLoaded 守卫，第二次调用会直接返回。
         // 想重建整棵树必须先把这个标志复位，否则所有控件字段都会是 null。
@@ -682,10 +689,6 @@ public sealed partial class MainWindow : Window
         // XAML 重建后默认停在首页，把离开前那一页补回来
         ApplyPageVisibility(_page);
 
-        // 开关的轨道宽度要等模板铺开才量得到，先量一次，再补一拍
-        FitToggleWidths();
-        DispatcherQueue.TryEnqueue(FitToggleWidths);
-
         // 首帧把焦点停在根上：否则框架会把焦点丢给第一个可聚焦按钮（「立即连接」），
         // 打开窗口就顶着一圈焦点框，像是被人点过一样。
         try { Root.Focus(FocusState.Programmatic); } catch { }
@@ -713,6 +716,8 @@ public sealed partial class MainWindow : Window
         Events.Clear();
         RawLogs.Clear();
         _pendingLogs.Clear();
+        _pendingRawLogs.Clear();
+        _rawLogLoaded = false;
         _logFlush?.Stop();
         _logFlush = null;
         _uiClock?.Stop();
@@ -812,6 +817,7 @@ public sealed partial class MainWindow : Window
     public void RestoreFromTray()
     {
         _edgeDock?.Reveal();
+        _edgeDock?.SetEnabled(true);
         _hiddenToTray = false;
 
         BuildUi();
@@ -831,6 +837,7 @@ public sealed partial class MainWindow : Window
     {
         if (_rt.Tray?.IsVisible != true) return;
         _edgeDock?.Reveal();
+        _edgeDock?.SetEnabled(false);
 
         _hiddenToTray = true;
         _saveTimer.Stop();
@@ -920,7 +927,10 @@ public sealed partial class MainWindow : Window
         if (_hasSystemBackdrop || !_uiBuilt || Root is null) return;
         try
         {
-            if (Application.Current?.Resources?.TryGetValue("ApplicationPageBackgroundThemeBrush", out var value) == true
+            var resources = Application.Current?.Resources;
+            if (resources is null) return;
+            if ((resources.TryGetValue("SolidBackgroundFillColorBaseBrush", out var value)
+                 || resources.TryGetValue("ApplicationPageBackgroundThemeBrush", out value))
                 && value is Brush brush)
             {
                 Root.Background = brush;
@@ -1020,9 +1030,8 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            // 窗口被激活说明用户可能刚换了网：重新判一次接入方式，规则卡片要跟上
-            _rt.Access.Invalidate();
-            RefreshRulesUi();
+            // 窗口被激活说明用户可能刚换了网：后台刷新接入方式与规则卡片，避免阻塞 UI 线程
+            QueueRulesAccessRefresh(invalidate: true);
 
             // 首帧布局这时才算完，齿轮才量得到实际宽高
             UpdateTitleBarInteractiveRegion();
@@ -1094,6 +1103,7 @@ public sealed partial class MainWindow : Window
         SyncToggleLabels();
 
         RefreshRulesUi();
+        QueueRulesAccessRefresh(invalidate: false);
     }
 
     private void UpdateIntervalDesc()
@@ -1122,10 +1132,11 @@ public sealed partial class MainWindow : Window
     /// 页面级覆盖无效。控件宽度不改的话，轨道会贴在控件左边，右边缘空出一大截。
     /// 这里读模板里轨道（OuterBorder）的实测宽度，把控件夹到刚好等于轨道。
     /// </summary>
-    private void FitToggleWidths()
+    private bool FitToggleWidths()
     {
-        if (!_uiBuilt) return;
+        if (!_uiBuilt) return true;
 
+        bool allFitted = true;
         foreach (var toggle in new[]
                  {
                      AutoStartSwitch, QuickAutoStartSwitch,
@@ -1135,11 +1146,15 @@ public sealed partial class MainWindow : Window
                  })
         {
             if (toggle is null) continue;
+            if (!double.IsNaN(toggle.Width) && toggle.Width > 1) continue;
 
             var track = FindDescendant(toggle, "OuterBorder");
             if (track is { ActualWidth: > 1 })
                 toggle.Width = track.ActualWidth;
+            else
+                allFitted = false;
         }
+        return allFitted;
     }
 
     /// <summary>还没填学号时，主页顶部先给一张登录引导卡；填过就收起来。</summary>
@@ -1196,7 +1211,7 @@ public sealed partial class MainWindow : Window
 
                 SetGuardDetail(status.LastMessage);
 
-                RefreshRulesUi();
+                RefreshRulesUi(onlyIfChanged: true);
             }
             catch (Exception ex)
             {
@@ -1264,14 +1279,53 @@ public sealed partial class MainWindow : Window
     // ────────────────────────── 连接规则 ──────────────────────────
 
     private string? _displayedRuleId;
+    private int _rulesRefreshVersion;
+
+    private void QueueRulesAccessRefresh(bool invalidate = false)
+    {
+        if (!_uiBuilt || _windowClosed || _rt.Exiting) return;
+        bool needSsid = ConnectionRuleSet.NeedsSsid(_rt.Store.Settings.ConnectionRules);
+        if (!invalidate && _rt.Access.IsCacheFresh(needSsid)) return;
+
+        int version = ++_rulesRefreshVersion;
+        var root = Root;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (invalidate) _rt.Access.Invalidate();
+                var info = needSsid ? _rt.Access.GetCurrentWithSsid() : _rt.Access.GetCurrent();
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    try
+                    {
+                        if (_uiBuilt && !_windowClosed && !_rt.Exiting
+                            && ReferenceEquals(root, Root) && version == _rulesRefreshVersion)
+                        {
+                            RefreshRulesUi(onlyIfChanged: true, accessOverride: info);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _rt.AddDiagnostic("RULES-UI " + ex);
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _rt.AddDiagnostic("RULES-ACCESS " + ex);
+            }
+        });
+    }
 
     /// <summary>刷新规则列表与「当前接入 / 生效规则」两行。</summary>
-    private void RefreshRulesUi(bool onlyIfChanged = false)
+    private void RefreshRulesUi(bool onlyIfChanged = false, NetworkAccessInfo? accessOverride = null)
     {
         if (!_uiBuilt) return;
 
         var rules = _rt.Store.Settings.ConnectionRules;
-        var profile = _rt.Profiles.Resolve(out var access);
+        var access = accessOverride ?? _rt.Access.GetCached();
+        var profile = _rt.Profiles.Resolve(access);
         var currentLink = access.Kind switch
         {
             NetworkAccessKind.Wired => "有线",
@@ -1340,6 +1394,7 @@ public sealed partial class MainWindow : Window
 
         _rt.AddLog($"已添加连接规则：{DescribeRule(added.Rule)}");
         RefreshRulesUi();
+        QueueRulesAccessRefresh(invalidate: false);
     }
 
     /// <summary>编辑一条规则。</summary>
@@ -1379,6 +1434,7 @@ public sealed partial class MainWindow : Window
 
         _rt.AddLog($"已修改连接规则：{DescribeRule(edited.Rule)}");
         RefreshRulesUi();
+        QueueRulesAccessRefresh(invalidate: false);
     }
 
     /// <summary>删除一条规则（连带删掉它的密码）。</summary>
@@ -1412,6 +1468,7 @@ public sealed partial class MainWindow : Window
 
         _rt.AddLog($"已删除连接规则：{DescribeRule(target)}");
         RefreshRulesUi();
+        QueueRulesAccessRefresh(invalidate: false);
     }
 
     /// <summary>规则增删改之后统一落盘（不原地修改旧列表，避免后台线程枚举冲突）。</summary>
@@ -2029,21 +2086,49 @@ public sealed partial class MainWindow : Window
 
     private void FillRawLogs()
     {
+        _pendingRawLogs.Clear();
         RawLogs.Clear();
         foreach (var entry in _rt.RawLogSnapshot) RawLogs.Add(entry);
+        _rawLogLoaded = true;
         if (RawLogs.Count > 0 && RawLogExpander.IsExpanded) LogList.ScrollIntoView(RawLogs[^1]);
     }
 
     private void OnRuntimeRawLog(LogEntry entry)
     {
-        if (!_uiBuilt || !RawLogExpander.IsExpanded || _rawLogRefreshQueued) return;
+        if (!_uiBuilt || !RawLogExpander.IsExpanded) return;
+        if (_rawLogLoaded)
+        {
+            _pendingRawLogs.Enqueue(entry);
+            while (_pendingRawLogs.Count > AppRuntime.MaxRawLogLines)
+                _pendingRawLogs.Dequeue();
+        }
+        if (_rawLogRefreshQueued) return;
+
         _rawLogRefreshQueued = true;
         if (!DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             _rawLogRefreshQueued = false;
             try
             {
-                if (_uiBuilt && RawLogExpander.IsExpanded) FillRawLogs();
+                if (!_uiBuilt || !RawLogExpander.IsExpanded)
+                {
+                    _pendingRawLogs.Clear();
+                    return;
+                }
+
+                if (!_rawLogLoaded)
+                {
+                    FillRawLogs();
+                    return;
+                }
+
+                if (_pendingRawLogs.Count == 0) return;
+                while (_pendingRawLogs.Count > 0)
+                    RawLogs.Add(_pendingRawLogs.Dequeue());
+                while (RawLogs.Count > AppRuntime.MaxRawLogLines)
+                    RawLogs.RemoveAt(0);
+                if (RawLogs.Count > 0)
+                    LogList.ScrollIntoView(RawLogs[^1]);
             }
             catch (Exception ex)
             {
@@ -2207,7 +2292,7 @@ public sealed partial class MainWindow : Window
         Fx.SwapText(StateTitle, view.Title, animate);
         Fx.SwapText(StateSubtitle, view.Subtitle, animate, 4f, 200);
 
-        string account = result?.Account ?? _rt.Profiles.Resolve().Account;
+        string account = result?.Account ?? _rt.Profiles.Resolve(_rt.Access.GetCached()).Account;
         AccText.Text = ShortAccount(account);
         CurrentAccountText.Text = state == ConnState.Online ? ShortAccount(account) : "—";
         CurrentOperatorLabel.Text = state is ConnState.Online or ConnState.Connecting or ConnState.CaptchaRequired
@@ -2290,21 +2375,23 @@ public sealed partial class MainWindow : Window
         // 没连接的时候不该显示上一次的时长，那会让人以为现在还连着
         string duration = online ? FormatDuration(_rt.LastResult?.LoginTime) : "";
         bool hasDuration = duration.Length > 0 && duration != "—";
-        DurationText.Text = hasDuration ? duration : "";
-        DurationCell.Visibility = hasDuration ? Visibility.Visible : Visibility.Collapsed;
+        string nextDurationText = hasDuration ? duration : "";
+        var nextDurationVis = hasDuration ? Visibility.Visible : Visibility.Collapsed;
+        if (!string.Equals(DurationText.Text, nextDurationText, StringComparison.Ordinal))
+            DurationText.Text = nextDurationText;
+        if (DurationCell.Visibility != nextDurationVis)
+            DurationCell.Visibility = nextDurationVis;
 
         // 「下次检查」只在已连接时显示，倒计时不显示「马上」
         // 息屏暂停时显示「已暂停」，别拿占位等待的 3600 秒当倒计时
-        if (_rt.ChecksPaused)
-        {
-            CountdownText.Text = "已暂停";
-        }
-        else
-        {
-            int left = Math.Max(1, _rt.SecondsUntilNextCheck);
-            CountdownText.Text = $"{left} 秒后";
-        }
-        CountdownCell.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
+        string nextCountdownText = _rt.ChecksPaused
+            ? "已暂停"
+            : $"{Math.Max(1, _rt.SecondsUntilNextCheck)} 秒后";
+        if (!string.Equals(CountdownText.Text, nextCountdownText, StringComparison.Ordinal))
+            CountdownText.Text = nextCountdownText;
+        var nextCountdownVis = online ? Visibility.Visible : Visibility.Collapsed;
+        if (CountdownCell.Visibility != nextCountdownVis)
+            CountdownCell.Visibility = nextCountdownVis;
     }
 
     private static string FormatDuration(string? loginTime)
@@ -2866,6 +2953,8 @@ public sealed partial class MainWindow : Window
         if (!_uiBuilt) return;
 
         var s = _rt.Store.Settings;
+        bool trayChanged = s.AutoReconnect != AutoReconnectSwitch.IsOn
+            || s.MinimizeToTray != TraySwitch.IsOn;
         s.Account = AccountBox.Text.Trim();
         var operators = new[] { Operator.Campus, Operator.Mobile, Operator.Unicom, Operator.Telecom };
         if (DefaultOperatorBox.SelectedIndex >= 0) s.Operator = operators[DefaultOperatorBox.SelectedIndex];
@@ -2897,20 +2986,21 @@ public sealed partial class MainWindow : Window
         if (!settingsSaved || !passwordSaved)
             _rt.AddLog("账号或密码保存失败，重启后可能丢失，请检查本地配置目录的写入权限");
 
-        if (!_rt.IsUiTest && (AutoStartSwitch.IsOn != s.AutoStart
-            || AutoStartSwitch.IsOn != StartupManager.IsEnabled()))
+        bool autoStartChanged = !_rt.IsUiTest && AutoStartSwitch.IsOn != s.AutoStart;
+        if (autoStartChanged)
             _rt.SetAutoStart(AutoStartSwitch.IsOn);
 
         UpdateAutoPill();
         RefreshDeviceSummary();
         if (_lastState != ConnState.Online)
         {
-            var effective = _rt.Profiles.Resolve();
+            var effective = _rt.Profiles.Resolve(_rt.Access.GetCached());
             AccText.Text = ShortAccount(effective.Account);
             CurrentOperatorText.Text = OperatorName(_rt.Coordinator.ActiveOperator);
         }
         _rt.ApplyLockPolicy();
-        _rt.RefreshTray();
+        if (trayChanged && !autoStartChanged)
+            _rt.RefreshTray();
     }
 
     private void OnClosed(object sender, WindowEventArgs args)

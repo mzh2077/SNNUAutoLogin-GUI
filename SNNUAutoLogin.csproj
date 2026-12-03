@@ -36,7 +36,7 @@
       - 关闭并发 GC：少一条后台 GC 线程和一小块记账内存，暂停时间对这么小的堆可以忽略；
       - 明确工作站 GC：别让 SDK 在某些配置下按服务端 GC 展开更多的堆。
     -->
-    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <TieredCompilationQuickJitForLoops>true</TieredCompilationQuickJitForLoops>
 

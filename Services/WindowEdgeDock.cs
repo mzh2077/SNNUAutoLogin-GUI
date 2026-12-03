@@ -35,6 +35,17 @@ internal sealed class WindowEdgeDock : IDisposable
         if (startTimer) _timer.Start();
     }
 
+    public void SetEnabled(bool enabled)
+    {
+        if (_disposed) return;
+        try
+        {
+            if (enabled) _timer.Start();
+            else _timer.Stop();
+        }
+        catch { }
+    }
+
     private void Tick(DispatcherQueueTimer sender, object args)
     {
         try
@@ -74,6 +85,30 @@ internal sealed class WindowEdgeDock : IDisposable
             }
             ReleaseStrip();
             return;
+        }
+        if (!_hidden)
+        {
+            if (!GetWindowRect(_hwnd, out var quickRect)) return;
+            long quickNow = Environment.TickCount64;
+            if ((GetAsyncKeyState(1) & 0x8000) != 0
+                || quickNow < _revealedUntil
+                || (pointer.X >= quickRect.Left + 16 && pointer.X < quickRect.Right - 16
+                    && pointer.Y >= quickRect.Top + 16 && pointer.Y < quickRect.Bottom - 16))
+            {
+                _outsideSince = 0;
+                return;
+            }
+
+            var quickMon = MonitorFromWindow(_hwnd, 2);
+            var quickInfo = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (!GetMonitorInfoW(quickMon, ref quickInfo)) return;
+            if (quickRect.Left > quickInfo.Screen.Left + 48
+                && quickRect.Right < quickInfo.Screen.Right - 48
+                && quickRect.Top > quickInfo.Screen.Top + 48)
+            {
+                _outsideSince = 0;
+                return;
+            }
         }
         if (_paused()) { Reveal(); return; }
         if (!GetWindowRect(_hwnd, out var raw)) return;

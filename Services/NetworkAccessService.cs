@@ -65,6 +65,29 @@ public sealed class NetworkAccessService : INetworkAccessService
         }
     }
 
+    public NetworkAccessInfo GetCached()
+    {
+        lock (_gate)
+        {
+            return _cached ?? new NetworkAccessInfo
+            {
+                Kind = NetworkAccessKind.Unknown,
+                At = DateTime.MinValue,
+                InterfaceDescription = ""
+            };
+        }
+    }
+
+    public bool IsCacheFresh(bool withSsid)
+    {
+        lock (_gate)
+        {
+            if (_cached is null || DateTime.Now - _cached.At >= CacheTtl) return false;
+            if (!withSsid || _cached.Kind != NetworkAccessKind.Wireless) return true;
+            return _cachedHasSsid && DateTime.Now - _ssidAt < SsidCacheTtl;
+        }
+    }
+
     public NetworkAccessInfo GetCurrent() => Get(withSsid: false);
 
     public NetworkAccessInfo GetCurrentWithSsid() => Get(withSsid: true);
