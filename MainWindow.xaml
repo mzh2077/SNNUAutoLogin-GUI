@@ -2008,5 +2008,15 @@
                 </ScrollViewer>
             </Grid>
         </NavigationView>
+
+        <!--  Windows 10 自定义圆角的外框描边：贴在最顶层防锯齿，不拦截鼠标命中  -->
+        <Border
+            x:Name="WindowCornerFrame"
+            Grid.RowSpan="2"
+            BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            IsHitTestVisible="False"
+            Visibility="Collapsed" />
     </Grid>
 </Window>

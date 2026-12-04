@@ -48,6 +48,7 @@ public sealed partial class MainWindow : Window
 
     private AppWindow? _appWindow;
     private WindowCloseHook? _closeHook;
+    private WindowCornerRounding? _windowRounding;
     private ConnState _lastState = ConnState.Idle;
     private bool _uiReady;
     private bool _uiBuilt;
@@ -183,6 +184,40 @@ public sealed partial class MainWindow : Window
             }
             catch { }
         }
+
+        _windowRounding = new WindowCornerRounding(hwnd);
+        UpdateWindowRounding();
+    }
+
+    private void UpdateWindowRounding()
+    {
+        if (_windowRounding is null || _windowClosed || _rt.Exiting) return;
+
+        int titleBarHeightPx = 32;
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            double scale = Math.Max(96u, GetDpiForWindow(hwnd)) / 96.0;
+            int tbHeight = AppWindowTitleBar.IsCustomizationSupported() && _appWindow is not null
+                ? _appWindow.TitleBar.Height : 0;
+            titleBarHeightPx = tbHeight > 0 ? tbHeight : (int)Math.Round(32 * scale);
+        }
+        catch { }
+
+        _windowRounding.Update(_appWindow, titleBarHeightPx);
+        if (_uiBuilt && Root is not null)
+        {
+            bool rounded = _windowRounding.IsRoundedActive;
+            var nextRadius = rounded ? new CornerRadius(WindowCornerGeometry.LogicalCornerRadius) : new CornerRadius(0);
+            if (Root.CornerRadius != nextRadius)
+                Root.CornerRadius = nextRadius;
+            if (WindowCornerFrame is not null)
+            {
+                var nextVis = rounded ? Visibility.Visible : Visibility.Collapsed;
+                if (WindowCornerFrame.Visibility != nextVis)
+                    WindowCornerFrame.Visibility = nextVis;
+            }
+        }
     }
 
     private void QueueDisplayLayoutRefresh()
@@ -228,6 +263,7 @@ public sealed partial class MainWindow : Window
             UpdateTitleBarInset();
             UpdateTitleBarInteractiveRegion();
             UpdateSettingsInputLayout();
+            UpdateWindowRounding();
         }
         catch (Exception ex) { _rt.AddLog("显示布局更新失败：" + ex.Message); }
     }
@@ -596,6 +632,8 @@ public sealed partial class MainWindow : Window
                     if (_uiBuilt && !_windowClosed && !_rt.Exiting) UpdateTitleBarInteractiveRegion();
                 });
             }
+            if (args.DidSizeChange || args.DidPresenterChange)
+                UpdateWindowRounding();
 
             if (!args.DidPresenterChange) return;
             if (sender.Presenter is not OverlappedPresenter presenter) return;
@@ -678,6 +716,7 @@ public sealed partial class MainWindow : Window
 
         ApplyThemeColors();
         ApplyBackdropFallbackBackground();
+        UpdateWindowRounding();
         ApplyState(_rt.State, _rt.LastResult, animate: false);
 
         // 重建窗口时验证码可能已经在了（从托盘召回的情形）
@@ -825,6 +864,7 @@ public sealed partial class MainWindow : Window
         try { _appWindow?.Show(); } catch { }
         Activate();
         RefreshDisplayLayout();
+        UpdateWindowRounding();
 
         try { SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)); } catch { }
 
@@ -3035,6 +3075,7 @@ public sealed partial class MainWindow : Window
 
         try { _closeHook?.Dispose(); } catch { }
         _closeHook = null;
+        _windowRounding = null;
 
         _rt.OnWindowTornDown(this);
     }
