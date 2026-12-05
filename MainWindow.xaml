@@ -1205,7 +1205,7 @@
                                             <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE945;" />
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock Style="{StaticResource RowTitleStyle}" Text="锁屏时保持在线" />
-                                                <TextBlock Style="{StaticResource RowDescStyle}" Text="锁屏后阻止系统睡眠" />
+                                                <TextBlock Style="{StaticResource RowDescStyle}" Text="开启后阻止系统睡眠，关闭后息屏即暂停检测" />
                                             </StackPanel>
                                             <StackPanel
                                                 Grid.Column="2"
