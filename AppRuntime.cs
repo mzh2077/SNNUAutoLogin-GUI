@@ -35,6 +35,8 @@ public sealed class AppRuntime : IAsyncDisposable
     private NetworkWatch? _netWatch;
     private SessionGuard? _session;
     private readonly StayAwake _stayAwake = new();
+    private volatile bool _suspended;
+    private long _suspendToken;
     private bool _disposed;
 
     public static AppRuntime? Current { get; private set; }
@@ -382,6 +384,8 @@ public sealed class AppRuntime : IAsyncDisposable
 
             _session = new SessionGuard();
             _session.LockChanged += locked => Dispatcher.TryEnqueue(() => SafeInvoke("SESSION-LOCK", () => OnSessionLockChanged(locked)));
+            _session.DisplayChanged += off => Dispatcher.TryEnqueue(() => SafeInvoke("SESSION-DISPLAY", () => OnDisplayChanged(off)));
+            _session.Suspended += () => Dispatcher.TryEnqueue(() => SafeInvoke("SESSION-SUSPEND", OnSystemSuspended));
             _session.Resumed += () => Dispatcher.TryEnqueue(() => SafeInvoke("SESSION-RESUME", OnSystemResumed));
             _session.Start();
 
@@ -398,20 +402,26 @@ public sealed class AppRuntime : IAsyncDisposable
         }
     }
 
-    /// <summary>按「设置开关 + 当前锁屏状态」决定是否让系统保持运行、是否暂停周期巡检。</summary>
+    /// <summary>按「设置开关 + 当前是否离开」决定是否让系统保持运行、是否暂停周期巡检。</summary>
     public void ApplyLockPolicy()
     {
         if (_disposed) return;
 
         bool keep = Store.Settings.KeepAliveOnLock;
         bool locked = IsSessionLocked;
+        bool displayOff = _session?.IsDisplayOff == true;
+
+        // 「人不在」有三种表现：锁屏、息屏、系统已进入待机。
+        // 以前只看锁屏，合盖后 Windows 可能几十秒都不发 WTS 锁屏，甚至根本不发，
+        // 巡检就一直在待机里敲门户（每次 8 秒超时），S0 待机被反复打断，风扇跟着转。
+        bool away = locked || displayOff || _suspended;
+
         _stayAwake.Set(keep && locked);
 
-        // 关掉「锁屏保持」又锁上屏时，把周期巡检和守卫评估一起停掉：
-        // 这两条每 15 / 60 秒就要发一次网络请求，S0 待机会被反复打断，合盖后风扇就一阵一阵响。
-        // 网络变化、系统唤醒仍会触发单轮检测，不影响掉线后重连。
+        // 关掉「锁屏保持」时，人不在就不发任何主动网络请求。网络变化、系统唤醒仍会触发单轮检测，
+        // 不影响回来之后的重连。
         bool wasPaused = Coordinator.PeriodicPaused;
-        bool pause = locked && !keep;
+        bool pause = away && !keep;
         Coordinator.PeriodicPaused = pause;
         Guard.PeriodicPaused = pause;
 
@@ -448,10 +458,49 @@ public sealed class AppRuntime : IAsyncDisposable
         if (!paused) Coordinator.RequestImmediateCheck();
     }
 
+    private void OnDisplayChanged(bool off)
+    {
+        bool before = Coordinator.PeriodicPaused;
+        ApplyLockPolicy();
+        bool after = Coordinator.PeriodicPaused;
+
+        if (before == after) return;
+
+        AddLog(after
+            ? "屏幕已关闭：暂停周期巡检，亮屏后恢复"
+            : "屏幕已点亮：恢复周期巡检");
+    }
+
+    private void OnSystemSuspended()
+    {
+        _suspended = true;
+        long token = System.Threading.Interlocked.Increment(ref _suspendToken);
+        ApplyLockPolicy();
+        AddLog("系统即将进入待机：暂停周期巡检");
+
+        // 保险：个别时候系统否决了这次待机，不会补发恢复通知，标志位会一直挂着。
+        _ = Task.Delay(TimeSpan.FromSeconds(90)).ContinueWith(_ =>
+        {
+            if (System.Threading.Interlocked.Read(ref _suspendToken) != token) return;
+
+            Dispatcher.TryEnqueue(() =>
+            {
+                if (!_suspended) return;
+                _suspended = false;
+                ApplyLockPolicy();
+                AddLog("待机未真正进入，已恢复周期巡检");
+            });
+        }, TaskScheduler.Default);
+    }
+
     private void OnSystemResumed()
     {
+        _suspended = false;
+        System.Threading.Interlocked.Increment(ref _suspendToken);
+
         // 睡眠会丢掉执行状态请求，醒来先重新申领，再立刻补一次认证
         _stayAwake.Reassert();
+        ApplyLockPolicy();
         AddLog("系统从睡眠恢复，重新检测认证状态");
         Access.Invalidate();
         Ports.Invalidate();
@@ -462,6 +511,17 @@ public sealed class AppRuntime : IAsyncDisposable
 
     /// <summary>开发自检：模拟一次锁屏 / 解锁，走真实事件的同一处理路径。</summary>
     internal void SimulateSessionLock(bool locked) => _session?.SimulateLock(locked);
+
+    /// <summary>开发自检：模拟息屏 / 亮屏。</summary>
+    internal void SimulateDisplayOff(bool off) => _session?.SimulateDisplay(off);
+
+    /// <summary>当前显示器是否已关闭。</summary>
+    public bool DisplayIsOff => _session?.IsDisplayOff == true;
+
+    /// <summary>开发自检用：会话监听的内部状态。</summary>
+    internal string SessionDebug => _session is { } s
+        ? $"hwnd=0x{s.Handle.ToInt64():X} avail={s.Available} display={s.DisplayNotifyRegistered} locked={s.IsLocked} off={s.IsDisplayOff}"
+        : "null";
 
     private void OnStateChanged(ConnState state, LoginResult? result)
     {
