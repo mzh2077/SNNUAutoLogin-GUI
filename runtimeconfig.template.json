@@ -1,6 +1,6 @@
 {
   "configProperties": {
-    "System.GC.ConserveMemory": 7,
+    "System.GC.ConserveMemory": 5,
     "System.GC.RetainVM": false,
     "System.Runtime.TieredPGO": true
   }
