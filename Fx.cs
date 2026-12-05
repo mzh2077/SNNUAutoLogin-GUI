@@ -57,21 +57,25 @@ public static class Fx
     {
         if (el is null) return;
 
-        EnableTranslate(el);
-        var v = V(el);
-        if (v is not null)
+        try
         {
-            var c = v.Compositor;
-            var ease = c.CreateCubicBezierEasingFunction(Decelerate1, Decelerate2);
+            EnableTranslate(el);
+            var v = V(el);
+            if (v is not null)
+            {
+                var c = v.Compositor;
+                var ease = c.CreateCubicBezierEasingFunction(Decelerate1, Decelerate2);
 
-            var t = c.CreateVector3KeyFrameAnimation();
-            t.InsertKeyFrame(0f, new Vector3(0f, dy, 0f));
-            t.InsertKeyFrame(1f, Vector3.Zero, ease);
-            t.Duration = TimeSpan.FromMilliseconds(durMs);
-            t.DelayTime = TimeSpan.FromMilliseconds(delayMs);
-            v.StartAnimation("Translation", t);
-            t.Dispose();
+                var t = c.CreateVector3KeyFrameAnimation();
+                t.InsertKeyFrame(0f, new Vector3(0f, dy, 0f));
+                t.InsertKeyFrame(1f, Vector3.Zero, ease);
+                t.Duration = TimeSpan.FromMilliseconds(durMs);
+                t.DelayTime = TimeSpan.FromMilliseconds(delayMs);
+                v.StartAnimation("Translation", t);
+                t.Dispose();
+            }
         }
+        catch { }
 
         FadeTo(el, 1f, durMs, delayMs);
     }
@@ -82,36 +86,47 @@ public static class Fx
     {
         if (el is null) return;
 
-        float from = (float)el.Opacity;
-        int token = NextToken(el);
-
-        // 若有延迟启动（delayMs > 0），不能提前把基准 Opacity 设为 to，
-        // 否则在 0..BeginTime 期间控件会先闪现成不透明再突然跳回 from。
-        if (delayMs <= 0) el.Opacity = to;
-
-        var anim = new DoubleAnimation
+        try
         {
-            From = from,
-            To = to,
-            Duration = new Duration(TimeSpan.FromMilliseconds(durMs)),
-            BeginTime = TimeSpan.FromMilliseconds(delayMs),
-            EasingFunction = new CubicEase { EasingMode = mode }
-        };
+            float from = (float)el.Opacity;
+            int token = NextToken(el);
 
-        Storyboard.SetTarget(anim, el);
-        Storyboard.SetTargetProperty(anim, "Opacity");
+            // 若有延迟启动（delayMs > 0），不能提前把基准 Opacity 设为 to，
+            // 否则在 0..BeginTime 期间控件会先闪现成不透明再突然跳回 from。
+            if (delayMs <= 0) el.Opacity = to;
 
-        var sb = new Storyboard();
-        sb.Children.Add(anim);
-        if (delayMs > 0)
-        {
-            sb.Completed += (_, _) =>
+            var anim = new DoubleAnimation
             {
-                if (Tokens.GetOrCreateValue(el).Value != token) return;
-                el.Opacity = to;
+                From = from,
+                To = to,
+                Duration = new Duration(TimeSpan.FromMilliseconds(durMs)),
+                BeginTime = TimeSpan.FromMilliseconds(delayMs),
+                EasingFunction = new CubicEase { EasingMode = mode }
             };
+
+            Storyboard.SetTarget(anim, el);
+            Storyboard.SetTargetProperty(anim, "Opacity");
+
+            var sb = new Storyboard();
+            sb.Children.Add(anim);
+            if (delayMs > 0)
+            {
+                sb.Completed += (_, _) =>
+                {
+                    try
+                    {
+                        if (!el.IsLoaded || Tokens.GetOrCreateValue(el).Value != token) return;
+                        el.Opacity = to;
+                    }
+                    catch { }
+                };
+            }
+            sb.Begin();
         }
-        sb.Begin();
+        catch
+        {
+            try { el.Opacity = to; } catch { }
+        }
     }
 
     public static void FadeIn(FrameworkElement el, int durMs = NormalMs, int delayMs = 0) =>
@@ -125,45 +140,75 @@ public static class Fx
     {
         if (el is null) return;
 
-        _ = NextToken(el);        // 作废还在排队的那次收起，避免刚展开就被折叠
+        try
+        {
+            _ = NextToken(el);        // 作废还在排队的那次收起，避免刚展开就被折叠
 
-        bool wasVisible = el.Visibility == Visibility.Visible;
-        el.Visibility = Visibility.Visible;
+            bool wasVisible = el.Visibility == Visibility.Visible;
+            el.Visibility = Visibility.Visible;
 
-        // 从"刚收起"回来时 Opacity 已被复位成 1，这里要显式归零，否则只有位移没有淡入
-        if (!wasVisible) el.Opacity = 0;
+            // 从"刚收起"回来时 Opacity 已被复位成 1，这里要显式归零，否则只有位移没有淡入
+            if (!wasVisible) el.Opacity = 0;
 
-        FallIn(el, 0, dy, durMs);
+            FallIn(el, 0, dy, durMs);
+        }
+        catch
+        {
+            try
+            {
+                el.Visibility = Visibility.Visible;
+                el.Opacity = 1;
+            }
+            catch { }
+        }
     }
 
     /// <summary>收起：淡出后再真正隐藏，避免高度瞬间塌陷。</summary>
     public static void Conceal(FrameworkElement el, int durMs = FastMs)
     {
-        if (el is null || el.Visibility != Visibility.Visible) return;
+        if (el is null) return;
 
-        int token = NextToken(el);
-
-        var anim = new DoubleAnimation
+        try
         {
-            From = el.Opacity,
-            To = 0,
-            Duration = new Duration(TimeSpan.FromMilliseconds(durMs)),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-        };
+            if (el.Visibility != Visibility.Visible) return;
 
-        Storyboard.SetTarget(anim, el);
-        Storyboard.SetTargetProperty(anim, "Opacity");
+            int token = NextToken(el);
 
-        var sb = new Storyboard();
-        sb.Children.Add(anim);
-        sb.Completed += (_, _) =>
+            var anim = new DoubleAnimation
+            {
+                From = el.Opacity,
+                To = 0,
+                Duration = new Duration(TimeSpan.FromMilliseconds(durMs)),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            };
+
+            Storyboard.SetTarget(anim, el);
+            Storyboard.SetTargetProperty(anim, "Opacity");
+
+            var sb = new Storyboard();
+            sb.Children.Add(anim);
+            sb.Completed += (_, _) =>
+            {
+                try
+                {
+                    if (!el.IsLoaded || Tokens.GetOrCreateValue(el).Value != token) return;
+
+                    el.Opacity = 1;
+                    el.Visibility = Visibility.Collapsed;
+                }
+                catch { }
+            };
+            sb.Begin();
+        }
+        catch
         {
-            if (Tokens.GetOrCreateValue(el).Value != token) return;
-
-            el.Opacity = 1;
-            el.Visibility = Visibility.Collapsed;
-        };
-        sb.Begin();
+            try
+            {
+                el.Opacity = 1;
+                el.Visibility = Visibility.Collapsed;
+            }
+            catch { }
+        }
     }
 
     // ────────────────────────── 文字与图标 ──────────────────────────
@@ -175,38 +220,55 @@ public static class Fx
     public static void SwapText(TextBlock tb, string text, bool animate = true, float dy = 5f, int durMs = 220)
     {
         if (tb is null) return;
-        if (string.Equals(tb.Text, text, StringComparison.Ordinal)) return;
 
-        if (!animate || !tb.IsLoaded || string.IsNullOrEmpty(tb.Text))
+        try
         {
-            tb.Text = text;
-            if (animate) FallIn(tb, 0, dy, durMs);
-            return;
+            if (string.Equals(tb.Text, text, StringComparison.Ordinal)) return;
+
+            if (!animate || !tb.IsLoaded || string.IsNullOrEmpty(tb.Text))
+            {
+                tb.Text = text;
+                if (animate) FallIn(tb, 0, dy, durMs);
+                return;
+            }
+
+            int token = NextToken(tb);
+
+            var anim = new DoubleAnimation
+            {
+                From = 1,
+                To = 0,
+                Duration = new Duration(TimeSpan.FromMilliseconds(80)),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            };
+
+            Storyboard.SetTarget(anim, tb);
+            Storyboard.SetTargetProperty(anim, "Opacity");
+
+            var sb = new Storyboard();
+            sb.Children.Add(anim);
+            sb.Completed += (_, _) =>
+            {
+                try
+                {
+                    if (!tb.IsLoaded || Tokens.GetOrCreateValue(tb).Value != token) return;
+
+                    tb.Text = text;
+                    FallIn(tb, 0, dy, durMs);
+                }
+                catch { }
+            };
+            sb.Begin();
         }
-
-        int token = NextToken(tb);
-
-        var anim = new DoubleAnimation
+        catch
         {
-            From = 1,
-            To = 0,
-            Duration = new Duration(TimeSpan.FromMilliseconds(80)),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-        };
-
-        Storyboard.SetTarget(anim, tb);
-        Storyboard.SetTargetProperty(anim, "Opacity");
-
-        var sb = new Storyboard();
-        sb.Children.Add(anim);
-        sb.Completed += (_, _) =>
-        {
-            if (Tokens.GetOrCreateValue(tb).Value != token) return;
-
-            tb.Text = text;
-            FallIn(tb, 0, dy, durMs);
-        };
-        sb.Begin();
+            try
+            {
+                tb.Text = text;
+                tb.Opacity = 1;
+            }
+            catch { }
+        }
     }
 
     /// <summary>图标弹一下：0.86 → 1，带轻微过冲。用于状态图标切换。</summary>
@@ -214,20 +276,24 @@ public static class Fx
     {
         if (el is null) return;
 
-        var v = V(el);
-        if (v is null) return;
+        try
+        {
+            var v = V(el);
+            if (v is null) return;
 
-        var c = v.Compositor;
-        var ease = c.CreateCubicBezierEasingFunction(Overshoot1, Overshoot2);
+            var c = v.Compositor;
+            var ease = c.CreateCubicBezierEasingFunction(Overshoot1, Overshoot2);
 
-        v.CenterPoint = new Vector3(el.ActualSize.X / 2f, el.ActualSize.Y / 2f, 0f);
+            v.CenterPoint = new Vector3(el.ActualSize.X / 2f, el.ActualSize.Y / 2f, 0f);
 
-        var a = c.CreateVector3KeyFrameAnimation();
-        a.InsertKeyFrame(0f, new Vector3(from, from, 1f));
-        a.InsertKeyFrame(1f, Vector3.One, ease);
-        a.Duration = TimeSpan.FromMilliseconds(durMs);
-        v.StartAnimation("Scale", a);
-        a.Dispose();
+            var a = c.CreateVector3KeyFrameAnimation();
+            a.InsertKeyFrame(0f, new Vector3(from, from, 1f));
+            a.InsertKeyFrame(1f, Vector3.One, ease);
+            a.Duration = TimeSpan.FromMilliseconds(durMs);
+            v.StartAnimation("Scale", a);
+            a.Dispose();
+        }
+        catch { }
     }
 
     // ────────────────────────── 按下反馈 ──────────────────────────
@@ -238,33 +304,51 @@ public static class Fx
     /// </summary>
     public static void PressFeedback(FrameworkElement el, float press = 0.975f)
     {
-        var v = V(el);
-        if (v is null) return;
+        if (el is null) return;
 
-        var c = v.Compositor;
-        v.CenterPoint = new Vector3(el.ActualSize.X / 2f, el.ActualSize.Y / 2f, 0f);
-
-        el.SizeChanged += (_, e) =>
-            v.CenterPoint = new Vector3((float)e.NewSize.Width / 2f, (float)e.NewSize.Height / 2f, 0f);
-
-        var ease = c.CreateCubicBezierEasingFunction(Decelerate1, Decelerate2);
-
-        void Animate(bool down)
+        try
         {
-            var a = c.CreateVector3KeyFrameAnimation();
-            a.InsertKeyFrame(1f, new Vector3(down ? press : 1f, down ? press : 1f, 1f), ease);
-            a.Duration = TimeSpan.FromMilliseconds(down ? 90 : 200);
-            v.StartAnimation("Scale", a);
-            a.Dispose();
-        }
+            var v = V(el);
+            if (v is null) return;
 
-        el.AddHandler(UIElement.PointerPressedEvent,
-            new PointerEventHandler((_, _) => Animate(true)), true);
-        el.AddHandler(UIElement.PointerReleasedEvent,
-            new PointerEventHandler((_, _) => Animate(false)), true);
-        el.AddHandler(UIElement.PointerCanceledEvent,
-            new PointerEventHandler((_, _) => Animate(false)), true);
-        el.AddHandler(UIElement.PointerCaptureLostEvent,
-            new PointerEventHandler((_, _) => Animate(false)), true);
+            var c = v.Compositor;
+            v.CenterPoint = new Vector3(el.ActualSize.X / 2f, el.ActualSize.Y / 2f, 0f);
+
+            el.SizeChanged += (_, e) =>
+            {
+                try
+                {
+                    if (!el.IsLoaded) return;
+                    v.CenterPoint = new Vector3((float)e.NewSize.Width / 2f, (float)e.NewSize.Height / 2f, 0f);
+                }
+                catch { }
+            };
+
+            var ease = c.CreateCubicBezierEasingFunction(Decelerate1, Decelerate2);
+
+            void Animate(bool down)
+            {
+                try
+                {
+                    if (!el.IsLoaded) return;
+                    var a = c.CreateVector3KeyFrameAnimation();
+                    a.InsertKeyFrame(1f, new Vector3(down ? press : 1f, down ? press : 1f, 1f), ease);
+                    a.Duration = TimeSpan.FromMilliseconds(down ? 90 : 200);
+                    v.StartAnimation("Scale", a);
+                    a.Dispose();
+                }
+                catch { }
+            }
+
+            el.AddHandler(UIElement.PointerPressedEvent,
+                new PointerEventHandler((_, _) => Animate(true)), true);
+            el.AddHandler(UIElement.PointerReleasedEvent,
+                new PointerEventHandler((_, _) => Animate(false)), true);
+            el.AddHandler(UIElement.PointerCanceledEvent,
+                new PointerEventHandler((_, _) => Animate(false)), true);
+            el.AddHandler(UIElement.PointerCaptureLostEvent,
+                new PointerEventHandler((_, _) => Animate(false)), true);
+        }
+        catch { }
     }
 }
