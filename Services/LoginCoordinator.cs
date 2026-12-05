@@ -223,22 +223,29 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private async Task RunAsync(CancellationToken ct)
     {
         bool first = true;
-        bool woken = true;
 
         while (!ct.IsCancellationRequested)
         {
             TimeSpan delay;
             try
             {
-                if (!_periodicPaused || woken)
+                if (_periodicPaused)
+                {
+                    // 暂停期间一律不发请求 —— 连「被网络变化叫醒」的那一轮也跳过。
+                    // 待机时网卡抖一下、宿舍 AP 掉一下都会触发 RequestImmediateCheck，
+                    // 真去敲门户就是一次 8 秒超时，正好把 S0 待机拽起来，风扇跟着转。
+                    delay = TimeSpan.FromSeconds(PausedDelaySeconds);
+                    CurrentDelaySeconds = PausedDelaySeconds;
+                }
+                else
                 {
                     var (ok, portalDown) = await TickAsync(ct).ConfigureAwait(false);
                     _portalDown = portalDown;
                     _failures = ok ? 0 : _failures + 1;
-                }
 
-                delay = NextDelay(first);
-                first = false;
+                    delay = NextDelay(first);
+                    first = false;
+                }
             }
             catch (OperationCanceledException)
             {
@@ -250,9 +257,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 delay = TimeSpan.FromSeconds(15);
             }
 
-            var (shouldContinue, wasWoken) = await SleepAsync(delay, ct).ConfigureAwait(false);
-            if (!shouldContinue) return;
-            woken = wasWoken;
+            if (!(await SleepAsync(delay, ct).ConfigureAwait(false)).Continue) return;
         }
     }
 
