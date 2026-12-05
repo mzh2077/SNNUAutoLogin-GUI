@@ -252,6 +252,11 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     /// </summary>
     public Task EvaluateAsync()
     {
+        // 暂停期间连「网络变化触发的即时评估」也一起挡住。
+        // 待机里网卡状态本来就会反复抖动，不挡的话每醒一次就补一轮请求，等于没停。
+        // 恢复时 ApplyLockPolicy 会主动 NotifyNetworkChanged，不会漏一次。
+        if (_periodicPaused) return Task.CompletedTask;
+
         lock (_evaluationGate)
         {
             if (_disposed) return Task.CompletedTask;
