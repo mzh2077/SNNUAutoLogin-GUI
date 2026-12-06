@@ -32,7 +32,8 @@ foreach ($theme in @('light', 'dark')) {
         'PASS display changes, reduced work area and rebuilt view layout',
         'PASS native close defers view teardown after display changes',
         'PASS expanded online devices, reload after reconnect and current operator',
-        'PASS raw diagnostics retain more than 40 entries, duplicates, milliseconds and stack traces')) {
+        'PASS raw diagnostics retain more than 40 entries, duplicates, milliseconds and stack traces',
+        'PASS empty expanders hide chevron and ignore expand when disabled')) {
         if (!(Select-String -LiteralPath $report -SimpleMatch $check)) { throw "$theme missing regression check: $check" }
     }
     Get-Content -LiteralPath $report | Write-Host
