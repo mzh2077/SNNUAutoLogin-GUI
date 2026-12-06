@@ -375,6 +375,74 @@ try
     offSpec[307] = (byte)'t';
     var (fallback, fallbackOk) = NetworkAccessService.ParseSsid(offSpec);
     Check(fallbackOk && fallback == "test", "非规范偏移时兜底扫描能解出 SSID");
+
+    // ══════════════ 连接规则复制粘贴同步 ══════════════
+    Console.WriteLine("\n连接规则同步");
+
+    var syncSource = new List<ConnectionRule>
+    {
+        new() { Id = "r-wired", MatchType = ConnectionMatchType.Wired, Account = "20240001", Operator = Operator.Campus, Enabled = true },
+        new() { Id = "r-ssid", MatchType = ConnectionMatchType.WirelessSsid, Ssid = "SNNU-Dorm", Account = "20240002", Operator = Operator.Mobile, Enabled = false }
+    };
+    var syncPasswords = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["r-wired"] = "pwd-wired",
+        ["r-ssid"] = "pwd-ssid"
+    };
+
+    string exportedWithPwd = ConnectionRuleSync.Export(syncSource, k => syncPasswords.GetValueOrDefault(k, ""), includePasswords: true);
+    Check(exportedWithPwd.StartsWith(ConnectionRuleSync.Prefix, StringComparison.Ordinal), "导出的规则文本带版本前缀");
+
+    string wrappedWithWhitespace = exportedWithPwd[..24] + "\r\n  " + exportedWithPwd[24..] + "  \n";
+    var parsedWithPwd = ConnectionRuleSync.Parse(wrappedWithWhitespace);
+    Check(parsedWithPwd.Success && parsedWithPwd.Entries.Count == 2
+        && parsedWithPwd.Entries[0].Rule.MatchType == ConnectionMatchType.Wired
+        && parsedWithPwd.Entries[0].Password == "pwd-wired"
+        && parsedWithPwd.Entries[1].Rule.Ssid == "SNNU-Dorm"
+        && parsedWithPwd.Entries[1].Rule.Enabled == false
+        && parsedWithPwd.Entries[1].Password == "pwd-ssid",
+        "带换行和空格的规则文本往返解析保留全部字段与密码");
+
+    string exportedNoPwd = ConnectionRuleSync.Export(syncSource, k => syncPasswords.GetValueOrDefault(k, ""), includePasswords: false);
+    var parsedNoPwd = ConnectionRuleSync.Parse(exportedNoPwd);
+    Check(parsedNoPwd.Success && parsedNoPwd.Entries.All(e => e.Password is null), "不含密码导出时不会泄露密码");
+
+    var parsedRawJson = ConnectionRuleSync.Parse("{\"version\":1,\"rules\":[{\"matchType\":\"WirelessAny\",\"account\":\"20240003\",\"operator\":\"Telecom\"}]}");
+    Check(parsedRawJson.Success && parsedRawJson.Entries.Count == 1
+        && parsedRawJson.Entries[0].Rule.MatchType == ConnectionMatchType.WirelessAny
+        && parsedRawJson.Entries[0].Rule.Operator == Operator.Telecom
+        && parsedRawJson.Entries[0].Rule.Enabled,
+        "支持直接粘贴原始 JSON 并默认启用");
+
+    Check(!ConnectionRuleSync.Parse("BAD-PREFIX:abc").Success, "非法前缀被拒绝");
+    Check(!ConnectionRuleSync.Parse(ConnectionRuleSync.Prefix + "!!!invalid-base64!!!").Success, "损坏 Base64 被拒绝");
+    Check(!ConnectionRuleSync.Parse("{\"version\":99,\"rules\":[]}").Success, "不支持的规则版本被拒绝");
+    Check(!ConnectionRuleSync.Parse("{\"version\":1,\"rules\":[]}").Success, "空规则列表被拒绝");
+
+    var localExisting = new List<ConnectionRule>
+    {
+        new() { Id = "local-wired", MatchType = ConnectionMatchType.Wired, Account = "old-acc", Operator = Operator.Unicom, Enabled = true, PasswordRef = "ref-wired" },
+        new() { Id = "local-any", MatchType = ConnectionMatchType.WirelessAny, Account = "keep-me", Operator = Operator.Mobile, Enabled = true }
+    };
+
+    var mergeNoPwd = ConnectionRuleSync.Merge(localExisting, parsedNoPwd.Entries, RuleSyncMode.Merge);
+    Check(mergeNoPwd.AddedCount == 1 && mergeNoPwd.UpdatedCount == 1 && mergeNoPwd.Rules.Count == 3, "合并模式更新命中规则、保留其余本机规则并新增缺失规则");
+    var mergedWired = mergeNoPwd.Rules.Single(r => r.MatchType == ConnectionMatchType.Wired);
+    Check(mergedWired.Id == "local-wired" && mergedWired.CredentialKey == "ref-wired"
+        && mergedWired.Account == "20240001" && mergedWired.Operator == Operator.Campus
+        && mergeNoPwd.PasswordsToSave.Count == 0,
+        "无密码同步合并时保留本机原规则 ID 与原密码索引");
+
+    var mergeWithPwd = ConnectionRuleSync.Merge(localExisting, parsedWithPwd.Entries, RuleSyncMode.Merge);
+    Check(mergeWithPwd.PasswordsToSave.TryGetValue("ref-wired", out var savedRefPwd) && savedRefPwd == "pwd-wired"
+        && mergeWithPwd.PasswordsToSave.Count == 2,
+        "含密码同步合并时把新密码写入原凭据键");
+
+    var replaceRes = ConnectionRuleSync.Merge(localExisting, parsedWithPwd.Entries, RuleSyncMode.Replace);
+    Check(replaceRes.Rules.Count == 2 && replaceRes.AddedCount == 2
+        && replaceRes.CredentialKeysToDelete.Contains("ref-wired")
+        && replaceRes.CredentialKeysToDelete.Contains("local-any"),
+        "覆盖模式替换所有规则并返回待清理旧凭据键");
 }
 finally
 {
