@@ -1315,6 +1315,8 @@
 
                                 <Expander
                                     x:Name="ReauthExpander"
+                                    Expanding="OnReauthExpanderExpanding"
+                                    Loaded="OnConditionalExpanderLoaded"
                                     Style="{StaticResource SettingsExpanderStyle}">
                                     <Expander.Header>
                                         <Grid ColumnSpacing="12" Padding="4,8,4,8">
@@ -1397,6 +1399,8 @@
 
                                 <Expander
                                     x:Name="DeviceGuardCard"
+                                    Expanding="OnDeviceGuardExpanderExpanding"
+                                    Loaded="OnConditionalExpanderLoaded"
                                     Style="{StaticResource SettingsExpanderStyle}">
                                     <Expander.Header>
                                         <Grid ColumnSpacing="12" Padding="4,8,4,8">
@@ -1704,6 +1708,22 @@
                                             Margin="0,4,0,0"
                                             Style="{StaticResource HintStyle}"
                                             Text="" />
+
+                                        <StackPanel
+                                            Margin="0,8,0,2"
+                                            Orientation="Horizontal"
+                                            Spacing="8">
+                                            <Button
+                                                x:Name="RulesCopyBtn"
+                                                Click="OnRulesCopyClicked"
+                                                Content="复制规则"
+                                                Style="{StaticResource SmallButtonStyle}" />
+                                            <Button
+                                                x:Name="RulesPasteBtn"
+                                                Click="OnRulesPasteClicked"
+                                                Content="粘贴同步"
+                                                Style="{StaticResource SmallButtonStyle}" />
+                                        </StackPanel>
 
                                         <StackPanel x:Name="RulesEmptyPanel" Margin="0,8,0,0">
                                             <TextBlock

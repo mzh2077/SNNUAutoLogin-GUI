@@ -53,6 +53,7 @@ public sealed partial class MainWindow
         // 高级页：滑杆、设备监测、连接规则（拆页后必须切过去才量得到）
         Navigate(NavPage.Advanced, animate: false);
         await Task.Delay(260);
+        CheckConditionalExpanderChevrons(sb);
         sb.AppendLine("--- advanced ---");
         sb.AppendLine($"ivSlider   = {RectOf(IntervalSlider)} val={IntervalSlider.Value}");
         sb.AppendLine($"guardCard  = {RectOf(DeviceGuardCard)}");
@@ -382,8 +383,50 @@ public sealed partial class MainWindow
             if (RulesList.ItemsSource is not System.Collections.Generic.List<RuleItem> items || items.Count != count
                 || RulesEmptyPanel.Visibility != (populated ? Visibility.Collapsed : Visibility.Visible)
                 || RulesListPanel.Visibility != (populated ? Visibility.Visible : Visibility.Collapsed)
-                || RulesFallbackHint.Visibility != (populated ? Visibility.Visible : Visibility.Collapsed))
+                || RulesFallbackHint.Visibility != (populated ? Visibility.Visible : Visibility.Collapsed)
+                || RulesCopyBtn.IsEnabled != populated
+                || !RulesPasteBtn.IsEnabled)
                 throw new InvalidOperationException("Rule list visibility differs from stored rules");
+        }
+    }
+
+    private void CheckConditionalExpanderChevrons(StringBuilder report)
+    {
+        bool prevReauth = ReauthenticateSwitch.IsOn;
+        bool prevGuard = DeviceGuardSwitch.IsOn;
+        try
+        {
+            ReauthenticateSwitch.IsOn = false;
+            DeviceGuardSwitch.IsOn = false;
+            SyncConditionalExpanderChevrons();
+
+            var reauthChevron = FindDescendant(ReauthExpander, "ExpandCollapseChevronBorder")
+                ?? FindDescendant(ReauthExpander, "ExpandCollapseChevron");
+            var guardChevron = FindDescendant(DeviceGuardCard, "ExpandCollapseChevronBorder")
+                ?? FindDescendant(DeviceGuardCard, "ExpandCollapseChevron");
+            if (reauthChevron is null || guardChevron is null
+                || reauthChevron.Visibility != Visibility.Collapsed
+                || guardChevron.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Empty expander chevron remained visible while toggle was OFF");
+
+            ReauthExpander.IsExpanded = true;
+            DeviceGuardCard.IsExpanded = true;
+            if (ReauthExpander.IsExpanded || DeviceGuardCard.IsExpanded)
+                throw new InvalidOperationException("Empty expander opened while toggle was OFF");
+
+            ReauthenticateSwitch.IsOn = true;
+            DeviceGuardSwitch.IsOn = true;
+            SyncConditionalExpanderChevrons();
+            if (reauthChevron.Visibility != Visibility.Visible || guardChevron.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("Expander chevron stayed hidden after toggle was turned ON");
+
+            report.AppendLine("PASS empty expanders hide chevron and ignore expand when disabled");
+        }
+        finally
+        {
+            ReauthenticateSwitch.IsOn = prevReauth;
+            DeviceGuardSwitch.IsOn = prevGuard;
+            SyncConditionalExpanderChevrons();
         }
     }
 
