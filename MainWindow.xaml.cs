@@ -442,6 +442,11 @@ public sealed partial class MainWindow : Window
         ScheduleFitToggles();
 
         if (page == NavPage.Settings) UpdateSettingsInputLayout();
+        if (page == NavPage.Advanced)
+        {
+            SyncConditionalExpanderChevrons();
+            DispatcherQueue.TryEnqueue(SyncConditionalExpanderChevrons);
+        }
 
         // 齿轮显隐变了，标题栏的直通区域要跟着重报
         DispatcherQueue.TryEnqueue(UpdateTitleBarInteractiveRegion);
@@ -1211,7 +1216,7 @@ public sealed partial class MainWindow : Window
     {
         bool on = DeviceGuardSwitch.IsOn;
         GuardRows.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        DeviceGuardCard.IsExpanded = on;
+        SetExpanderExpandable(DeviceGuardCard, on);
     }
 
     private void FillLogsFromRuntime()
@@ -1408,6 +1413,241 @@ public sealed partial class MainWindow : Window
         RulesEmptyPanel.Visibility = hasRules ? Visibility.Collapsed : Visibility.Visible;
         RulesListPanel.Visibility = hasRules ? Visibility.Visible : Visibility.Collapsed;
         RulesFallbackHint.Visibility = hasRules ? Visibility.Visible : Visibility.Collapsed;
+        RulesCopyBtn.IsEnabled = hasRules;
+    }
+
+    private void OnRulesCopyClicked(object sender, RoutedEventArgs e) => _ = CopyRulesAsync();
+
+    private void OnRulesPasteClicked(object sender, RoutedEventArgs e) => _ = PasteRulesAsync();
+
+    private async Task CopyRulesAsync()
+    {
+        try
+        {
+            if (!_uiBuilt || _rt.Exiting) return;
+            var rules = _rt.Store.Settings.ConnectionRules;
+            if (rules.Count == 0)
+            {
+                _rt.AddLog("还没有可复制的连接规则");
+                return;
+            }
+
+            bool hasAnyPassword = rules.Any(r => r is not null && _rt.Store.HasRulePassword(r.CredentialKey));
+            var includePwdBox = new CheckBox
+            {
+                Content = "同时包含各规则的独立密码",
+                IsChecked = hasAnyPassword,
+                IsEnabled = hasAnyPassword
+            };
+
+            var panel = new StackPanel
+            {
+                Spacing = 10,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = $"将当前 {rules.Count} 条连接规则编码为文本，在另一台设备的「粘贴同步」里粘贴即可。",
+                        TextWrapping = TextWrapping.Wrap
+                    },
+                    includePwdBox,
+                    new TextBlock
+                    {
+                        Text = hasAnyPassword
+                            ? "提示：规则文本中密码为明文编码，请勿发到公开群聊或网络。"
+                            : "当前所有规则都使用全局密码或未设独立密码。",
+                        Style = (Style)Root.Resources["HintStyle"]
+                    }
+                }
+            };
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = "复制连接规则",
+                Content = panel,
+                PrimaryButtonText = "复制到剪贴板",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary
+            };
+
+            if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
+
+            bool includePwd = includePwdBox.IsChecked == true && hasAnyPassword;
+            string token = ConnectionRuleSync.Export(rules, _rt.Store.LoadRulePassword, includePwd);
+            CopyToClipboard(token, $"已复制 {rules.Count} 条连接规则到剪贴板" + (includePwd ? "（含密码）" : "（不含密码）"));
+        }
+        catch (Exception ex)
+        {
+            _rt.AddDiagnostic("RULES-COPY " + ex);
+        }
+    }
+
+    private async Task PasteRulesAsync()
+    {
+        try
+        {
+            if (!_uiBuilt || _rt.Exiting) return;
+
+            string initialText = "";
+            try
+            {
+                var view = Clipboard.GetContent();
+                if (view.Contains(StandardDataFormats.Text))
+                {
+                    string clip = (await view.GetTextAsync())?.Trim() ?? "";
+                    if (clip.StartsWith(ConnectionRuleSync.Prefix, StringComparison.OrdinalIgnoreCase)
+                        || clip.StartsWith('{'))
+                    {
+                        initialText = clip;
+                    }
+                }
+            }
+            catch { }
+
+            if (!_uiBuilt || _windowClosed || _rt.Exiting) return;
+
+            var inputStyle = (Style)Root.Resources["RowInputStyle"];
+            var inputBox = new TextBox
+            {
+                Style = inputStyle,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                Height = 96,
+                PlaceholderText = $"粘贴 {ConnectionRuleSync.Prefix}... 规则文本",
+                Text = initialText
+            };
+
+            var modeBox = new ComboBox
+            {
+                Style = inputStyle,
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            modeBox.Items.Add("合并更新（同网络覆盖，保留其余规则）");
+            modeBox.Items.Add("覆盖替换（清空本机旧规则）");
+            modeBox.SelectedIndex = 0;
+
+            var previewText = new TextBlock { Style = (Style)Root.Resources["HintStyle"] };
+            var errorText = new TextBlock
+            {
+                Style = (Style)Root.Resources["ErrorTextStyle"],
+                Visibility = Visibility.Collapsed
+            };
+
+            void UpdatePreview()
+            {
+                if (string.IsNullOrWhiteSpace(inputBox.Text))
+                {
+                    previewText.Text = "请粘贴从另一台设备「复制规则」得到的文本。";
+                    previewText.Visibility = Visibility.Visible;
+                    errorText.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                var p = ConnectionRuleSync.Parse(inputBox.Text);
+                if (p.Success)
+                {
+                    bool hasPwd = p.Entries.Any(e => e.Password is not null);
+                    previewText.Text = $"识别到 {p.Entries.Count} 条规则"
+                        + (hasPwd ? "（含独立密码）" : "（不含独立密码）")
+                        + (p.Warnings.Count > 0 ? $"，已忽略 {p.Warnings.Count} 条无效项" : "");
+                    previewText.Visibility = Visibility.Visible;
+                    errorText.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    previewText.Visibility = Visibility.Collapsed;
+                    errorText.Text = p.Error ?? "格式无效";
+                    errorText.Visibility = Visibility.Visible;
+                }
+            }
+
+            inputBox.TextChanged += (_, _) => UpdatePreview();
+            UpdatePreview();
+
+            var titleStyle = (Style)Root.Resources["RowTitleStyle"];
+            var panel = new StackPanel
+            {
+                Spacing = 10,
+                Width = 340,
+                Children =
+                {
+                    new StackPanel { Spacing = 4, Children = { new TextBlock { Text = "规则文本", Style = titleStyle }, inputBox } },
+                    new StackPanel { Spacing = 4, Children = { new TextBlock { Text = "同步方式", Style = titleStyle }, modeBox } },
+                    previewText,
+                    errorText
+                }
+            };
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = "粘贴同步连接规则",
+                Content = panel,
+                PrimaryButtonText = "同步",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary
+            };
+
+            RuleSyncParseResult? confirmed = null;
+            dialog.PrimaryButtonClick += (_, args) =>
+            {
+                var parsed = ConnectionRuleSync.Parse(inputBox.Text);
+                if (!parsed.Success)
+                {
+                    errorText.Text = parsed.Error ?? "格式无效";
+                    errorText.Visibility = Visibility.Visible;
+                    args.Cancel = true;
+                    return;
+                }
+                confirmed = parsed;
+            };
+
+            if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary || confirmed is null) return;
+
+            var mode = modeBox.SelectedIndex == 1 ? RuleSyncMode.Replace : RuleSyncMode.Merge;
+            var merged = ConnectionRuleSync.Merge(_rt.Store.Settings.ConnectionRules, confirmed.Entries, mode);
+
+            var rollback = new List<(string Key, string? PreviousPassword)>();
+            foreach (var (key, pwd) in merged.PasswordsToSave)
+            {
+                string prev = _rt.Store.LoadRulePassword(key);
+                rollback.Add((key, string.IsNullOrEmpty(prev) ? null : prev));
+                if (!_rt.Store.SaveRulePassword(key, pwd))
+                {
+                    foreach (var (rk, rpwd) in rollback)
+                        _rt.Store.SaveRulePassword(rk, rpwd);
+                    _rt.AddLog("规则密码保存失败，请检查本地配置目录的写入权限");
+                    return;
+                }
+            }
+
+            if (!SaveRules(merged.Rules))
+            {
+                foreach (var (rk, rpwd) in rollback)
+                    _rt.Store.SaveRulePassword(rk, rpwd);
+                return;
+            }
+
+            foreach (var key in merged.CredentialKeysToDelete)
+            {
+                if (!_rt.Store.DeleteRulePassword(key))
+                    _rt.AddLog("部分旧规则的密码清理失败，可忽略");
+            }
+
+            RefreshRulesUi();
+            QueueRulesAccessRefresh(invalidate: true);
+
+            string summary = mode == RuleSyncMode.Replace
+                ? $"已覆盖同步 {merged.AddedCount} 条连接规则"
+                : $"已同步连接规则：新增 {merged.AddedCount} 条，更新 {merged.UpdatedCount} 条";
+            if (merged.SkippedCount > 0) summary += $"，跳过 {merged.SkippedCount} 条";
+            _rt.AddLog(summary);
+        }
+        catch (Exception ex)
+        {
+            _rt.AddDiagnostic("RULES-PASTE " + ex);
+        }
     }
 
     /// <summary>添加一条规则。</summary>
@@ -1741,13 +1981,45 @@ public sealed partial class MainWindow : Window
         _ => op.ToString()
     };
 
-    /// <summary>开关关掉时整段折叠 —— 灰着一排用不了的控件比藏起来更让人困惑。</summary>
+    /// <summary>开关关掉时整段折叠，同时隐藏无可展开内容的箭头，避免点开看到空白卡片。</summary>
     private void UpdateReauthenticateControls()
     {
         bool on = ReauthenticateSwitch.IsOn;
         ReauthRows.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        ReauthExpander.IsExpanded = on;
+        SetExpanderExpandable(ReauthExpander, on);
         ReauthenticateValueBox.Maximum = ReauthenticateUnitBox.SelectedIndex == 1 ? 365 : 8760;
+    }
+
+    private static void SetExpanderExpandable(Expander? expander, bool expandable)
+    {
+        if (expander is null) return;
+        expander.IsExpanded = expandable;
+        var chevron = FindDescendant(expander, "ExpandCollapseChevronBorder")
+            ?? FindDescendant(expander, "ExpandCollapseChevron");
+        if (chevron is not null)
+            chevron.Visibility = expandable ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SyncConditionalExpanderChevrons()
+    {
+        if (!_uiBuilt) return;
+        SetExpanderExpandable(ReauthExpander, ReauthenticateSwitch.IsOn);
+        SetExpanderExpandable(DeviceGuardCard, DeviceGuardSwitch.IsOn);
+    }
+
+    private void OnConditionalExpanderLoaded(object sender, RoutedEventArgs e)
+        => SyncConditionalExpanderChevrons();
+
+    private void OnReauthExpanderExpanding(Expander sender, ExpanderExpandingEventArgs args)
+    {
+        if (!_uiBuilt || ReauthenticateSwitch.IsOn) return;
+        sender.IsExpanded = false;
+    }
+
+    private void OnDeviceGuardExpanderExpanding(Expander sender, ExpanderExpandingEventArgs args)
+    {
+        if (!_uiBuilt || DeviceGuardSwitch.IsOn) return;
+        sender.IsExpanded = false;
     }
 
     private void WireEvents()
@@ -2050,14 +2322,14 @@ public sealed partial class MainWindow : Window
         return sb.ToString();
     }
 
-    private void CopyToClipboard(string text)
+    private void CopyToClipboard(string text, string successLog = "日志已复制到剪贴板")
     {
         try
         {
             var package = new DataPackage();
             package.SetText(text);
             Clipboard.SetContent(package);
-            _rt.AddLog("日志已复制到剪贴板");
+            _rt.AddLog(successLog);
         }
         catch (Exception ex)
         {
