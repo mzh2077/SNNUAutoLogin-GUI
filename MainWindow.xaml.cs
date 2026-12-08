@@ -151,6 +151,7 @@ public sealed partial class MainWindow : Window
         {
             InterceptClose = OnCloseRequested,
             DisplayChanged = QueueDisplayLayoutRefresh,
+            SizeChanged = () => { if (_windowRounding?.Enabled == true) UpdateWindowRounding(); },
             Error = ex => _rt.AddDiagnostic("CLOSEHOOK " + ex)
         };
         if (!_closeHook.Installed)
@@ -287,6 +288,7 @@ public sealed partial class MainWindow : Window
             ApplyTitleBarMetrics();
             UpdateTitleBarInset();
             UpdateTitleBarInteractiveRegion();
+            UpdateWindowRounding();
         });
     }
 
