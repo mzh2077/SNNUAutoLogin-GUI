@@ -15,7 +15,7 @@ internal static class WindowCornerGeometry
 
     public static RoundedWindowRegion? ComputeRegion(
         DockRect windowRect,
-        DockRect? extendedFrameRect,
+        DockRect? visibleRect,
         double dpiScale,
         bool isMaximized)
     {
@@ -27,7 +27,7 @@ internal static class WindowCornerGeometry
         int right = windowRect.Width;
         int bottom = windowRect.Height;
 
-        if (extendedFrameRect is { Width: > 0, Height: > 0 } frame
+        if (visibleRect is { Width: > 0, Height: > 0 } frame
             && frame.X >= windowRect.X - 1
             && frame.Y >= windowRect.Y - 1
             && frame.Right <= windowRect.Right + 1
