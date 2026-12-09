@@ -37,12 +37,6 @@ public sealed class NetworkAccessService : INetworkAccessService
     /// <summary>择优时用来问路由的目��地址：门户所在的内网地址。</summary>
     private const string RouteProbeHost = "202.117.144.205";
 
-    /// <summary>描述里出现这些关键字的网卡视为虚拟适配器，直接排除。</summary>
-    private static readonly string[] VirtualHints =
-    {
-        "wi-fi direct", "wireless direct", "bluetooth", "hyper-v", "vmware",
-        "virtualbox", "vethernet", "loopback", "tunnel", "tap-windows", "npcap"
-    };
 
     private readonly object _gate = new();
     private NetworkAccessInfo? _cached;
@@ -209,7 +203,7 @@ public sealed class NetworkAccessService : INetworkAccessService
 
                 if (ni.OperationalStatus != OperationalStatus.Up) continue;
 
-                if (IsVirtual(ni.Description)) continue;
+                if (PhysicalNetworkSelector.IsVirtualAdapterDescription(ni.Description)) continue;
 
                 if (!HasUsableIpv4(ni)) continue;
 
@@ -224,13 +218,6 @@ public sealed class NetworkAccessService : INetworkAccessService
         }
 
         return list;
-    }
-
-    private static bool IsVirtual(string? description)
-    {
-        if (string.IsNullOrWhiteSpace(description)) return false;
-        string d = description.ToLowerInvariant();
-        return VirtualHints.Any(h => d.Contains(h));
     }
 
     /// <summary>是否有非链路本地、非回环的 IPv4 地址。</summary>

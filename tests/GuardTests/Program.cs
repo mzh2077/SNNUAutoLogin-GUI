@@ -443,6 +443,19 @@ try
         && replaceRes.CredentialKeysToDelete.Contains("ref-wired")
         && replaceRes.CredentialKeysToDelete.Contains("local-any"),
         "覆盖模式替换所有规则并返回待清理旧凭据键");
+
+    // ══════════════ 物理网卡过滤 ══════════════
+    Console.WriteLine("\n物理网卡过滤");
+
+    Check(PhysicalNetworkSelector.IsVirtualAdapterDescription("Clash TUN Adapter"), "识别 Clash TUN 虚拟网卡");
+    Check(PhysicalNetworkSelector.IsVirtualAdapterDescription("WireGuard Tunnel"), "识别 WireGuard 虚拟网卡");
+    Check(PhysicalNetworkSelector.IsVirtualAdapterDescription("Hyper-V Virtual Ethernet Adapter"), "识别 Hyper-V 虚拟网卡");
+    Check(!PhysicalNetworkSelector.IsVirtualAdapterDescription("Intel(R) Wi-Fi 6 AX201 160MHz"), "放行物理无线网卡");
+    Check(!PhysicalNetworkSelector.IsVirtualAdapterDescription("Realtek PCIe GbE Family Controller"), "放行物理有线网卡");
+    Check(!PhysicalNetworkSelector.IsPhysicalCandidate(NetworkInterfaceType.Tunnel, OperationalStatus.Up, "Wintun", true, true),
+        "Tunnel 类型网卡不作为物理网卡候选");
+    Check(PhysicalNetworkSelector.IsPhysicalCandidate(NetworkInterfaceType.Ethernet, OperationalStatus.Up, "Realtek PCIe GbE", true, true),
+        "正常物理有线网卡通过筛选");
 }
 finally
 {
