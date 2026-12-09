@@ -369,6 +369,17 @@ public sealed partial class MainWindow
             _rt.Store.Load();
             LoadSettingsToUi();
             CheckPanels(2);
+            if (RulesList.ItemsSource is not System.Collections.Generic.List<RuleItem> initialItems
+                || initialItems[0].CanMoveUp || !initialItems[0].CanMoveDown
+                || !initialItems[1].CanMoveUp || initialItems[1].CanMoveDown)
+                throw new InvalidOperationException("Rule move button states did not match rule list order");
+            _rt.Store.Settings.ConnectionRules = ConnectionRuleSet.Move(
+                _rt.Store.Settings.ConnectionRules, initialItems[1].Rule.Id, -1);
+            RefreshRulesUi();
+            if (RulesList.ItemsSource is not System.Collections.Generic.List<RuleItem> reorderedItems
+                || reorderedItems[0].Rule.Account != "test-wireless"
+                || reorderedItems[1].Rule.Account != "test-wired")
+                throw new InvalidOperationException("Reordered rules were not preserved in RulesList");
             await Task.Delay(100);
             await SaveElementAsync(RulesCard, "snnu_existing_rules.png");
             var duplicate = new ConnectionRule { Id = Guid.NewGuid().ToString("N"), Account = "duplicate", MatchType = ConnectionMatchType.Wired };
