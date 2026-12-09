@@ -4,8 +4,8 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>org.snnuautologin.prototype</ApplicationId>
     <ApplicationTitle>SNNU 校园网助手</ApplicationTitle>
-    <ApplicationDisplayVersion>2.0.3</ApplicationDisplayVersion>
-    <ApplicationVersion>20003</ApplicationVersion>
+    <ApplicationDisplayVersion>2.0.5</ApplicationDisplayVersion>
+    <ApplicationVersion>20005</ApplicationVersion>
     <SupportedOSPlatformVersion>23</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
@@ -16,5 +16,6 @@
   <ItemGroup>
     <ProjectReference Include="../Shared/SNNUAutoLogin.Core.csproj" />
     <Compile Include="../Services/ReleaseUpdateCheck.cs" Link="Services/ReleaseUpdateCheck.cs" />
+    <Compile Include="../Shared/ConnectionRuleSync.cs" Link="Services/ConnectionRuleSync.cs" />
   </ItemGroup>
 </Project>

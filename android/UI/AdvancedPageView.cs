@@ -54,6 +54,7 @@ public sealed class AdvancedPageView
     private readonly Button _grantLocationBtn;
     private readonly TextView _rulesActiveText;
     private readonly TextView _rulesEmptyText;
+    private readonly Button _copyRulesBtn;
     private readonly LinearLayout _rulesListHost;
 
     private readonly WinUiExpander _rawLogExpander;
@@ -275,13 +276,27 @@ public sealed class AdvancedPageView
         linkRow.AddView(_grantLocationBtn);
         _rulesExpander.Body.AddView(linkRow);
 
+        var syncBtnRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        syncBtnRow.SetGravity(GravityFlags.CenterVertical);
+        _copyRulesBtn = WinUiControls.CreateStandardButton(activity, theme, "复制规则", small: true);
+        _copyRulesBtn.Click += (_, _) => ShowCopyRulesDialog();
+        var pasteRulesBtn = WinUiControls.CreateStandardButton(activity, theme, "粘贴同步", small: true);
+        pasteRulesBtn.Click += (_, _) => ShowPasteRulesDialog();
+        syncBtnRow.AddView(_copyRulesBtn, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
+        {
+            RightMargin = theme.Dp(8)
+        });
+        syncBtnRow.AddView(pasteRulesBtn);
+        _rulesExpander.Body.AddView(syncBtnRow, MarginTop(10));
+
         _rulesEmptyText = WinUiControls.CreateRowDesc(activity, theme, "比如宿舍和教学楼用不同账号。");
         _rulesExpander.Body.AddView(_rulesEmptyText, MarginTop(10));
 
         _rulesListHost = new LinearLayout(activity) { Orientation = Orientation.Vertical };
         _rulesExpander.Body.AddView(_rulesListHost, MarginTop(6));
 
-        var fallbackHint = WinUiControls.CreateRowDesc(activity, theme, "没命中任何规则时，就用上面的默认账号。");
+        var fallbackHint = WinUiControls.CreateRowDesc(activity, theme, "按从上到下的优先顺序匹配；没命中任何规则时，使用上面的默认账号。");
         _rulesExpander.Body.AddView(fallbackHint, MarginTop(8));
         col.AddView(_rulesExpander);
 
@@ -412,26 +427,26 @@ public sealed class AdvancedPageView
             : $"当前生效：默认账号（{(string.IsNullOrWhiteSpace(profile.Account) ? "未设置" : profile.Account)}）";
 
         _rulesListHost.RemoveAllViews();
-        var sorted = ConnectionRuleSet.Sorted(_rt.Store.Settings.ConnectionRules);
-        _rulesEmptyText.Visibility = sorted.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
+        var ordered = _rt.Store.Settings.ConnectionRules.Where(r => r is not null).ToList();
+        _rulesEmptyText.Visibility = ordered.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
+        _copyRulesBtn.Enabled = ordered.Count > 0;
 
-        foreach (var rule in sorted)
+        for (int i = 0; i < ordered.Count; i++)
         {
+            var rule = ordered[i];
             bool active = profile.Rule is not null && string.Equals(profile.Rule.Id, rule.Id, StringComparison.Ordinal);
-            _rulesListHost.AddView(BuildRuleRow(rule, active));
+            _rulesListHost.AddView(BuildRuleRow(rule, active, canMoveUp: i > 0, canMoveDown: i < ordered.Count - 1));
         }
     }
 
-    private View BuildRuleRow(ConnectionRule rule, bool active)
+    private View BuildRuleRow(ConnectionRule rule, bool active, bool canMoveUp, bool canMoveDown)
     {
         var wrap = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
         wrap.AddView(WinUiControls.CreateDivider(_activity, _t, 0, 4));
 
-        var row = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
-        row.SetGravity(GravityFlags.CenterVertical);
+        var row = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
         row.SetPadding(0, _t.Dp(6), 0, _t.Dp(6));
 
-        var left = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
         var titleLine = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
         titleLine.SetGravity(GravityFlags.CenterVertical);
         var matchTv = WinUiControls.CreateRowTitle(_activity, _t, DescribeRuleMatch(rule));
@@ -456,28 +471,48 @@ public sealed class AdvancedPageView
                 LeftMargin = _t.Dp(6)
             });
         }
-        left.AddView(titleLine);
+        row.AddView(titleLine);
 
-        string detail = $"{rule.Account} · {AndroidAppRuntime.OperatorName(rule.Operator)}";
-        left.AddView(WinUiControls.CreateRowDesc(_activity, _t, detail), MarginTop(2));
+        string pwdHint = _rt.Store.HasRulePassword(rule.CredentialKey) ? " · 独立密码" : "";
+        string detail = $"{rule.Account} · {AndroidAppRuntime.OperatorName(rule.Operator)}{pwdHint}";
+        row.AddView(WinUiControls.CreateRowDesc(_activity, _t, detail), MarginTop(2));
 
-        row.AddView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f)
-        {
-            RightMargin = _t.Dp(8)
-        });
+        var btnRow = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
+        btnRow.SetGravity(GravityFlags.CenterVertical);
+
+        var upBtn = WinUiControls.CreateStandardButton(_activity, _t, "上移", small: true);
+        upBtn.Enabled = canMoveUp;
+        upBtn.Click += (_, _) => MoveRule(rule, -1);
+
+        var downBtn = WinUiControls.CreateStandardButton(_activity, _t, "下移", small: true);
+        downBtn.Enabled = canMoveDown;
+        downBtn.Click += (_, _) => MoveRule(rule, +1);
 
         var editBtn = WinUiControls.CreateStandardButton(_activity, _t, "编辑", small: true);
         editBtn.Click += (_, _) => ShowRuleEditorDialog(rule);
+
         var delBtn = WinUiControls.CreateStandardButton(_activity, _t, "删除", small: true);
         delBtn.Click += (_, _) => DeleteRule(rule);
 
-        row.AddView(editBtn, new LinearLayout.LayoutParams(
+        var btnGap = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
+        {
+            RightMargin = _t.Dp(6)
+        };
+        btnRow.AddView(upBtn, btnGap);
+        btnRow.AddView(downBtn, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
         {
             RightMargin = _t.Dp(6)
         });
-        row.AddView(delBtn);
+        btnRow.AddView(editBtn, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
+        {
+            RightMargin = _t.Dp(6)
+        });
+        btnRow.AddView(delBtn);
 
+        row.AddView(btnRow, MarginTop(6));
         wrap.AddView(row);
         return wrap;
     }
@@ -686,6 +721,181 @@ public sealed class AdvancedPageView
             _rt.Coordinator.InvalidateNetwork();
             RefreshRulesAndNetwork();
             _showMessage("连接规则已保存");
+            dlg.Dismiss();
+        };
+    }
+
+    private void MoveRule(ConnectionRule target, int delta)
+    {
+        var s = _rt.Store.Settings;
+        s.ConnectionRules = ConnectionRuleSet.Move(s.ConnectionRules, target.Id, delta);
+        _rt.ApplySettings(s, invalidateDevices: true);
+        _rt.Access.Invalidate();
+        _rt.Coordinator.InvalidateNetwork();
+        RefreshRulesAndNetwork();
+    }
+
+    private void ShowCopyRulesDialog()
+    {
+        var rules = _rt.Store.Settings.ConnectionRules;
+        if (rules.Count == 0)
+        {
+            _showMessage("还没有可复制的连接规则");
+            return;
+        }
+
+        bool hasAnyPassword = rules.Any(r => r is not null && _rt.Store.HasRulePassword(r.CredentialKey));
+
+        var body = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
+        body.SetPadding(_t.Dp(18), _t.Dp(12), _t.Dp(18), _t.Dp(8));
+        body.SetBackgroundColor(_t.Card);
+
+        body.AddView(WinUiControls.CreateRowDesc(
+            _activity, _t,
+            $"将导出当前 {rules.Count} 条连接规则，可在另一台设备「粘贴同步」。"));
+
+        var includeRow = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
+        includeRow.SetGravity(GravityFlags.CenterVertical);
+        includeRow.AddView(WinUiControls.CreateRowTitle(_activity, _t, "同时包含各规则的独立密码"),
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        var includeSw = new FluentSwitch(_activity, _t);
+        includeSw.SetChecked(hasAnyPassword, notify: false);
+        includeSw.Enabled = hasAnyPassword;
+        includeRow.AddView(includeSw);
+        body.AddView(includeRow, MarginTop(12));
+
+        body.AddView(WinUiControls.CreateRowDesc(
+            _activity, _t,
+            hasAnyPassword
+                ? "导出的文本包含明文独立密码，请勿发给他人。"
+                : "当前规则均未设置独立密码，将仅导出账号与出口策略。"), MarginTop(6));
+
+        new AlertDialog.Builder(_activity)
+            .SetTitle("复制连接规则")!
+            .SetView(body)!
+            .SetPositiveButton("复制到剪贴板", (_, _) =>
+            {
+                bool includePwd = includeSw.IsChecked && hasAnyPassword;
+                string token = ConnectionRuleSync.Export(rules, _rt.Store.LoadRulePassword, includePwd);
+                var cm = _activity.GetSystemService(Context.ClipboardService) as Android.Content.ClipboardManager;
+                if (cm is not null)
+                    cm.PrimaryClip = ClipData.NewPlainText("SNNU 连接规则", token);
+                _showMessage($"已复制 {rules.Count} 条连接规则到剪贴板" + (includePwd ? "（含密码）" : "（不含密码）"));
+            })!
+            .SetNegativeButton("取消", (_, _) => { })!
+            .Show();
+    }
+
+    private void ShowPasteRulesDialog()
+    {
+        string initialText = "";
+        try
+        {
+            var cm = _activity.GetSystemService(Context.ClipboardService) as Android.Content.ClipboardManager;
+            var item = cm?.PrimaryClip?.ItemCount > 0 ? cm.PrimaryClip.GetItemAt(0) : null;
+            string clip = item?.CoerceToText(_activity)?.Trim() ?? "";
+            if (clip.StartsWith(ConnectionRuleSync.Prefix, StringComparison.OrdinalIgnoreCase)
+                || clip.StartsWith('{'))
+            {
+                initialText = clip;
+            }
+        }
+        catch { }
+
+        var body = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
+        body.SetPadding(_t.Dp(18), _t.Dp(12), _t.Dp(18), _t.Dp(8));
+        body.SetBackgroundColor(_t.Card);
+
+        body.AddView(WinUiControls.CreateMetaLabel(_activity, _t, "规则文本"));
+        var inputBox = WinUiControls.CreateTextInput(_activity, _t, $"粘贴 {ConnectionRuleSync.Prefix}... 规则文本");
+        inputBox.SetSingleLine(false);
+        inputBox.SetLines(4);
+        inputBox.Gravity = GravityFlags.Top | GravityFlags.Start;
+        inputBox.Text = initialText;
+        body.AddView(inputBox, MarginTop(4));
+
+        body.AddView(WinUiControls.CreateMetaLabel(_activity, _t, "同步方式"), MarginTop(10));
+        var (modeBox, modeSpinner) = WinUiControls.CreateComboBox(_activity, _t, new[]
+        {
+            "合并更新（同网络覆盖，保留其余规则）",
+            "覆盖替换（清空本机旧规则）"
+        });
+        modeSpinner.SetSelection(0);
+        body.AddView(modeBox, MarginTop(4));
+
+        var previewText = WinUiControls.CreateRowDesc(_activity, _t, "");
+        body.AddView(previewText, MarginTop(10));
+
+        void UpdatePreview()
+        {
+            if (string.IsNullOrWhiteSpace(inputBox.Text))
+            {
+                previewText.SetTextColor(_t.TextSecondary);
+                previewText.Text = "请粘贴从另一台设备「复制规则」得到的文本。";
+                return;
+            }
+
+            var p = ConnectionRuleSync.Parse(inputBox.Text);
+            if (p.Success)
+            {
+                bool hasPwd = p.Entries.Any(e => e.Password is not null);
+                previewText.SetTextColor(_t.TextSecondary);
+                previewText.Text = $"识别到 {p.Entries.Count} 条规则"
+                    + (hasPwd ? "（含独立密码）" : "（不含独立密码）")
+                    + (p.Warnings.Count > 0 ? $"，已忽略 {p.Warnings.Count} 条无效项" : "");
+            }
+            else
+            {
+                previewText.SetTextColor(_t.Critical);
+                previewText.Text = p.Error ?? "格式无效";
+            }
+        }
+
+        inputBox.TextChanged += (_, _) => UpdatePreview();
+        UpdatePreview();
+
+        var dlg = new AlertDialog.Builder(_activity)
+            .SetTitle("粘贴同步连接规则")!
+            .SetView(body)!
+            .SetPositiveButton("同步", (_, _) => { })!
+            .SetNegativeButton("取消", (_, _) => { })!
+            .Create()!;
+
+        dlg.Show();
+        dlg.GetButton((int)DialogButtonType.Positive)!.Click += (_, _) =>
+        {
+            var parsed = ConnectionRuleSync.Parse(inputBox.Text);
+            if (!parsed.Success)
+            {
+                previewText.SetTextColor(_t.Critical);
+                previewText.Text = parsed.Error ?? "格式无效";
+                return;
+            }
+
+            var mode = modeSpinner.SelectedItemPosition == 1 ? RuleSyncMode.Replace : RuleSyncMode.Merge;
+            var merged = ConnectionRuleSync.Merge(_rt.Store.Settings.ConnectionRules, parsed.Entries, mode);
+
+            foreach (var (key, pwd) in merged.PasswordsToSave)
+                _rt.Store.SaveRulePassword(key, pwd);
+
+            var s = _rt.Store.Settings;
+            s.ConnectionRules = merged.Rules;
+            _rt.ApplySettings(s, invalidateDevices: true);
+
+            foreach (var key in merged.CredentialKeysToDelete)
+                _rt.Store.DeleteRulePassword(key);
+
+            _rt.Access.Invalidate();
+            _rt.Coordinator.InvalidateNetwork();
+            RefreshRulesAndNetwork();
+
+            string summary = mode == RuleSyncMode.Replace
+                ? $"已覆盖同步 {merged.AddedCount} 条连接规则"
+                : $"已同步连接规则：新增 {merged.AddedCount} 条，更新 {merged.UpdatedCount} 条";
+            if (merged.SkippedCount > 0) summary += $"，跳过 {merged.SkippedCount} 条";
+
+            _rt.AddLog(summary);
+            _showMessage(summary);
             dlg.Dismiss();
         };
     }

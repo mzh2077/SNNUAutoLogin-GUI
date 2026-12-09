@@ -496,10 +496,10 @@ public sealed class HomePageView
         _halo.SetState(haloBg, iconColor, icon, busy);
 
         string displayAcc = !string.IsNullOrWhiteSpace(result?.Account)
-            ? result!.Account!
-            : (!string.IsNullOrWhiteSpace(profile.Account) ? profile.Account : "—");
+            ? ShortAccount(result!.Account!)
+            : (!string.IsNullOrWhiteSpace(profile.Account) ? ShortAccount(profile.Account) : "—");
         _accountValue.Text = displayAcc;
-        _operatorValue.Text = AndroidAppRuntime.OperatorName(_rt.Coordinator.ActiveOperator);
+        _operatorValue.Text = AndroidAppRuntime.OperatorName(ResolveDisplayedOperator(state, result));
         _ipValue.Text = !string.IsNullOrWhiteSpace(result?.Ip) ? result!.Ip! : "—";
 
         bool online = state == ConnState.Online;
@@ -847,7 +847,7 @@ public sealed class HomePageView
 
     private void ShowSwitchOperatorDialog()
     {
-        int current = Math.Clamp((int)_rt.Coordinator.ActiveOperator, 0, OperatorLabels.Length - 1);
+        int current = Math.Clamp((int)ResolveDisplayedOperator(_rt.State, _rt.LastResult), 0, OperatorLabels.Length - 1);
         new AlertDialog.Builder(_activity)
             .SetTitle("切换出口运营商")!
             .SetSingleChoiceItems(OperatorLabels, current, async (dlg, args) =>
@@ -902,6 +902,19 @@ public sealed class HomePageView
             _activity.StartActivity(intent);
         }
         catch { }
+    }
+
+    private Operator ResolveDisplayedOperator(ConnState state, LoginResult? result)
+    {
+        if (state == ConnState.Online)
+            return PortalClient.ResolveOperatorFromPortalAccount(result?.Account, _rt.Coordinator.ActiveOperator);
+        return _rt.Coordinator.ActiveOperator;
+    }
+
+    private static string ShortAccount(string account)
+    {
+        int at = account.IndexOf('@');
+        return at > 0 ? account[..at] : account;
     }
 
     private LinearLayout.LayoutParams MarginTop(int dp) =>

@@ -343,7 +343,7 @@ public sealed class AndroidAppRuntime : IDisposable
         string verName = GetInstalledVersionName();
         return Version.TryParse(verName.Split('-')[0], out var parsed)
             ? parsed
-            : new Version(2, 0, 3);
+            : new Version(2, 0, 5);
     }
 
     public string GetInstalledVersionName()
@@ -351,16 +351,16 @@ public sealed class AndroidAppRuntime : IDisposable
         try
         {
             var pm = _context.PackageManager;
-            if (pm is null || string.IsNullOrEmpty(_context.PackageName)) return "2.0.3";
+            if (pm is null || string.IsNullOrEmpty(_context.PackageName)) return "2.0.5";
             var info = OperatingSystem.IsAndroidVersionAtLeast(33)
                 ? pm.GetPackageInfo(_context.PackageName,
                     Android.Content.PM.PackageManager.PackageInfoFlags.Of((Android.Content.PM.PackageInfoFlagsLong)0))
                 : GetPackageInfoLegacy(pm, _context.PackageName);
-            return info?.VersionName ?? "2.0.3";
+            return info?.VersionName ?? "2.0.5";
         }
         catch
         {
-            return "2.0.3";
+            return "2.0.5";
         }
     }
 
