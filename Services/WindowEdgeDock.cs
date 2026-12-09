@@ -11,6 +11,7 @@ internal sealed class WindowEdgeDock : IDisposable
     private readonly Func<bool> _paused;
     private readonly Action<Exception>? _onError;
     private readonly DispatcherQueueTimer _timer;
+    private readonly bool _useClientVisibleBounds = WindowCornerGeometry.ShouldUseCustomRounding(Environment.OSVersion.Version.Build);
     private DockRect _restore;
     private DockRect _work;
     private IntPtr _monitor;
@@ -214,8 +215,21 @@ internal sealed class WindowEdgeDock : IDisposable
             raw.Top + target.Y - visible.Y, 0, 0, 0x0001 | 0x0010);
     }
 
-    private DockRect VisibleBounds(Rect raw) =>
-        DwmGetWindowAttribute(_hwnd, 9, out var frame, Marshal.SizeOf<Rect>()) == 0 ? frame.ToRect() : raw.ToRect();
+    private DockRect VisibleBounds(Rect raw)
+    {
+        if (_useClientVisibleBounds && !IsZoomed(_hwnd)
+            && GetClientRect(_hwnd, out var client)
+            && client.Right > client.Left && client.Bottom > client.Top)
+        {
+            var origin = new Point { X = client.Left, Y = client.Top };
+            if (ClientToScreen(_hwnd, ref origin))
+                return new DockRect(origin.X, origin.Y, client.Right - client.Left, client.Bottom - client.Top);
+        }
+
+        return DwmGetWindowAttribute(_hwnd, 9, out var frame, Marshal.SizeOf<Rect>()) == 0
+            ? frame.ToRect()
+            : raw.ToRect();
+    }
 
     public void Dispose()
     {
@@ -242,6 +256,8 @@ internal sealed class WindowEdgeDock : IDisposable
     [DllImport("user32.dll")] private static extern bool GetWindowPlacement(IntPtr hwnd, ref Placement placement);
     [DllImport("user32.dll")] private static extern bool SetWindowPlacement(IntPtr hwnd, ref Placement placement);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(Point point, uint flags);
