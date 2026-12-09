@@ -69,10 +69,10 @@ public static class ConnectionRuleSync
         Func<string, string>? loadPassword = null,
         bool includePasswords = true)
     {
-        var sorted = ConnectionRuleSet.Sorted(rules);
+        var ordered = rules?.Where(r => r is not null).ToList() ?? new List<ConnectionRule>();
         var payload = new PayloadDto { Version = 1 };
 
-        foreach (var r in sorted)
+        foreach (var r in ordered)
         {
             if (r is null) continue;
             string? pwd = includePasswords && loadPassword is not null
