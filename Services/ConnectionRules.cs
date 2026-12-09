@@ -205,4 +205,24 @@ public static class ConnectionRuleSet
             .ThenBy(r => r.Ssid ?? "", StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
+
+    /// <summary>按指定方向（-1 上移，+1 下移）调整某条规则的优先级顺序。</summary>
+    public static List<ConnectionRule> Move(IReadOnlyList<ConnectionRule>? rules, string? ruleId, int delta)
+    {
+        var list = rules is null
+            ? new List<ConnectionRule>()
+            : rules.Where(r => r is not null).ToList();
+
+        if (string.IsNullOrWhiteSpace(ruleId) || delta == 0 || list.Count < 2)
+            return list;
+
+        int index = list.FindIndex(r => string.Equals(r.Id, ruleId, StringComparison.Ordinal));
+        if (index < 0) return list;
+
+        int target = Math.Clamp(index + Math.Sign(delta), 0, list.Count - 1);
+        if (target == index) return list;
+
+        (list[index], list[target]) = (list[target], list[index]);
+        return list;
+    }
 }

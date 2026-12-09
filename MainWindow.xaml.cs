@@ -1403,11 +1403,18 @@ public sealed partial class MainWindow : Window
         RulesCurrentLinkText.Text = currentLink;
         RulesActiveText.Text = activeRule;
 
-        var items = new List<RuleItem>();
-        foreach (var r in ConnectionRuleSet.Sorted(rules))
+        var ordered = rules.Where(r => r is not null).ToList();
+        var items = new List<RuleItem>(ordered.Count);
+        for (int i = 0; i < ordered.Count; i++)
         {
+            var r = ordered[i];
             bool active = string.Equals(ruleId, r.Id, StringComparison.Ordinal);
-            items.Add(new RuleItem(r, active, _rt.Store.HasRulePassword(r.CredentialKey)));
+            items.Add(new RuleItem(
+                r,
+                active,
+                _rt.Store.HasRulePassword(r.CredentialKey),
+                canMoveUp: i > 0,
+                canMoveDown: i < ordered.Count - 1));
         }
 
         RulesList.ItemsSource = items;
@@ -1639,6 +1646,7 @@ public sealed partial class MainWindow : Window
 
             RefreshRulesUi();
             QueueRulesAccessRefresh(invalidate: true);
+            _rt.TriggerWifiAutoConnect(triggerScan: true);
 
             string summary = mode == RuleSyncMode.Replace
                 ? $"已覆盖同步 {merged.AddedCount} 条连接规则"
@@ -1677,6 +1685,7 @@ public sealed partial class MainWindow : Window
         _rt.AddLog($"已添加连接规则：{DescribeRule(added.Rule)}");
         RefreshRulesUi();
         QueueRulesAccessRefresh(invalidate: false);
+        _rt.TriggerWifiAutoConnect(triggerScan: true);
     }
 
     /// <summary>编辑一条规则。</summary>
@@ -1717,6 +1726,23 @@ public sealed partial class MainWindow : Window
         _rt.AddLog($"已修改连接规则：{DescribeRule(edited.Rule)}");
         RefreshRulesUi();
         QueueRulesAccessRefresh(invalidate: false);
+        _rt.TriggerWifiAutoConnect(triggerScan: true);
+    }
+
+    private void OnRuleMoveUpClicked(object sender, RoutedEventArgs e) => MoveRule(sender, -1);
+
+    private void OnRuleMoveDownClicked(object sender, RoutedEventArgs e) => MoveRule(sender, +1);
+
+    private void MoveRule(object sender, int delta)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not ConnectionRule target) return;
+
+        var nextRules = ConnectionRuleSet.Move(_rt.Store.Settings.ConnectionRules, target.Id, delta);
+        if (!SaveRules(nextRules)) return;
+
+        RefreshRulesUi();
+        QueueRulesAccessRefresh(invalidate: false);
+        _rt.TriggerWifiAutoConnect(triggerScan: false);
     }
 
     /// <summary>删除一条规则（连带删掉它的密码）。</summary>
@@ -1952,10 +1978,12 @@ public sealed partial class MainWindow : Window
     /// <summary>规则列表的一行（供界面绑定）。</summary>
     private sealed class RuleItem
     {
-        public RuleItem(ConnectionRule rule, bool isActive, bool hasPassword)
+        public RuleItem(ConnectionRule rule, bool isActive, bool hasPassword, bool canMoveUp, bool canMoveDown)
         {
             Rule = rule;
             IsActive = isActive;
+            CanMoveUp = canMoveUp;
+            CanMoveDown = canMoveDown;
 
             MatchText = rule.MatchType switch
             {
@@ -1969,6 +1997,8 @@ public sealed partial class MainWindow : Window
 
         public ConnectionRule Rule { get; }
         public bool IsActive { get; }
+        public bool CanMoveUp { get; }
+        public bool CanMoveDown { get; }
         public string MatchText { get; }
         public string DetailText { get; }
     }
