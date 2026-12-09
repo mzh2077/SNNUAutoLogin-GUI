@@ -223,6 +223,18 @@ public sealed partial class MainWindow
             if (DeviceList.Items.Count != 2 || portal.Reads != 4)
                 throw new InvalidOperationException("Invalidation during a request lost its follow-up refresh");
 
+            ApplyState(ConnState.Online, LoginResult.Online("demo-user", "192.0.2.10", "2026-01-01 00:00:00"), false);
+            if (CurrentAccountText.Text != "demo-user" || CurrentOperatorText.Text != "校园网直连")
+                throw new InvalidOperationException("No-suffix portal account must display 校园网直连 regardless of configured outlet");
+
+            ApplyState(ConnState.Online, LoginResult.Online("demo-user@unicom", "192.0.2.10", "2026-01-01 00:00:00"), false);
+            if (CurrentAccountText.Text != "demo-user" || CurrentOperatorText.Text != "中国联通")
+                throw new InvalidOperationException("@unicom portal account must display 中国联通");
+
+            ApplyState(ConnState.Online, LoginResult.Online("demo-user@mobile", "192.0.2.10", "2026-01-01 00:00:00"), false);
+            if (CurrentAccountText.Text != "demo-user" || CurrentOperatorText.Text != "中国移动")
+                throw new InvalidOperationException("@mobile portal account must display 中国移动");
+
             ApplyState(ConnState.Online, LoginResult.Online("demo-user@telecom", "192.0.2.10", "2026-01-01 00:00:00"), false);
             if (CurrentAccountText.Text != "demo-user" || CurrentOperatorText.Text != "中国电信")
                 throw new InvalidOperationException("Current account/operator must follow the portal session");
