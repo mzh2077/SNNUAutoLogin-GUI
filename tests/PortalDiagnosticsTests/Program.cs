@@ -84,6 +84,12 @@ using (var separate = new PortalClient(fixture.CreateTransport))
     Check(!(await separate.GetOnlineDevicesAsync(8603)).Success,
         "regression fixture rejects a second unauthenticated client");
 
+using (var boundHandler = PhysicalNetworkSelector.ConfigureHandler(new SocketsHttpHandler()))
+{
+    Check(!boundHandler.UseProxy && boundHandler.Proxy is null && boundHandler.ConnectCallback is not null,
+        "portal HTTP handler disables system proxy and installs physical NIC ConnectCallback");
+}
+
 // 3. 实时在线出口按门户返回账号的后缀判定：无后缀（或 @campus/@edu）= 校园网直连，@unicom = 联通，@mobile = 移动，@telecom = 电信
 Check(PortalClient.ResolveOperatorFromPortalAccount("20263436", Operator.Unicom) == Operator.Campus,
     "no-suffix portal account resolves to Campus despite configured fallback");

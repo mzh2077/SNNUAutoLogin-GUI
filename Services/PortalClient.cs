@@ -156,18 +156,14 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
 
     private HttpClient CreateClient(int port)
     {
-        var handler = _testTransport?.Invoke(port) ?? new SocketsHttpHandler
+        var handler = _testTransport?.Invoke(port) ?? PhysicalNetworkSelector.ConfigureHandler(new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             UseCookies = true,
             CookieContainer = new CookieContainer(),   // 每个端口一份，端口之间互不串味
             ConnectTimeout = TimeSpan.FromSeconds(6),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-
-            // 认证门户是校园网内网地址，绝不能走系统或环境变量里的 HTTP 代理：
-            // 代理往往连不进内网，设备列表（80 端口的 zili）会直接 404。
-            UseProxy = false
-        };
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        });
 
         var http = new HttpClient(new PortalRequestHandler(handler, Note))
         {
@@ -214,13 +210,12 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         {
             // 走一个不带端口的临时客户端：这里只需要读那段跳转 JS，
             // 不需要（也不应该）建立门户会话 —— 真正的会话在业务端口上建立。
-            using var handler = _testTransport?.Invoke(80) ?? new SocketsHttpHandler
+            using var handler = _testTransport?.Invoke(80) ?? PhysicalNetworkSelector.ConfigureHandler(new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
                 UseCookies = false,
-                UseProxy = false,
                 ConnectTimeout = TimeSpan.FromSeconds(6)
-            };
+            });
             using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
 
             using var resp = await http.GetAsync(DiscoveryUrl, ct).ConfigureAwait(false);
