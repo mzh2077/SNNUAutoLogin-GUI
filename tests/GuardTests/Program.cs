@@ -443,6 +443,58 @@ try
         && replaceRes.CredentialKeysToDelete.Contains("ref-wired")
         && replaceRes.CredentialKeysToDelete.Contains("local-any"),
         "覆盖模式替换所有规则并返回待清理旧凭据键");
+
+    // ══════════════ 规则调序、Wi-Fi 自动选网与物理网卡过滤 ══════════════
+    Console.WriteLine("\n规则调序、Wi-Fi 自动选网与物理网卡过滤");
+
+    var w1 = new ConnectionRule { Id = "w1", MatchType = ConnectionMatchType.WirelessSsid, Ssid = "SNNU-5G", Account = "a1", Operator = Operator.Campus, Enabled = true };
+    var w2 = new ConnectionRule { Id = "w2", MatchType = ConnectionMatchType.WirelessSsid, Ssid = "SNNU-Dorm", Account = "a2", Operator = Operator.Mobile, Enabled = true };
+    var w3 = new ConnectionRule { Id = "w3", MatchType = ConnectionMatchType.WirelessSsid, Ssid = "SNNU-Lab", Account = "a3", Operator = Operator.Unicom, Enabled = true };
+    var movedUp = ConnectionRuleSet.Move(new List<ConnectionRule> { w1, w2, w3 }, "w3", -1);
+    Check(movedUp.Select(r => r.Id).SequenceEqual(new[] { "w1", "w3", "w2" }), "规则上移一位后顺序正确");
+    var movedClamped = ConnectionRuleSet.Move(movedUp, "w1", -1);
+    Check(movedClamped.Select(r => r.Id).SequenceEqual(new[] { "w1", "w3", "w2" }), "首条规则上移不会越界");
+    var movedDown = ConnectionRuleSet.Move(movedUp, "w1", +1);
+    Check(movedDown.Select(r => r.Id).SequenceEqual(new[] { "w3", "w1", "w2" }), "规则下移一位后顺序正确");
+
+    string orderedExport = ConnectionRuleSync.Export(movedDown, includePasswords: false);
+    var parsedOrdered = ConnectionRuleSync.Parse(orderedExport);
+    Check(parsedOrdered.Success
+        && parsedOrdered.Entries.Select(e => e.Rule.Ssid).SequenceEqual(new[] { "SNNU-Lab", "SNNU-5G", "SNNU-Dorm" }),
+        "复制同步导出保留用户设定的规则顺序");
+
+    var ifGuid = Guid.NewGuid();
+    var scanned = new List<AvailableWifiNetwork>
+    {
+        new(ifGuid, "SNNU-Dorm", "SNNU-Dorm", HasProfile: true, IsConnected: false, Connectable: true, IsOpenNetwork: false, SignalQuality: 90),
+        new(ifGuid, "SNNU-5G", "SNNU-5G", HasProfile: true, IsConnected: false, Connectable: true, IsOpenNetwork: false, SignalQuality: 70),
+        new(ifGuid, "Random-Cafe", "Random-Cafe", HasProfile: true, IsConnected: false, Connectable: true, IsOpenNetwork: false, SignalQuality: 99)
+    };
+    var priorityRules = new List<ConnectionRule> { w1, w2, w3 }; // 5G > Dorm > Lab
+
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Unknown, "", false, priorityRules, scanned)?.Rule.Ssid == "SNNU-5G",
+        "未连接时按规则顺序优先选择排在前面的 SSID（忽略信号更强的低优先级）");
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Wired, "", false, priorityRules, scanned) is null,
+        "有线接入时不切换 Wi-Fi");
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Wireless, "My-Hotspot", true, priorityRules, scanned) is null,
+        "连着非规则内的无线网络时不强行切走");
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Wireless, "SNNU-Dorm", true, priorityRules, scanned)?.Rule.Ssid == "SNNU-5G",
+        "当前在低优先级规则 Wi-Fi 且高优先级可用时自动切向高优先级");
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Wireless, "SNNU-5G", true, priorityRules, scanned) is null,
+        "已在最高优先级可用规则 Wi-Fi 上时不重复连接");
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Unknown, "", false, priorityRules, scanned,
+        ssid => string.Equals(ssid, "SNNU-5G", StringComparison.OrdinalIgnoreCase))?.Rule.Ssid == "SNNU-Dorm",
+        "高优先级 SSID 处于冷却期时自动顺延尝试下一条可用规则");
+
+    Check(PhysicalNetworkSelector.IsVirtualAdapterDescription("Clash TUN Adapter"), "识别 Clash TUN 虚拟网卡");
+    Check(PhysicalNetworkSelector.IsVirtualAdapterDescription("WireGuard Tunnel"), "识别 WireGuard 虚拟网卡");
+    Check(PhysicalNetworkSelector.IsVirtualAdapterDescription("Hyper-V Virtual Ethernet Adapter"), "识别 Hyper-V 虚拟网卡");
+    Check(!PhysicalNetworkSelector.IsVirtualAdapterDescription("Intel(R) Wi-Fi 6 AX201 160MHz"), "放行物理无线网卡");
+    Check(!PhysicalNetworkSelector.IsVirtualAdapterDescription("Realtek PCIe GbE Family Controller"), "放行物理有线网卡");
+    Check(!PhysicalNetworkSelector.IsPhysicalCandidate(NetworkInterfaceType.Tunnel, OperationalStatus.Up, "Wintun", true, true),
+        "Tunnel 类型网卡不作为物理网卡候选");
+    Check(PhysicalNetworkSelector.IsPhysicalCandidate(NetworkInterfaceType.Ethernet, OperationalStatus.Up, "Realtek PCIe GbE", true, true),
+        "正常物理有线网卡通过筛选");
 }
 finally
 {
