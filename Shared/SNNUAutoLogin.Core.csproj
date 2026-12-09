@@ -8,6 +8,7 @@
     <InternalsVisibleTo Include="LinuxCoreTests" />
     <InternalsVisibleTo Include="PortalDiagnosticsTests" />
     <Compile Include="../Services/PortalClient.cs" Link="PortalClient.cs" />
+    <Compile Include="../Shared/PhysicalNetworkSelector.cs" Link="PhysicalNetworkSelector.cs" />
     <Compile Include="../Services/PortalPortDiscovery.cs" Link="PortalPortDiscovery.cs" />
     <Compile Include="../Services/ConnectionProfileResolver.cs" Link="ConnectionProfileResolver.cs" />
     <Compile Include="../Services/ConnectionRules.cs" Link="ConnectionRules.cs" />
