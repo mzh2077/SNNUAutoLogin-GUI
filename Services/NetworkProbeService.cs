@@ -83,6 +83,7 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
         {
             AllowAutoRedirect = false,   // 门户会把请求 302 到登录页，跟随重定向会把「被劫持」当成「能出网」
             UseProxy = false,             // 校园网门户在内网，走代理反而连不上
+            Proxy = null,
             ConnectTimeout = Timeout.InfiniteTimeSpan
         })
     {
