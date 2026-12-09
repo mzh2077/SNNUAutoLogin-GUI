@@ -10,6 +10,7 @@ namespace SNNUAutoLogin.Services;
 /// </summary>
 public sealed class WindowCloseHook : IDisposable
 {
+    private const uint WM_SIZE = 0x0005;
     private const uint WM_CLOSE = 0x0010;
 
     private readonly SubclassProc _proc;
@@ -21,6 +22,7 @@ public sealed class WindowCloseHook : IDisposable
     /// <summary>返回 true 表示已拦截（窗口保持存活）。</summary>
     public Func<bool>? InterceptClose { get; set; }
     public Action? DisplayChanged { get; set; }
+    public Action? SizeChanged { get; set; }
     public Action<Exception>? Error { get; set; }
     public bool Installed => _installed;
     public bool IsInMoveSize { get; private set; }
@@ -60,7 +62,16 @@ public sealed class WindowCloseHook : IDisposable
             try { Error?.Invoke(ex); } catch { }
         }
 
-        return DefSubclassProc(hWnd, msg, wParam, lParam);
+        IntPtr result = DefSubclassProc(hWnd, msg, wParam, lParam);
+        if (!_disposed && msg == WM_SIZE)
+        {
+            try { SizeChanged?.Invoke(); }
+            catch (Exception ex)
+            {
+                try { Error?.Invoke(ex); } catch { }
+            }
+        }
+        return result;
     }
 
     public void Dispose()

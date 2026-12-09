@@ -95,6 +95,15 @@ Check(WindowCornerGeometry.ComputeRegion(rawWin, visibleWin, 1.5, false) == new 
 Check(WindowCornerGeometry.ComputeRegion(rawWin, visibleWin, 1.0, true) is null,
     "maximized window clears custom rounded region");
 
+var win10ClassicFrameWin = new DockRect(93, 99, 534, 688);
+var win10ClientWin = new DockRect(100, 100, 520, 680);
+Check(WindowCornerGeometry.ComputeRegion(win10ClassicFrameWin, win10ClientWin, 1.0, false) == new RoundedWindowRegion(7, 1, 527, 681, 16),
+    "rounded region strips Win10 classic 7px side/bottom and 1px top border at 100% DPI");
+Check(WindowCornerGeometry.ComputeRegion(win10ClassicFrameWin, win10ClientWin, 1.5, false) == new RoundedWindowRegion(7, 1, 527, 681, 24),
+    "rounded region strips Win10 classic border at 150% DPI");
+Check(WindowCornerGeometry.ComputeRegion(win10ClassicFrameWin, win10ClientWin, 1.0, true) is null,
+    "maximized window clears Win10 client-clipped region");
+
 var borders = WindowCornerGeometry.ComputeResizeBorders(520, 680, 32, 1.0, false);
 Check(borders.Valid
     && borders.Left == new DockRect(0, 32, 5, 648)

@@ -7,14 +7,13 @@ using Windows.Graphics;
 namespace SNNUAutoLogin.Services;
 
 /// <summary>
-/// Windows 10 原生没有 DWM 窗口圆角：使用物理像素圆角区域（SetWindowRgn）裁剪窗口，
+/// Windows 10 原生没有 DWM 窗口圆角：使用物理像素圆角区域（SetWindowRgn）严格裁剪到 Win32 客户端区
+/// （GetClientRect + ClientToScreen），避免 SetWindowRgn 后 DWMWA_EXTENDED_FRAME_BOUNDS 回退为含 7px 经典边框的完整窗口矩形，
 /// 同时通过 InputNonClientPointerSource 保留左 / 右 / 下边缘的缩放拖拽热区。
 /// 最大化时自动恢复直角；Windows 11（Build &gt;= 22000）不启用。
 /// </summary>
 internal sealed class WindowCornerRounding
 {
-    private const uint DwmwaExtendedFrameBounds = 9;
-
     private readonly IntPtr _hwnd;
     private bool _regionInitialized;
     private RoundedWindowRegion? _lastRegion;
@@ -43,12 +42,27 @@ internal sealed class WindowCornerRounding
             if (!GetWindowRect(_hwnd, out var raw))
                 return;
 
-            DockRect? extendedFrame = DwmGetWindowAttribute(_hwnd, DwmwaExtendedFrameBounds, out var frame, Marshal.SizeOf<Rect>()) == 0
-                ? frame.ToRect()
-                : null;
+            DockRect? clientScreenRect = null;
+            if (!maximized)
+            {
+                if (!GetClientRect(_hwnd, out var client)
+                    || client.Right <= client.Left
+                    || client.Bottom <= client.Top)
+                    return;
+
+                var origin = new Point { X = client.Left, Y = client.Top };
+                if (!ClientToScreen(_hwnd, ref origin))
+                    return;
+
+                clientScreenRect = new DockRect(
+                    origin.X,
+                    origin.Y,
+                    client.Right - client.Left,
+                    client.Bottom - client.Top);
+            }
 
             double scale = Math.Max(96u, GetDpiForWindow(_hwnd)) / 96.0;
-            var region = WindowCornerGeometry.ComputeRegion(raw.ToRect(), extendedFrame, scale, maximized);
+            var region = WindowCornerGeometry.ComputeRegion(raw.ToRect(), clientScreenRect, scale, maximized);
 
             if (!_regionInitialized || _lastRegion != region)
             {
@@ -114,6 +128,12 @@ internal sealed class WindowCornerRounding
     private static RectInt32 ToRectInt32(DockRect r) => new(r.X, r.Y, r.Width, r.Height);
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct Point
+    {
+        public int X, Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct Rect
     {
         public int Left, Top, Right, Bottom;
@@ -133,6 +153,12 @@ internal sealed class WindowCornerRounding
     private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
 
     [DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
+
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
+
+    [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
 
     [DllImport("user32.dll")]
@@ -144,7 +170,4 @@ internal sealed class WindowCornerRounding
 
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr hObject);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmGetWindowAttribute(IntPtr hwnd, uint attribute, out Rect rect, int size);
 }

@@ -84,6 +84,44 @@ using (var separate = new PortalClient(fixture.CreateTransport))
     Check(!(await separate.GetOnlineDevicesAsync(8603)).Success,
         "regression fixture rejects a second unauthenticated client");
 
+// 3. 实时在线出口按门户返回账号的后缀判定：无后缀（或 @campus/@edu）= 校园网直连，@unicom = 联通，@mobile = 移动，@telecom = 电信
+Check(PortalClient.ResolveOperatorFromPortalAccount("20263436", Operator.Unicom) == Operator.Campus,
+    "no-suffix portal account resolves to Campus despite configured fallback");
+Check(PortalClient.ResolveOperatorFromPortalAccount("20263436@unicom", Operator.Mobile) == Operator.Unicom,
+    "@unicom portal account resolves to Unicom");
+Check(PortalClient.ResolveOperatorFromPortalAccount("20263436@mobile", Operator.Campus) == Operator.Mobile,
+    "@mobile portal account resolves to Mobile");
+Check(PortalClient.ResolveOperatorFromPortalAccount("20263436@telecom", Operator.Campus) == Operator.Telecom,
+    "@telecom portal account resolves to Telecom");
+Check(PortalClient.ResolveOperatorFromPortalAccount("20263436@UNiCom ", Operator.Mobile) == Operator.Unicom,
+    "mixed-case and trailing whitespace portal suffix is normalized");
+Check(PortalClient.ResolveOperatorFromPortalAccount("20263436@campus", Operator.Mobile) == Operator.Campus
+    && PortalClient.ResolveOperatorFromPortalAccount("20263436@edu", Operator.Mobile) == Operator.Campus,
+    "@campus and @edu portal suffixes resolve to Campus");
+Check(PortalClient.ResolveOperatorFromPortalAccount(null, Operator.Unicom) == Operator.Unicom
+    && PortalClient.ResolveOperatorFromPortalAccount("   ", Operator.Mobile) == Operator.Mobile,
+    "missing portal account preserves configured fallback");
+
+using (var alreadyOnlineUnicom = new PortalClient(_ => new Transport((_, _) =>
+    Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        { Content = new StringContent("当前登录账号: fixture-user@unicom 当前IP: 10.0.0.2 登录时间: 2026-12-09 10:00:00") }))))
+{
+    var r = await alreadyOnlineUnicom.LoginAsync(8603, "fixture-user", "pw", Operator.Mobile, force: true);
+    Check(r.Success && r.AlreadyOnline && r.Account == "fixture-user@unicom"
+        && PortalClient.ResolveOperatorFromPortalAccount(r.Account, Operator.Campus) == Operator.Unicom,
+        "already-online /login response preserves portal account and resolves Unicom");
+}
+
+using (var alreadyOnlineCampus = new PortalClient(_ => new Transport((_, _) =>
+    Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        { Content = new StringContent("当前登录账号: fixture-user 当前IP: 10.0.0.3 登录时间: 2026-12-09 10:00:00") }))))
+{
+    var r = await alreadyOnlineCampus.LoginAsync(8603, "fixture-user@mobile", "pw", Operator.Mobile, force: true);
+    Check(r.Success && r.AlreadyOnline && r.Account == "fixture-user"
+        && PortalClient.ResolveOperatorFromPortalAccount(r.Account, Operator.Mobile) == Operator.Campus,
+        "already-online /login response without suffix resolves to Campus despite configured Mobile");
+}
+
 // 1. 端口轮转兜底：在 8601 登录后，经 8602 刷新设备列表时应自动回查已认证的 8601
 var rotation = new PortRotationFixture();
 using (var client = new PortalClient(rotation.CreateTransport))
