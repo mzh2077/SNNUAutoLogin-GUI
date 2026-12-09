@@ -33,6 +33,7 @@ public sealed class AppRuntime : IAsyncDisposable
 
     private MainWindow? _window;
     private NetworkWatch? _netWatch;
+    private WifiAutoConnector? _wifiAuto;
     private SessionGuard? _session;
     private readonly StayAwake _stayAwake = new();
     private volatile bool _suspended;
@@ -343,8 +344,22 @@ public sealed class AppRuntime : IAsyncDisposable
             Devices.Invalidate();
             Guard.NotifyNetworkChanged(); // 换网了，守卫顺手评估一次
             Coordinator.InvalidateNetwork();
+            _wifiAuto?.TriggerCheck(triggerScan: true);
         });
         _netWatch.Start();
+
+        if (!IsUiTest)
+        {
+            _wifiAuto = new WifiAutoConnector(
+                Dispatcher,
+                Store,
+                Access,
+                Ports,
+                Coordinator,
+                () => Exiting || _disposed || Coordinator.PeriodicPaused,
+                AddLog);
+            _wifiAuto.Start();
+        }
 
         // 同时在线设备监测：自己一个后台循环，不占巡检的锁
         Guard.Start();
@@ -429,8 +444,11 @@ public sealed class AppRuntime : IAsyncDisposable
         {
             Coordinator.RequestImmediateCheck();
             Guard.NotifyNetworkChanged();
+            _wifiAuto?.TriggerCheck(triggerScan: true);
         }
     }
+
+    public void TriggerWifiAutoConnect(bool triggerScan = true) => _wifiAuto?.TriggerCheck(triggerScan);
 
     /// <summary>周期巡检是否已因息屏而暂停（界面用它改倒计时文案）。</summary>
     public bool ChecksPaused => Coordinator.PeriodicPaused;
@@ -743,6 +761,9 @@ public sealed class AppRuntime : IAsyncDisposable
     {
         if (_disposed) return;
         _disposed = true;
+
+        _wifiAuto?.Dispose();
+        _wifiAuto = null;
 
         _netWatch?.Dispose();
         _netWatch = null;

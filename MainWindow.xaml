@@ -1780,6 +1780,20 @@
                                                                 Orientation="Horizontal"
                                                                 Spacing="2">
                                                                 <Button
+                                                                    Click="OnRuleMoveUpClicked"
+                                                                    Style="{StaticResource SmallButtonStyle}"
+                                                                    Content="↑"
+                                                                    IsEnabled="{Binding CanMoveUp}"
+                                                                    ToolTipService.ToolTip="上移（提高优先级）"
+                                                                    Tag="{Binding Rule}" />
+                                                                <Button
+                                                                    Click="OnRuleMoveDownClicked"
+                                                                    Style="{StaticResource SmallButtonStyle}"
+                                                                    Content="↓"
+                                                                    IsEnabled="{Binding CanMoveDown}"
+                                                                    ToolTipService.ToolTip="下移（降低优先级）"
+                                                                    Tag="{Binding Rule}" />
+                                                                <Button
                                                                     Click="OnRuleEditClicked"
                                                                     Style="{StaticResource SmallButtonStyle}"
                                                                     Content="编辑"
@@ -1800,7 +1814,7 @@
                                             x:Name="RulesFallbackHint"
                                             Margin="0,4,0,0"
                                             Style="{StaticResource HintStyle}"
-                                            Text="没命中任何规则时，就用上面的默认账号。"
+                                            Text="按从上到下顺序优先检索并连接可用 Wi-Fi；没命中任何规则时，用上面的默认账号。"
                                             Visibility="Collapsed" />
                                     </StackPanel>
                                 </Expander>
