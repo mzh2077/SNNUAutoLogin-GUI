@@ -16,7 +16,12 @@ SNNU 校园网助手客户端。可以在 Windows 托盘后台运行，支持断
 
 [Windows 下载](https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest) · [Linux 预览版](https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/tag/linux-1.6.0) · [反馈问题](https://github.com/mzh2077/SNNUAutoLogin-GUI/issues)
 
-![Windows 客户端主界面，在线设备使用演示数据](docs/screenshots/windows-overview.jpg)
+![Windows 客户端主界面，账号与在线设备均为演示数据](docs/screenshots/windows-overview.jpg)
+
+<p align="center">
+  <img src="docs/screenshots/windows-settings.jpg" width="48%" alt="设置页：账号与出口、自动连接与重连">
+  <img src="docs/screenshots/windows-advanced.jpg" width="48%" alt="高级设置：在线检查间隔、定时重新认证、同时在线设备">
+</p>
 
 ## 安装与登录
 

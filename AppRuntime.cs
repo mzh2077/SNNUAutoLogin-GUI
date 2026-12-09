@@ -27,11 +27,17 @@ public sealed class AppRuntime : IAsyncDisposable
     private readonly List<LogEntry> _rawLogs = new();
     private readonly object _logGate = new();
     private static readonly object TraceGate = new();
+    private static readonly List<string> TraceBuffer = new(64);
+    private static bool _traceFlushScheduled;
+    private static int _traceWriteCount;
 
     private MainWindow? _window;
     private NetworkWatch? _netWatch;
+    private WifiAutoConnector? _wifiAuto;
     private SessionGuard? _session;
     private readonly StayAwake _stayAwake = new();
+    private volatile bool _suspended;
+    private long _suspendToken;
     private bool _disposed;
 
     public static AppRuntime? Current { get; private set; }
@@ -129,7 +135,7 @@ public sealed class AppRuntime : IAsyncDisposable
 
         Profiles = new ConnectionProfileResolver(Store, Access, Ports);
 
-        var eventDispatcher = new EventDispatcher(() => dispatcher.HasThreadAccess, action => dispatcher.TryEnqueue(() => action()));
+        var eventDispatcher = new EventDispatcher(() => dispatcher.HasThreadAccess, action => dispatcher.TryEnqueue(() => SafeInvoke("EVENT", action)));
         Coordinator = new LoginCoordinator(Store, eventDispatcher, Profiles, Ports, launchedAtStartup, client: _portal);
         Coordinator.StateChanged += OnStateChanged;
         Coordinator.Log += AddLog;
@@ -170,13 +176,13 @@ public sealed class AppRuntime : IAsyncDisposable
             var tag = await ReleaseUpdateCheck.FindUpdateAsync(installed).ConfigureAwait(false);
             if (tag is null) return;
 
-            Dispatcher.TryEnqueue(() =>
+            Dispatcher.TryEnqueue(() => SafeInvoke("UPDATE", () =>
             {
                 if (Exiting) return;
                 NewReleaseTag = tag;
                 AddLog($"发现新版本 {tag}");
                 UpdateAvailable?.Invoke();
-            });
+            }));
         }
         catch (System.Net.Http.HttpRequestException) { }
         catch (OperationCanceledException) { }
@@ -222,8 +228,9 @@ public sealed class AppRuntime : IAsyncDisposable
         try
         {
             Tray = new TrayIcon();
-            Tray.ShowRequested += () => Dispatcher.TryEnqueue(ShowWindow);
-            Tray.CommandInvoked += () => Dispatcher.TryEnqueue(OnTrayCommand);
+            Tray.ShowRequested += () => Dispatcher.TryEnqueue(() => SafeInvoke("TRAY-SHOW", ShowWindow));
+            Tray.CommandInvoked += () => Dispatcher.TryEnqueue(() => SafeInvoke("TRAY-CMD", OnTrayCommand));
+            Tray.Error += ex => AddDiagnostic("TRAY " + ex);
 
             bool ok = Tray.Show(MenuState(), Environment.ProcessPath ?? "");
             AddLog(ok ? "已驻留任务栏托盘" : "托盘图标注册失败（系统未接受）");
@@ -232,6 +239,14 @@ public sealed class AppRuntime : IAsyncDisposable
         {
             AddLog($"托盘图标创建失败：{ex.Message}");
         }
+    }
+
+    public bool EnsureTrayVisible()
+    {
+        if (IsUiTest || _disposed || Exiting) return false;
+        if (Tray is null) AttachTray();
+        else Tray.EnsureVisible(MenuState(), Environment.ProcessPath ?? "");
+        return Tray?.IsVisible == true;
     }
 
     /// <summary>连接状态到托盘图标三态的映射：登录失败/需要验证码显示感叹号，已连接正常，其余未连接。</summary>
@@ -270,19 +285,19 @@ public sealed class AppRuntime : IAsyncDisposable
             case TrayIcon.CmdToggleReconnect:
                 Store.Settings.AutoReconnect = !Store.Settings.AutoReconnect;
                 Store.Save();
-                SettingsChanged?.Invoke();
+                NotifySettingsChanged();
                 RefreshTray();
                 break;
 
             case TrayIcon.CmdToggleTray:
                 Store.Settings.MinimizeToTray = !Store.Settings.MinimizeToTray;
                 Store.Save();
-                SettingsChanged?.Invoke();
+                NotifySettingsChanged();
                 RefreshTray();
                 break;
 
             case TrayIcon.CmdExit:
-                Exit();
+                Exit("tray-menu");
                 break;
         }
     }
@@ -296,8 +311,20 @@ public sealed class AppRuntime : IAsyncDisposable
 
         Store.Settings.AutoStart = StartupManager.IsEnabled();
         Store.Save();
-        SettingsChanged?.Invoke();
+        NotifySettingsChanged();
         RefreshTray();
+    }
+
+    private void NotifySettingsChanged()
+    {
+        try { SettingsChanged?.Invoke(); }
+        catch (Exception ex) { AddDiagnostic("SETTINGS-CHANGED " + ex); }
+    }
+
+    private void SafeInvoke(string tag, Action action)
+    {
+        try { action(); }
+        catch (Exception ex) { AddDiagnostic($"{tag} {ex}"); }
     }
 
     // ────────────────────────── 巡检 ──────────────────────────
@@ -317,19 +344,32 @@ public sealed class AppRuntime : IAsyncDisposable
             Devices.Invalidate();
             Guard.NotifyNetworkChanged(); // 换网了，守卫顺手评估一次
             Coordinator.InvalidateNetwork();
+            _wifiAuto?.TriggerCheck(triggerScan: true);
         });
         _netWatch.Start();
+
+        if (!IsUiTest)
+        {
+            _wifiAuto = new WifiAutoConnector(
+                Dispatcher,
+                Store,
+                Access,
+                Ports,
+                Coordinator,
+                () => Exiting || _disposed || Coordinator.PeriodicPaused,
+                AddLog);
+            _wifiAuto.Start();
+        }
 
         // 同时在线设备监测：自己一个后台循环，不占巡检的锁
         Guard.Start();
 
-        // 启动期的临时分配（XAML 解析、字体排版、图标解码）用完就没价值了。
-        // 6 秒后先归还一次，25 秒后再收一次尾 —— 以前只等 20 秒，任务管理器里
-        // 前 20 秒一直挂着 170MB，看起来像是内存泄漏。
-        _ = Task.Delay(6000).ContinueWith(_ => MemoryOptimizer.Trim(force: true),
-            TaskScheduler.Default);
-        _ = Task.Delay(25000).ContinueWith(_ => MemoryOptimizer.Trim(force: true),
-            TaskScheduler.Default);
+        // 启动期的临时分配（XAML 解析、字体排版、图标解码）仅在无可见窗口时回收，
+        // 避免交互期间 EmptyWorkingSet 触发页面错误导致窗口卡顿。
+        MemoryOptimizer.TrimInBackground(6000, force: true, emptyWorkingSet: true,
+            shouldTrim: () => _window is null || _window.IsHiddenToTray);
+        MemoryOptimizer.TrimInBackground(25000, force: true, emptyWorkingSet: true,
+            shouldTrim: () => _window is null || _window.IsHiddenToTray);
     }
 
     // ────────────────────────── 锁屏保持 ──────────────────────────
@@ -358,8 +398,10 @@ public sealed class AppRuntime : IAsyncDisposable
             _stayAwake.Start();
 
             _session = new SessionGuard();
-            _session.LockChanged += locked => Dispatcher.TryEnqueue(() => OnSessionLockChanged(locked));
-            _session.Resumed += () => Dispatcher.TryEnqueue(OnSystemResumed);
+            _session.LockChanged += locked => Dispatcher.TryEnqueue(() => SafeInvoke("SESSION-LOCK", () => OnSessionLockChanged(locked)));
+            _session.DisplayChanged += off => Dispatcher.TryEnqueue(() => SafeInvoke("SESSION-DISPLAY", () => OnDisplayChanged(off)));
+            _session.Suspended += () => Dispatcher.TryEnqueue(() => SafeInvoke("SESSION-SUSPEND", OnSystemSuspended));
+            _session.Resumed += () => Dispatcher.TryEnqueue(() => SafeInvoke("SESSION-RESUME", OnSystemResumed));
             _session.Start();
 
             if (!_session.Available)
@@ -375,20 +417,26 @@ public sealed class AppRuntime : IAsyncDisposable
         }
     }
 
-    /// <summary>按「设置开关 + 当前锁屏状态」决定是否让系统保持运行、是否暂停周期巡检。</summary>
+    /// <summary>按「设置开关 + 当前是否离开」决定是否让系统保持运行、是否暂停周期巡检。</summary>
     public void ApplyLockPolicy()
     {
         if (_disposed) return;
 
         bool keep = Store.Settings.KeepAliveOnLock;
         bool locked = IsSessionLocked;
+        bool displayOff = _session?.IsDisplayOff == true;
+
+        // 「人不在」有三种表现：锁屏、息屏、系统已进入待机。
+        // 以前只看锁屏，合盖后 Windows 可能几十秒都不发 WTS 锁屏，甚至根本不发，
+        // 巡检就一直在待机里敲门户（每次 8 秒超时），S0 待机被反复打断，风扇跟着转。
+        bool away = locked || displayOff || _suspended;
+
         _stayAwake.Set(keep && locked);
 
-        // 关掉「锁屏保持」又锁上屏时，把周期巡检和守卫评估一起停掉：
-        // 这两条每 15 / 60 秒就要发一次网络请求，S0 待机会被反复打断，合盖后风扇就一阵一阵响。
-        // 网络变化、系统唤醒仍会触发单轮检测，不影响掉线后重连。
+        // 关掉「锁屏保持」时，人不在就不发任何主动网络请求。网络变化、系统唤醒仍会触发单轮检测，
+        // 不影响回来之后的重连。
         bool wasPaused = Coordinator.PeriodicPaused;
-        bool pause = locked && !keep;
+        bool pause = away && !keep;
         Coordinator.PeriodicPaused = pause;
         Guard.PeriodicPaused = pause;
 
@@ -396,8 +444,11 @@ public sealed class AppRuntime : IAsyncDisposable
         {
             Coordinator.RequestImmediateCheck();
             Guard.NotifyNetworkChanged();
+            _wifiAuto?.TriggerCheck(triggerScan: true);
         }
     }
+
+    public void TriggerWifiAutoConnect(bool triggerScan = true) => _wifiAuto?.TriggerCheck(triggerScan);
 
     /// <summary>周期巡检是否已因息屏而暂停（界面用它改倒计时文案）。</summary>
     public bool ChecksPaused => Coordinator.PeriodicPaused;
@@ -425,10 +476,49 @@ public sealed class AppRuntime : IAsyncDisposable
         if (!paused) Coordinator.RequestImmediateCheck();
     }
 
+    private void OnDisplayChanged(bool off)
+    {
+        bool before = Coordinator.PeriodicPaused;
+        ApplyLockPolicy();
+        bool after = Coordinator.PeriodicPaused;
+
+        if (before == after) return;
+
+        AddLog(after
+            ? "屏幕已关闭：暂停周期巡检，亮屏后恢复"
+            : "屏幕已点亮：恢复周期巡检");
+    }
+
+    private void OnSystemSuspended()
+    {
+        _suspended = true;
+        long token = System.Threading.Interlocked.Increment(ref _suspendToken);
+        ApplyLockPolicy();
+        AddLog("系统即将进入待机：暂停周期巡检");
+
+        // 保险：个别时候系统否决了这次待机，不会补发恢复通知，标志位会一直挂着。
+        _ = Task.Delay(TimeSpan.FromSeconds(90)).ContinueWith(_ =>
+        {
+            if (System.Threading.Interlocked.Read(ref _suspendToken) != token) return;
+
+            Dispatcher.TryEnqueue(() =>
+            {
+                if (!_suspended) return;
+                _suspended = false;
+                ApplyLockPolicy();
+                AddLog("待机未真正进入，已恢复周期巡检");
+            });
+        }, TaskScheduler.Default);
+    }
+
     private void OnSystemResumed()
     {
+        _suspended = false;
+        System.Threading.Interlocked.Increment(ref _suspendToken);
+
         // 睡眠会丢掉执行状态请求，醒来先重新申领，再立刻补一次认证
         _stayAwake.Reassert();
+        ApplyLockPolicy();
         AddLog("系统从睡眠恢复，重新检测认证状态");
         Access.Invalidate();
         Ports.Invalidate();
@@ -439,6 +529,17 @@ public sealed class AppRuntime : IAsyncDisposable
 
     /// <summary>开发自检：模拟一次锁屏 / 解锁，走真实事件的同一处理路径。</summary>
     internal void SimulateSessionLock(bool locked) => _session?.SimulateLock(locked);
+
+    /// <summary>开发自检：模拟息屏 / 亮屏。</summary>
+    internal void SimulateDisplayOff(bool off) => _session?.SimulateDisplay(off);
+
+    /// <summary>当前显示器是否已关闭。</summary>
+    public bool DisplayIsOff => _session?.IsDisplayOff == true;
+
+    /// <summary>开发自检用：会话监听的内部状态。</summary>
+    internal string SessionDebug => _session is { } s
+        ? $"hwnd=0x{s.Handle.ToInt64():X} avail={s.Available} display={s.DisplayNotifyRegistered} locked={s.IsLocked} off={s.IsDisplayOff}"
+        : "null";
 
     private void OnStateChanged(ConnState state, LoginResult? result)
     {
@@ -452,9 +553,10 @@ public sealed class AppRuntime : IAsyncDisposable
         // 要验证码就得有人看着：把窗口叫回来（驻留托盘时也算）。
         // 锁屏时叫了也看不见，等解锁时再召回。
         if (state == ConnState.CaptchaRequired && !IsSessionLocked)
-            Dispatcher.TryEnqueue(ShowWindow);
+            Dispatcher.TryEnqueue(() => SafeInvoke("CAPTCHA-SHOW", ShowWindow));
 
-        StateChanged?.Invoke(state, result);
+        try { StateChanged?.Invoke(state, result); }
+        catch (Exception ex) { AddDiagnostic("STATE-CHANGED " + ex); }
     }
 
     public static string LabelOf(ConnState s) => s switch
@@ -503,21 +605,80 @@ public sealed class AppRuntime : IAsyncDisposable
     }
 
     /// <summary>
-    /// 把一行运行日志追加到临时目录的 snnu_trace.txt。
-    ///
-    /// 界面上的日志只在内存里，程序一关就没了 —— 出问题时（比如守卫为什么没触发）
-    /// 没有痕迹根本查不了。这里只写日志文案，不含任何凭据内容。
+    /// 把一行运行日志追加到临时目录的 snnu_trace.txt（异步批量落盘，避免在 UI 线程同步写文件卡顿）。
     /// </summary>
     internal static void TraceLine(string text)
     {
         try
         {
+            string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {text}\n";
+            bool schedule = false;
+            bool immediate = false;
             lock (TraceGate)
-            System.IO.File.AppendAllText(
-                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "snnu_trace.txt"),
-                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {text}\n");
+            {
+                TraceBuffer.Add(line);
+                if (TraceBuffer.Count >= 64)
+                {
+                    immediate = true;
+                }
+                else if (!_traceFlushScheduled)
+                {
+                    _traceFlushScheduled = true;
+                    schedule = true;
+                }
+            }
+
+            if (immediate)
+            {
+                _ = Task.Run(FlushTrace);
+            }
+            else if (schedule)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(250).ConfigureAwait(false);
+                        FlushTrace();
+                    }
+                    catch { }
+                });
+            }
         }
         catch { }
+    }
+
+    internal static void FlushTrace()
+    {
+        try
+        {
+            lock (TraceGate)
+            {
+                _traceFlushScheduled = false;
+                if (TraceBuffer.Count == 0) return;
+
+                string chunk = string.Concat(TraceBuffer);
+                TraceBuffer.Clear();
+                AppendTraceChunkToDisk(chunk);
+            }
+        }
+        catch { }
+    }
+
+    private static void AppendTraceChunkToDisk(string chunk)
+    {
+        string temp = System.IO.Path.GetTempPath();
+        string tracePath = System.IO.Path.Combine(temp, "snnu_trace.txt");
+        if ((++_traceWriteCount & 0x3F) == 0 && System.IO.File.Exists(tracePath))
+        {
+            var info = new System.IO.FileInfo(tracePath);
+            if (info.Length > 2 * 1024 * 1024)
+            {
+                string prevPath = System.IO.Path.Combine(temp, "snnu_trace.prev.txt");
+                System.IO.File.Move(tracePath, prevPath, overwrite: true);
+            }
+        }
+        System.IO.File.AppendAllText(tracePath, chunk);
     }
 
     // ────────────────────────── 旧版 hosts 残留 ──────────────────────────
@@ -574,10 +735,11 @@ public sealed class AppRuntime : IAsyncDisposable
         if (ReferenceEquals(_window, window)) _window = null;
     }
 
-    public async void Exit()
+    public async void Exit(string reason = "unspecified")
     {
         if (Exiting) return;
-        _window?.PersistToStore();
+        AddDiagnostic($"LIFECYCLE Exit requested reason={reason} pid={Environment.ProcessId}");
+        try { _window?.PersistToStore(); } catch { }
         Exiting = true;
         try
         {
@@ -590,7 +752,8 @@ public sealed class AppRuntime : IAsyncDisposable
         finally
         {
             ShutdownComplete = true;
-            Application.Current.Exit();
+            FlushTrace();
+            try { Application.Current.Exit(); } catch { }
         }
     }
 
@@ -598,6 +761,9 @@ public sealed class AppRuntime : IAsyncDisposable
     {
         if (_disposed) return;
         _disposed = true;
+
+        _wifiAuto?.Dispose();
+        _wifiAuto = null;
 
         _netWatch?.Dispose();
         _netWatch = null;

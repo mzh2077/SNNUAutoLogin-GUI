@@ -449,8 +449,22 @@ public sealed partial class MainWindow
         bool originalKeep = _rt.Store.Settings.KeepAliveOnLock;
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"setting          = {_rt.Store.Settings.KeepAliveOnLock}  wts={_rt.SessionWatchAvailable}");
+        sb.AppendLine($"session          = {_rt.SessionDebug}");
         sb.AppendLine($"locked(before)   = {_rt.IsSessionLocked}");
+        sb.AppendLine($"display(before)  = {_rt.DisplayIsOff}");
         sb.AppendLine($"awake(before)    = {_rt.StayAwakeActive}  paused={_rt.ChecksPaused}");
+
+        // 回归点：合盖时 Windows 往往先关屏、几十秒后才锁屏，甚至根本不锁屏。
+        // 以前只认锁屏，这段时间巡检照跑，把 S0 待机反复叫醒 —— 风扇就是这么转起来的。
+        _rt.Store.Settings.KeepAliveOnLock = false;
+        _rt.ApplyLockPolicy();
+        _rt.SimulateDisplayOff(true);
+        await Task.Delay(900);
+        sb.AppendLine($"display off      = {_rt.DisplayIsOff}  paused={_rt.ChecksPaused}（未锁屏，期望 True / True）");
+
+        _rt.SimulateDisplayOff(false);
+        await Task.Delay(600);
+        sb.AppendLine($"display on       = {_rt.DisplayIsOff}  paused={_rt.ChecksPaused}（期望 False / False）");
 
         _rt.SimulateSessionLock(true);
         await Task.Delay(1500);

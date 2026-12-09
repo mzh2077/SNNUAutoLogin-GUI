@@ -1205,7 +1205,7 @@
                                             <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE945;" />
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock Style="{StaticResource RowTitleStyle}" Text="锁屏时保持在线" />
-                                                <TextBlock Style="{StaticResource RowDescStyle}" Text="锁屏后阻止系统睡眠" />
+                                                <TextBlock Style="{StaticResource RowDescStyle}" Text="开启后阻止系统睡眠，关闭后息屏即暂停检测" />
                                             </StackPanel>
                                             <StackPanel
                                                 Grid.Column="2"
@@ -1315,6 +1315,8 @@
 
                                 <Expander
                                     x:Name="ReauthExpander"
+                                    Expanding="OnReauthExpanderExpanding"
+                                    Loaded="OnConditionalExpanderLoaded"
                                     Style="{StaticResource SettingsExpanderStyle}">
                                     <Expander.Header>
                                         <Grid ColumnSpacing="12" Padding="4,8,4,8">
@@ -1397,6 +1399,8 @@
 
                                 <Expander
                                     x:Name="DeviceGuardCard"
+                                    Expanding="OnDeviceGuardExpanderExpanding"
+                                    Loaded="OnConditionalExpanderLoaded"
                                     Style="{StaticResource SettingsExpanderStyle}">
                                     <Expander.Header>
                                         <Grid ColumnSpacing="12" Padding="4,8,4,8">
@@ -1705,6 +1709,22 @@
                                             Style="{StaticResource HintStyle}"
                                             Text="" />
 
+                                        <StackPanel
+                                            Margin="0,8,0,2"
+                                            Orientation="Horizontal"
+                                            Spacing="8">
+                                            <Button
+                                                x:Name="RulesCopyBtn"
+                                                Click="OnRulesCopyClicked"
+                                                Content="复制规则"
+                                                Style="{StaticResource SmallButtonStyle}" />
+                                            <Button
+                                                x:Name="RulesPasteBtn"
+                                                Click="OnRulesPasteClicked"
+                                                Content="粘贴同步"
+                                                Style="{StaticResource SmallButtonStyle}" />
+                                        </StackPanel>
+
                                         <StackPanel x:Name="RulesEmptyPanel" Margin="0,8,0,0">
                                             <TextBlock
                                                 x:Name="RulesEmptyText"
@@ -1760,6 +1780,20 @@
                                                                 Orientation="Horizontal"
                                                                 Spacing="2">
                                                                 <Button
+                                                                    Click="OnRuleMoveUpClicked"
+                                                                    Style="{StaticResource SmallButtonStyle}"
+                                                                    Content="↑"
+                                                                    IsEnabled="{Binding CanMoveUp}"
+                                                                    ToolTipService.ToolTip="上移（提高优先级）"
+                                                                    Tag="{Binding Rule}" />
+                                                                <Button
+                                                                    Click="OnRuleMoveDownClicked"
+                                                                    Style="{StaticResource SmallButtonStyle}"
+                                                                    Content="↓"
+                                                                    IsEnabled="{Binding CanMoveDown}"
+                                                                    ToolTipService.ToolTip="下移（降低优先级）"
+                                                                    Tag="{Binding Rule}" />
+                                                                <Button
                                                                     Click="OnRuleEditClicked"
                                                                     Style="{StaticResource SmallButtonStyle}"
                                                                     Content="编辑"
@@ -1780,7 +1814,7 @@
                                             x:Name="RulesFallbackHint"
                                             Margin="0,4,0,0"
                                             Style="{StaticResource HintStyle}"
-                                            Text="没命中任何规则时，就用上面的默认账号。"
+                                            Text="按从上到下顺序优先检索并连接可用 Wi-Fi；没命中任何规则时，用上面的默认账号。"
                                             Visibility="Collapsed" />
                                     </StackPanel>
                                 </Expander>
@@ -2008,5 +2042,15 @@
                 </ScrollViewer>
             </Grid>
         </NavigationView>
+
+        <!--  Windows 10 自定义圆角的外框描边：贴在最顶层防锯齿，不拦截鼠标命中  -->
+        <Border
+            x:Name="WindowCornerFrame"
+            Grid.RowSpan="2"
+            BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            IsHitTestVisible="False"
+            Visibility="Collapsed" />
     </Grid>
 </Window>

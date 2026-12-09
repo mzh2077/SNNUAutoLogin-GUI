@@ -375,6 +375,129 @@ try
     offSpec[307] = (byte)'t';
     var (fallback, fallbackOk) = NetworkAccessService.ParseSsid(offSpec);
     Check(fallbackOk && fallback == "test", "非规范偏移时兜底扫描能解出 SSID");
+
+    // ══════════════ 连接规则复制粘贴同步 ══════════════
+    Console.WriteLine("\n连接规则同步");
+
+    var syncSource = new List<ConnectionRule>
+    {
+        new() { Id = "r-wired", MatchType = ConnectionMatchType.Wired, Account = "20240001", Operator = Operator.Campus, Enabled = true },
+        new() { Id = "r-ssid", MatchType = ConnectionMatchType.WirelessSsid, Ssid = "SNNU-Dorm", Account = "20240002", Operator = Operator.Mobile, Enabled = false }
+    };
+    var syncPasswords = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["r-wired"] = "pwd-wired",
+        ["r-ssid"] = "pwd-ssid"
+    };
+
+    string exportedWithPwd = ConnectionRuleSync.Export(syncSource, k => syncPasswords.GetValueOrDefault(k, ""), includePasswords: true);
+    Check(exportedWithPwd.StartsWith(ConnectionRuleSync.Prefix, StringComparison.Ordinal), "导出的规则文本带版本前缀");
+
+    string wrappedWithWhitespace = exportedWithPwd[..24] + "\r\n  " + exportedWithPwd[24..] + "  \n";
+    var parsedWithPwd = ConnectionRuleSync.Parse(wrappedWithWhitespace);
+    Check(parsedWithPwd.Success && parsedWithPwd.Entries.Count == 2
+        && parsedWithPwd.Entries[0].Rule.MatchType == ConnectionMatchType.Wired
+        && parsedWithPwd.Entries[0].Password == "pwd-wired"
+        && parsedWithPwd.Entries[1].Rule.Ssid == "SNNU-Dorm"
+        && parsedWithPwd.Entries[1].Rule.Enabled == false
+        && parsedWithPwd.Entries[1].Password == "pwd-ssid",
+        "带换行和空格的规则文本往返解析保留全部字段与密码");
+
+    string exportedNoPwd = ConnectionRuleSync.Export(syncSource, k => syncPasswords.GetValueOrDefault(k, ""), includePasswords: false);
+    var parsedNoPwd = ConnectionRuleSync.Parse(exportedNoPwd);
+    Check(parsedNoPwd.Success && parsedNoPwd.Entries.All(e => e.Password is null), "不含密码导出时不会泄露密码");
+
+    var parsedRawJson = ConnectionRuleSync.Parse("{\"version\":1,\"rules\":[{\"matchType\":\"WirelessAny\",\"account\":\"20240003\",\"operator\":\"Telecom\"}]}");
+    Check(parsedRawJson.Success && parsedRawJson.Entries.Count == 1
+        && parsedRawJson.Entries[0].Rule.MatchType == ConnectionMatchType.WirelessAny
+        && parsedRawJson.Entries[0].Rule.Operator == Operator.Telecom
+        && parsedRawJson.Entries[0].Rule.Enabled,
+        "支持直接粘贴原始 JSON 并默认启用");
+
+    Check(!ConnectionRuleSync.Parse("BAD-PREFIX:abc").Success, "非法前缀被拒绝");
+    Check(!ConnectionRuleSync.Parse(ConnectionRuleSync.Prefix + "!!!invalid-base64!!!").Success, "损坏 Base64 被拒绝");
+    Check(!ConnectionRuleSync.Parse("{\"version\":99,\"rules\":[]}").Success, "不支持的规则版本被拒绝");
+    Check(!ConnectionRuleSync.Parse("{\"version\":1,\"rules\":[]}").Success, "空规则列表被拒绝");
+
+    var localExisting = new List<ConnectionRule>
+    {
+        new() { Id = "local-wired", MatchType = ConnectionMatchType.Wired, Account = "old-acc", Operator = Operator.Unicom, Enabled = true, PasswordRef = "ref-wired" },
+        new() { Id = "local-any", MatchType = ConnectionMatchType.WirelessAny, Account = "keep-me", Operator = Operator.Mobile, Enabled = true }
+    };
+
+    var mergeNoPwd = ConnectionRuleSync.Merge(localExisting, parsedNoPwd.Entries, RuleSyncMode.Merge);
+    Check(mergeNoPwd.AddedCount == 1 && mergeNoPwd.UpdatedCount == 1 && mergeNoPwd.Rules.Count == 3, "合并模式更新命中规则、保留其余本机规则并新增缺失规则");
+    var mergedWired = mergeNoPwd.Rules.Single(r => r.MatchType == ConnectionMatchType.Wired);
+    Check(mergedWired.Id == "local-wired" && mergedWired.CredentialKey == "ref-wired"
+        && mergedWired.Account == "20240001" && mergedWired.Operator == Operator.Campus
+        && mergeNoPwd.PasswordsToSave.Count == 0,
+        "无密码同步合并时保留本机原规则 ID 与原密码索引");
+
+    var mergeWithPwd = ConnectionRuleSync.Merge(localExisting, parsedWithPwd.Entries, RuleSyncMode.Merge);
+    Check(mergeWithPwd.PasswordsToSave.TryGetValue("ref-wired", out var savedRefPwd) && savedRefPwd == "pwd-wired"
+        && mergeWithPwd.PasswordsToSave.Count == 2,
+        "含密码同步合并时把新密码写入原凭据键");
+
+    var replaceRes = ConnectionRuleSync.Merge(localExisting, parsedWithPwd.Entries, RuleSyncMode.Replace);
+    Check(replaceRes.Rules.Count == 2 && replaceRes.AddedCount == 2
+        && replaceRes.CredentialKeysToDelete.Contains("ref-wired")
+        && replaceRes.CredentialKeysToDelete.Contains("local-any"),
+        "覆盖模式替换所有规则并返回待清理旧凭据键");
+
+    // ══════════════ 规则调序与 Wi-Fi 自动选网 ══════════════
+    Console.WriteLine("\n规则调序与 Wi-Fi 自动选网");
+
+    var w1 = new ConnectionRule { Id = "w1", MatchType = ConnectionMatchType.WirelessSsid, Ssid = "SNNU-5G", Account = "a1", Operator = Operator.Campus, Enabled = true };
+    var w2 = new ConnectionRule { Id = "w2", MatchType = ConnectionMatchType.WirelessSsid, Ssid = "SNNU-Dorm", Account = "a2", Operator = Operator.Mobile, Enabled = true };
+    var w3 = new ConnectionRule { Id = "w3", MatchType = ConnectionMatchType.WirelessSsid, Ssid = "SNNU-Lab", Account = "a3", Operator = Operator.Unicom, Enabled = true };
+    var movedUp = ConnectionRuleSet.Move(new List<ConnectionRule> { w1, w2, w3 }, "w3", -1);
+    Check(movedUp.Select(r => r.Id).SequenceEqual(new[] { "w1", "w3", "w2" }), "规则上移一位后顺序正确");
+    var movedClamped = ConnectionRuleSet.Move(movedUp, "w1", -1);
+    Check(movedClamped.Select(r => r.Id).SequenceEqual(new[] { "w1", "w3", "w2" }), "首条规则上移不会越界");
+    var movedDown = ConnectionRuleSet.Move(movedUp, "w1", +1);
+    Check(movedDown.Select(r => r.Id).SequenceEqual(new[] { "w3", "w1", "w2" }), "规则下移一位后顺序正确");
+
+    string orderedExport = ConnectionRuleSync.Export(movedDown, includePasswords: false);
+    var parsedOrdered = ConnectionRuleSync.Parse(orderedExport);
+    Check(parsedOrdered.Success
+        && parsedOrdered.Entries.Select(e => e.Rule.Ssid).SequenceEqual(new[] { "SNNU-Lab", "SNNU-5G", "SNNU-Dorm" }),
+        "复制同步导出保留用户设定的规则顺序");
+
+    var ifGuid = Guid.NewGuid();
+    var scanned = new List<AvailableWifiNetwork>
+    {
+        new(ifGuid, "SNNU-Dorm", "SNNU-Dorm", HasProfile: true, IsConnected: false, Connectable: true, IsOpenNetwork: false, SignalQuality: 90),
+        new(ifGuid, "SNNU-5G", "SNNU-5G", HasProfile: true, IsConnected: false, Connectable: true, IsOpenNetwork: false, SignalQuality: 70),
+        new(ifGuid, "Random-Cafe", "Random-Cafe", HasProfile: true, IsConnected: false, Connectable: true, IsOpenNetwork: false, SignalQuality: 99)
+    };
+    var priorityRules = new List<ConnectionRule> { w1, w2, w3 }; // 5G > Dorm > Lab
+
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Unknown, "", false, priorityRules, scanned)?.Rule.Ssid == "SNNU-5G",
+        "未连接时按规则顺序优先选择排在前面的 SSID（忽略信号更强的低优先级）");
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Wired, "", false, priorityRules, scanned) is null,
+        "有线接入时不切换 Wi-Fi");
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Wireless, "My-Hotspot", true, priorityRules, scanned) is null,
+        "连着非规则内的无线网络时不强行切走");
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Wireless, "SNNU-Dorm", true, priorityRules, scanned)?.Rule.Ssid == "SNNU-5G",
+        "当前在低优先级规则 Wi-Fi 且高优先级可用时自动切向高优先级");
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Wireless, "SNNU-5G", true, priorityRules, scanned) is null,
+        "已在最高优先级可用规则 Wi-Fi 上时不重复连接");
+    Check(WifiAutoConnectPlanner.SelectTarget(NetworkAccessKind.Unknown, "", false, priorityRules, scanned,
+        ssid => string.Equals(ssid, "SNNU-5G", StringComparison.OrdinalIgnoreCase))?.Rule.Ssid == "SNNU-Dorm",
+        "高优先级 SSID 处于冷却期时自动顺延尝试下一条可用规则");
+
+    // ══════════════ 物理网卡过滤 ══════════════
+    Console.WriteLine("\n物理网卡过滤");
+
+    Check(PhysicalNetworkSelector.IsVirtualAdapterDescription("Clash TUN Adapter"), "识别 Clash TUN 虚拟网卡");
+    Check(PhysicalNetworkSelector.IsVirtualAdapterDescription("WireGuard Tunnel"), "识别 WireGuard 虚拟网卡");
+    Check(PhysicalNetworkSelector.IsVirtualAdapterDescription("Hyper-V Virtual Ethernet Adapter"), "识别 Hyper-V 虚拟网卡");
+    Check(!PhysicalNetworkSelector.IsVirtualAdapterDescription("Intel(R) Wi-Fi 6 AX201 160MHz"), "放行物理无线网卡");
+    Check(!PhysicalNetworkSelector.IsVirtualAdapterDescription("Realtek PCIe GbE Family Controller"), "放行物理有线网卡");
+    Check(!PhysicalNetworkSelector.IsPhysicalCandidate(NetworkInterfaceType.Tunnel, OperationalStatus.Up, "Wintun", true, true),
+        "Tunnel 类型网卡不作为物理网卡候选");
+    Check(PhysicalNetworkSelector.IsPhysicalCandidate(NetworkInterfaceType.Ethernet, OperationalStatus.Up, "Realtek PCIe GbE", true, true),
+        "正常物理有线网卡通过筛选");
 }
 finally
 {

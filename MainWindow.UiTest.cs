@@ -53,6 +53,7 @@ public sealed partial class MainWindow
         // 高级页：滑杆、设备监测、连接规则（拆页后必须切过去才量得到）
         Navigate(NavPage.Advanced, animate: false);
         await Task.Delay(260);
+        CheckConditionalExpanderChevrons(sb);
         sb.AppendLine("--- advanced ---");
         sb.AppendLine($"ivSlider   = {RectOf(IntervalSlider)} val={IntervalSlider.Value}");
         sb.AppendLine($"guardCard  = {RectOf(DeviceGuardCard)}");
@@ -222,6 +223,18 @@ public sealed partial class MainWindow
             if (DeviceList.Items.Count != 2 || portal.Reads != 4)
                 throw new InvalidOperationException("Invalidation during a request lost its follow-up refresh");
 
+            ApplyState(ConnState.Online, LoginResult.Online("demo-user", "192.0.2.10", "2026-01-01 00:00:00"), false);
+            if (CurrentAccountText.Text != "demo-user" || CurrentOperatorText.Text != "校园网直连")
+                throw new InvalidOperationException("No-suffix portal account must display 校园网直连 regardless of configured outlet");
+
+            ApplyState(ConnState.Online, LoginResult.Online("demo-user@unicom", "192.0.2.10", "2026-01-01 00:00:00"), false);
+            if (CurrentAccountText.Text != "demo-user" || CurrentOperatorText.Text != "中国联通")
+                throw new InvalidOperationException("@unicom portal account must display 中国联通");
+
+            ApplyState(ConnState.Online, LoginResult.Online("demo-user@mobile", "192.0.2.10", "2026-01-01 00:00:00"), false);
+            if (CurrentAccountText.Text != "demo-user" || CurrentOperatorText.Text != "中国移动")
+                throw new InvalidOperationException("@mobile portal account must display 中国移动");
+
             ApplyState(ConnState.Online, LoginResult.Online("demo-user@telecom", "192.0.2.10", "2026-01-01 00:00:00"), false);
             if (CurrentAccountText.Text != "demo-user" || CurrentOperatorText.Text != "中国电信")
                 throw new InvalidOperationException("Current account/operator must follow the portal session");
@@ -356,6 +369,17 @@ public sealed partial class MainWindow
             _rt.Store.Load();
             LoadSettingsToUi();
             CheckPanels(2);
+            if (RulesList.ItemsSource is not System.Collections.Generic.List<RuleItem> initialItems
+                || initialItems[0].CanMoveUp || !initialItems[0].CanMoveDown
+                || !initialItems[1].CanMoveUp || initialItems[1].CanMoveDown)
+                throw new InvalidOperationException("Rule move button states did not match rule list order");
+            _rt.Store.Settings.ConnectionRules = ConnectionRuleSet.Move(
+                _rt.Store.Settings.ConnectionRules, initialItems[1].Rule.Id, -1);
+            RefreshRulesUi();
+            if (RulesList.ItemsSource is not System.Collections.Generic.List<RuleItem> reorderedItems
+                || reorderedItems[0].Rule.Account != "test-wireless"
+                || reorderedItems[1].Rule.Account != "test-wired")
+                throw new InvalidOperationException("Reordered rules were not preserved in RulesList");
             await Task.Delay(100);
             await SaveElementAsync(RulesCard, "snnu_existing_rules.png");
             var duplicate = new ConnectionRule { Id = Guid.NewGuid().ToString("N"), Account = "duplicate", MatchType = ConnectionMatchType.Wired };
@@ -382,8 +406,50 @@ public sealed partial class MainWindow
             if (RulesList.ItemsSource is not System.Collections.Generic.List<RuleItem> items || items.Count != count
                 || RulesEmptyPanel.Visibility != (populated ? Visibility.Collapsed : Visibility.Visible)
                 || RulesListPanel.Visibility != (populated ? Visibility.Visible : Visibility.Collapsed)
-                || RulesFallbackHint.Visibility != (populated ? Visibility.Visible : Visibility.Collapsed))
+                || RulesFallbackHint.Visibility != (populated ? Visibility.Visible : Visibility.Collapsed)
+                || RulesCopyBtn.IsEnabled != populated
+                || !RulesPasteBtn.IsEnabled)
                 throw new InvalidOperationException("Rule list visibility differs from stored rules");
+        }
+    }
+
+    private void CheckConditionalExpanderChevrons(StringBuilder report)
+    {
+        bool prevReauth = ReauthenticateSwitch.IsOn;
+        bool prevGuard = DeviceGuardSwitch.IsOn;
+        try
+        {
+            ReauthenticateSwitch.IsOn = false;
+            DeviceGuardSwitch.IsOn = false;
+            SyncConditionalExpanderChevrons();
+
+            var reauthChevron = FindDescendant(ReauthExpander, "ExpandCollapseChevronBorder")
+                ?? FindDescendant(ReauthExpander, "ExpandCollapseChevron");
+            var guardChevron = FindDescendant(DeviceGuardCard, "ExpandCollapseChevronBorder")
+                ?? FindDescendant(DeviceGuardCard, "ExpandCollapseChevron");
+            if (reauthChevron is null || guardChevron is null
+                || reauthChevron.Visibility != Visibility.Collapsed
+                || guardChevron.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Empty expander chevron remained visible while toggle was OFF");
+
+            ReauthExpander.IsExpanded = true;
+            DeviceGuardCard.IsExpanded = true;
+            if (ReauthExpander.IsExpanded || DeviceGuardCard.IsExpanded)
+                throw new InvalidOperationException("Empty expander opened while toggle was OFF");
+
+            ReauthenticateSwitch.IsOn = true;
+            DeviceGuardSwitch.IsOn = true;
+            SyncConditionalExpanderChevrons();
+            if (reauthChevron.Visibility != Visibility.Visible || guardChevron.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("Expander chevron stayed hidden after toggle was turned ON");
+
+            report.AppendLine("PASS empty expanders hide chevron and ignore expand when disabled");
+        }
+        finally
+        {
+            ReauthenticateSwitch.IsOn = prevReauth;
+            DeviceGuardSwitch.IsOn = prevGuard;
+            SyncConditionalExpanderChevrons();
         }
     }
 

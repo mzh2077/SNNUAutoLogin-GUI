@@ -69,6 +69,7 @@ public sealed class NetworkWatch : IDisposable
         if (_disposed) return;
 
         try { _onChanged(); }
+        catch { }
         finally
         {
             // 去抖窗口结束后才允许下一次触发（定时器跑在 UI 线程，无需加锁）
