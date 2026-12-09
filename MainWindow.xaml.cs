@@ -2611,8 +2611,7 @@ public sealed partial class MainWindow : Window
         CurrentAccountText.Text = state == ConnState.Online ? ShortAccount(account) : "—";
         CurrentOperatorLabel.Text = state is ConnState.Online or ConnState.Connecting or ConnState.CaptchaRequired
             ? "当前出口" : "待用出口";
-        var op = state == ConnState.Connecting && _requestedOperator is { } requested
-            ? requested : OperatorFromAccount(result?.Account, _rt.Coordinator.ActiveOperator);
+        var op = ResolveDisplayedOperator(state, result);
         CurrentOperatorText.Text = OperatorName(op);
 
         // 没值的字段整格藏起来，不留「—」占位
@@ -2669,14 +2668,13 @@ public sealed partial class MainWindow : Window
         return at > 0 ? account[..at] : account;
     }
 
-    private static Operator OperatorFromAccount(string? account, Operator fallback)
+    private Operator ResolveDisplayedOperator(ConnState state, LoginResult? result)
     {
-        string suffix = account?.Split('@').LastOrDefault()?.Trim().ToLowerInvariant() ?? "";
-        return suffix switch
-        {
-            "mobile" => Operator.Mobile, "unicom" => Operator.Unicom, "telecom" => Operator.Telecom,
-            "campus" or "edu" => Operator.Campus, _ => fallback
-        };
+        if (state == ConnState.Connecting && _requestedOperator is { } requested)
+            return requested;
+        if (state == ConnState.Online)
+            return PortalClient.ResolveOperatorFromPortalAccount(result?.Account, _rt.Coordinator.ActiveOperator);
+        return _rt.Coordinator.ActiveOperator;
     }
 
     /// <summary>每秒刷新一次：已连接时长、下次巡检倒计时。没值的整格隐藏。</summary>
@@ -3097,7 +3095,7 @@ public sealed partial class MainWindow : Window
             {
                 Style = (Style)Root.Resources["RowInputStyle"],
                 ItemsSource = options.Select(OperatorName).ToArray(),
-                SelectedIndex = Array.IndexOf(options, _rt.Coordinator.ActiveOperator)
+                SelectedIndex = Array.IndexOf(options, ResolveDisplayedOperator(_rt.State, _rt.LastResult))
             };
             var dialog = new ContentDialog
             {
