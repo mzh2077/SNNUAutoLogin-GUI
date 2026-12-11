@@ -60,10 +60,6 @@ public sealed class WindowCloseHook : IDisposable
         {
             if (msg == 0x0231) IsInMoveSize = true;
             if (msg == 0x0232) IsInMoveSize = false;
-            if (!_disposed && msg is 0x007E or 0x02E0 or 0x001A) // display mode, DPI, work area
-            {
-                DisplayChanged?.Invoke();
-            }
             if (msg == WM_CLOSE && !_disposed)
             {
                 if (InterceptClose?.Invoke() == true) return IntPtr.Zero;
@@ -75,6 +71,14 @@ public sealed class WindowCloseHook : IDisposable
         }
 
         IntPtr result = DefSubclassProc(hWnd, msg, wParam, lParam);
+        if (!_disposed && msg is 0x007E or 0x02E0 or 0x001A) // display mode, DPI, work area
+        {
+            try { DisplayChanged?.Invoke(); }
+            catch (Exception ex)
+            {
+                try { Error?.Invoke(ex); } catch { }
+            }
+        }
         if (!_disposed && msg == WM_SIZE)
         {
             try { SizeChanged?.Invoke(); }
