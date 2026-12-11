@@ -19,6 +19,7 @@ internal sealed class WindowCornerRounding
     private RoundedWindowRegion? _lastRegion;
     private bool _bordersInitialized;
     private ResizeBorderRects _lastBorders;
+    private bool _updating;
 
     public bool Enabled { get; }
     public bool IsRoundedActive { get; private set; }
@@ -29,15 +30,29 @@ internal sealed class WindowCornerRounding
         Enabled = WindowCornerGeometry.ShouldUseCustomRounding(Environment.OSVersion.Version.Build);
     }
 
+    public void Reset()
+    {
+        _regionInitialized = false;
+        _lastRegion = null;
+        _bordersInitialized = false;
+        _lastBorders = default;
+    }
+
     public void Update(AppWindow? appWindow, int titleBarHeightPx)
     {
-        if (!Enabled || _hwnd == IntPtr.Zero || !IsWindow(_hwnd) || IsIconic(_hwnd))
+        UpdateRegion(appWindow, redraw: true);
+        UpdateResizeBorders(appWindow, titleBarHeightPx);
+    }
+
+    public void UpdateRegion(AppWindow? appWindow, bool redraw = true)
+    {
+        if (!Enabled || _updating || _hwnd == IntPtr.Zero || !IsWindow(_hwnd) || !IsWindowVisible(_hwnd) || IsIconic(_hwnd))
             return;
 
+        _updating = true;
         try
         {
-            bool maximized = IsZoomed(_hwnd)
-                || (appWindow?.Presenter is OverlappedPresenter p && p.State == OverlappedPresenterState.Maximized);
+            bool maximized = IsMaximized(appWindow);
 
             if (!GetWindowRect(_hwnd, out var raw))
                 return;
@@ -66,36 +81,60 @@ internal sealed class WindowCornerRounding
 
             if (!_regionInitialized || _lastRegion != region)
             {
-                ApplyRegion(region);
+                ApplyRegion(region, redraw);
                 _regionInitialized = true;
                 _lastRegion = region;
                 IsRoundedActive = region is not null;
-            }
-
-            if (appWindow is not null)
-            {
-                var clientSize = appWindow.ClientSize;
-                var borders = WindowCornerGeometry.ComputeResizeBorders(
-                    clientSize.Width, clientSize.Height, titleBarHeightPx, scale, maximized);
-
-                if (!_bordersInitialized || _lastBorders != borders)
-                {
-                    ApplyResizeBorders(appWindow, borders);
-                    _bordersInitialized = true;
-                    _lastBorders = borders;
-                }
             }
         }
         catch
         {
         }
+        finally
+        {
+            _updating = false;
+        }
     }
 
-    private void ApplyRegion(RoundedWindowRegion? region)
+    public void UpdateResizeBorders(AppWindow? appWindow, int titleBarHeightPx)
+    {
+        if (!Enabled || _updating || appWindow is null || _hwnd == IntPtr.Zero || !IsWindow(_hwnd) || !IsWindowVisible(_hwnd) || IsIconic(_hwnd))
+            return;
+
+        _updating = true;
+        try
+        {
+            bool maximized = IsMaximized(appWindow);
+            double scale = Math.Max(96u, GetDpiForWindow(_hwnd)) / 96.0;
+            var clientSize = appWindow.ClientSize;
+            var borders = WindowCornerGeometry.ComputeResizeBorders(
+                clientSize.Width, clientSize.Height, titleBarHeightPx, scale, maximized);
+
+            if (!_bordersInitialized || _lastBorders != borders)
+            {
+                ApplyResizeBorders(appWindow, borders);
+                _bordersInitialized = true;
+                _lastBorders = borders;
+            }
+        }
+        catch
+        {
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    private bool IsMaximized(AppWindow? appWindow) =>
+        IsZoomed(_hwnd)
+        || (appWindow?.Presenter is OverlappedPresenter p && p.State == OverlappedPresenterState.Maximized);
+
+    private void ApplyRegion(RoundedWindowRegion? region, bool redraw)
     {
         if (region is not { } r)
         {
-            SetWindowRgn(_hwnd, IntPtr.Zero, true);
+            SetWindowRgn(_hwnd, IntPtr.Zero, redraw);
             return;
         }
 
@@ -103,7 +142,7 @@ internal sealed class WindowCornerRounding
         IntPtr hrgn = CreateRoundRectRgn(r.Left, r.Top, r.Right + 1, r.Bottom + 1, r.Diameter, r.Diameter);
         if (hrgn == IntPtr.Zero) return;
 
-        if (SetWindowRgn(_hwnd, hrgn, true) == 0)
+        if (SetWindowRgn(_hwnd, hrgn, redraw) == 0)
             DeleteObject(hrgn);
     }
 
@@ -142,6 +181,9 @@ internal sealed class WindowCornerRounding
 
     [DllImport("user32.dll")]
     private static extern bool IsWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
 
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hwnd);

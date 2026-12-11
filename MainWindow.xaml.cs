@@ -56,6 +56,7 @@ public sealed partial class MainWindow : Window
     private bool _windowClosed;
     private bool _closeQueued;
     private bool _displayLayoutQueued;
+    private bool _roundingVisualsQueued;
     private bool _manualConnecting;
     private bool _rawLogRefreshQueued;
     private bool _titleBarRegionApplied;
@@ -151,7 +152,7 @@ public sealed partial class MainWindow : Window
         {
             InterceptClose = OnCloseRequested,
             DisplayChanged = QueueDisplayLayoutRefresh,
-            SizeChanged = () => { if (_windowRounding?.Enabled == true) UpdateWindowRounding(); },
+            SizeChanged = OnWindowSizeChanged,
             Error = ex => _rt.AddDiagnostic("CLOSEHOOK " + ex)
         };
         if (!_closeHook.Installed)
@@ -190,10 +191,67 @@ public sealed partial class MainWindow : Window
         UpdateWindowRounding();
     }
 
+    private void OnWindowSizeChanged()
+    {
+        if (_windowRounding?.Enabled != true || _hiddenToTray || _windowClosed || _rt.Exiting) return;
+        _windowRounding.UpdateRegion(_appWindow, redraw: false);
+        QueueWindowRoundingVisuals();
+    }
+
     private void UpdateWindowRounding()
     {
-        if (_windowRounding is null || _windowClosed || _rt.Exiting) return;
+        if (_windowRounding is null || _hiddenToTray || _windowClosed || _rt.Exiting) return;
+        try
+        {
+            _windowRounding.UpdateRegion(_appWindow, redraw: true);
+            ApplyWindowRoundingVisuals();
+        }
+        catch (Exception ex)
+        {
+            _rt.AddDiagnostic("ROUNDING " + ex);
+        }
+    }
 
+    private void QueueWindowRoundingVisuals()
+    {
+        if (_windowRounding?.Enabled != true || _hiddenToTray || _windowClosed || _rt.Exiting || _roundingVisualsQueued) return;
+        _roundingVisualsQueued = true;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            _roundingVisualsQueued = false;
+            ApplyWindowRoundingVisuals();
+        })) _roundingVisualsQueued = false;
+    }
+
+    private void ApplyWindowRoundingVisuals()
+    {
+        if (_windowRounding is null || _hiddenToTray || _windowClosed || _rt.Exiting) return;
+        try
+        {
+            int titleBarHeightPx = GetTitleBarHeightPx();
+            _windowRounding.UpdateResizeBorders(_appWindow, titleBarHeightPx);
+            if (_uiBuilt && Root is not null)
+            {
+                bool rounded = _windowRounding.IsRoundedActive;
+                var nextRadius = rounded ? new CornerRadius(WindowCornerGeometry.LogicalCornerRadius) : new CornerRadius(0);
+                if (Root.CornerRadius != nextRadius)
+                    Root.CornerRadius = nextRadius;
+                if (WindowCornerFrame is not null)
+                {
+                    var nextVis = rounded ? Visibility.Visible : Visibility.Collapsed;
+                    if (WindowCornerFrame.Visibility != nextVis)
+                        WindowCornerFrame.Visibility = nextVis;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _rt.AddDiagnostic("ROUNDING " + ex);
+        }
+    }
+
+    private int GetTitleBarHeightPx()
+    {
         int titleBarHeightPx = 32;
         try
         {
@@ -204,21 +262,7 @@ public sealed partial class MainWindow : Window
             titleBarHeightPx = tbHeight > 0 ? tbHeight : (int)Math.Round(32 * scale);
         }
         catch { }
-
-        _windowRounding.Update(_appWindow, titleBarHeightPx);
-        if (_uiBuilt && Root is not null)
-        {
-            bool rounded = _windowRounding.IsRoundedActive;
-            var nextRadius = rounded ? new CornerRadius(WindowCornerGeometry.LogicalCornerRadius) : new CornerRadius(0);
-            if (Root.CornerRadius != nextRadius)
-                Root.CornerRadius = nextRadius;
-            if (WindowCornerFrame is not null)
-            {
-                var nextVis = rounded ? Visibility.Visible : Visibility.Collapsed;
-                if (WindowCornerFrame.Visibility != nextVis)
-                    WindowCornerFrame.Visibility = nextVis;
-            }
-        }
+        return titleBarHeightPx;
     }
 
     private void QueueDisplayLayoutRefresh()
@@ -285,10 +329,18 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarInset();
         DispatcherQueue.TryEnqueue(() =>
         {
-            ApplyTitleBarMetrics();
-            UpdateTitleBarInset();
-            UpdateTitleBarInteractiveRegion();
-            UpdateWindowRounding();
+            if (!_uiBuilt || _hiddenToTray || _windowClosed || _rt.Exiting) return;
+            try
+            {
+                ApplyTitleBarMetrics();
+                UpdateTitleBarInset();
+                UpdateTitleBarInteractiveRegion();
+                UpdateWindowRounding();
+            }
+            catch (Exception ex)
+            {
+                _rt.AddDiagnostic("TITLEBAR-INIT " + ex);
+            }
         });
     }
 
@@ -640,7 +692,11 @@ public sealed partial class MainWindow : Window
                 });
             }
             if (args.DidSizeChange || args.DidPresenterChange)
-                UpdateWindowRounding();
+            {
+                if (_windowRounding?.Enabled == true && !_hiddenToTray)
+                    _windowRounding.UpdateRegion(_appWindow, redraw: false);
+                QueueWindowRoundingVisuals();
+            }
 
             if (!args.DidPresenterChange) return;
             if (sender.Presenter is not OverlappedPresenter presenter) return;
@@ -768,6 +824,7 @@ public sealed partial class MainWindow : Window
         _logFlush = null;
         _uiClock?.Stop();
 
+        try { SetTitleBar(null); } catch { }
         Content = null;
         DropElementReferences();
 
@@ -890,6 +947,7 @@ public sealed partial class MainWindow : Window
         _saveTimer.Stop();
 
         try { _appWindow?.Hide(); } catch { }
+        _windowRounding?.Reset();
 
         TeardownUi();
         _rt.AddLog("窗口已收进托盘，界面资源已释放");

@@ -66,11 +66,13 @@ internal sealed class WifiAutoConnector : IDisposable
 
     private async Task TryStepAsync(bool triggerScan)
     {
-        if (_disposed || !await _gate.WaitAsync(0).ConfigureAwait(false))
-            return;
-
+        bool entered = false;
         try
         {
+            if (_disposed || !await _gate.WaitAsync(0).ConfigureAwait(false))
+                return;
+            entered = true;
+
             if (_disposed || _isPaused()) return;
             var settings = _store.Settings;
             if (!settings.AutoReconnect || !ConnectionRuleSet.NeedsSsid(settings.ConnectionRules))
@@ -104,7 +106,10 @@ internal sealed class WifiAutoConnector : IDisposable
         }
         finally
         {
-            _gate.Release();
+            if (entered)
+            {
+                try { _gate.Release(); } catch (ObjectDisposedException) { }
+            }
         }
     }
 
