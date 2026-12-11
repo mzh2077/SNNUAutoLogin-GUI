@@ -12,6 +12,7 @@ public sealed class WindowCloseHook : IDisposable
 {
     private const uint WM_SIZE = 0x0005;
     private const uint WM_CLOSE = 0x0010;
+    private const uint WM_NCDESTROY = 0x0082;
 
     private readonly SubclassProc _proc;
     private readonly IntPtr _hwnd;
@@ -44,6 +45,17 @@ public sealed class WindowCloseHook : IDisposable
 
     private IntPtr Handle(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data)
     {
+        if (msg == WM_NCDESTROY)
+        {
+            _disposed = true;
+            if (_installed)
+            {
+                _installed = false;
+                try { RemoveWindowSubclass(_hwnd, _proc, _id); } catch { }
+            }
+            return DefSubclassProc(hWnd, msg, wParam, lParam);
+        }
+
         try
         {
             if (msg == 0x0231) IsInMoveSize = true;
@@ -80,6 +92,7 @@ public sealed class WindowCloseHook : IDisposable
         _disposed = true;
 
         if (!_installed) return;
+        _installed = false;
 
         try
         {
