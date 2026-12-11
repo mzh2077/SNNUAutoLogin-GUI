@@ -12,6 +12,7 @@ public sealed class WindowCloseHook : IDisposable
 {
     private const uint WM_SIZE = 0x0005;
     private const uint WM_CLOSE = 0x0010;
+    private const uint WM_NCDESTROY = 0x0082;
 
     private readonly SubclassProc _proc;
     private readonly IntPtr _hwnd;
@@ -44,14 +45,21 @@ public sealed class WindowCloseHook : IDisposable
 
     private IntPtr Handle(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, IntPtr data)
     {
+        if (msg == WM_NCDESTROY)
+        {
+            _disposed = true;
+            if (_installed)
+            {
+                _installed = false;
+                try { RemoveWindowSubclass(_hwnd, _proc, _id); } catch { }
+            }
+            return DefSubclassProc(hWnd, msg, wParam, lParam);
+        }
+
         try
         {
             if (msg == 0x0231) IsInMoveSize = true;
             if (msg == 0x0232) IsInMoveSize = false;
-            if (!_disposed && msg is 0x007E or 0x02E0 or 0x001A) // display mode, DPI, work area
-            {
-                DisplayChanged?.Invoke();
-            }
             if (msg == WM_CLOSE && !_disposed)
             {
                 if (InterceptClose?.Invoke() == true) return IntPtr.Zero;
@@ -63,6 +71,14 @@ public sealed class WindowCloseHook : IDisposable
         }
 
         IntPtr result = DefSubclassProc(hWnd, msg, wParam, lParam);
+        if (!_disposed && msg is 0x007E or 0x02E0 or 0x001A) // display mode, DPI, work area
+        {
+            try { DisplayChanged?.Invoke(); }
+            catch (Exception ex)
+            {
+                try { Error?.Invoke(ex); } catch { }
+            }
+        }
         if (!_disposed && msg == WM_SIZE)
         {
             try { SizeChanged?.Invoke(); }
@@ -80,6 +96,7 @@ public sealed class WindowCloseHook : IDisposable
         _disposed = true;
 
         if (!_installed) return;
+        _installed = false;
 
         try
         {

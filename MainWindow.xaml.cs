@@ -55,7 +55,11 @@ public sealed partial class MainWindow : Window
     private bool _hiddenToTray;
     private bool _windowClosed;
     private bool _closeQueued;
-    private bool _displayLayoutQueued;
+    private DispatcherQueueTimer? _displayRefreshTimer;
+    private bool _roundingVisualsQueued;
+    private bool _titleBarLayoutQueued;
+    private bool _titleBarRegionQueued;
+    private bool _settingsInputLayoutQueued;
     private bool _manualConnecting;
     private bool _rawLogRefreshQueued;
     private bool _titleBarRegionApplied;
@@ -151,7 +155,7 @@ public sealed partial class MainWindow : Window
         {
             InterceptClose = OnCloseRequested,
             DisplayChanged = QueueDisplayLayoutRefresh,
-            SizeChanged = () => { if (_windowRounding?.Enabled == true) UpdateWindowRounding(); },
+            SizeChanged = OnWindowSizeChanged,
             Error = ex => _rt.AddDiagnostic("CLOSEHOOK " + ex)
         };
         if (!_closeHook.Installed)
@@ -190,10 +194,67 @@ public sealed partial class MainWindow : Window
         UpdateWindowRounding();
     }
 
+    private void OnWindowSizeChanged()
+    {
+        if (_windowRounding?.Enabled != true || _hiddenToTray || _windowClosed || _rt.Exiting) return;
+        _windowRounding.UpdateRegion(_appWindow, redraw: false);
+        QueueWindowRoundingVisuals();
+    }
+
     private void UpdateWindowRounding()
     {
-        if (_windowRounding is null || _windowClosed || _rt.Exiting) return;
+        if (_windowRounding is null || _hiddenToTray || _windowClosed || _rt.Exiting) return;
+        try
+        {
+            _windowRounding.UpdateRegion(_appWindow, redraw: true);
+            ApplyWindowRoundingVisuals();
+        }
+        catch (Exception ex)
+        {
+            _rt.AddDiagnostic("ROUNDING " + ex);
+        }
+    }
 
+    private void QueueWindowRoundingVisuals()
+    {
+        if (_windowRounding?.Enabled != true || _hiddenToTray || _windowClosed || _rt.Exiting || _roundingVisualsQueued) return;
+        _roundingVisualsQueued = true;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            _roundingVisualsQueued = false;
+            ApplyWindowRoundingVisuals();
+        })) _roundingVisualsQueued = false;
+    }
+
+    private void ApplyWindowRoundingVisuals()
+    {
+        if (_windowRounding is null || _hiddenToTray || _windowClosed || _rt.Exiting) return;
+        try
+        {
+            int titleBarHeightPx = GetTitleBarHeightPx();
+            _windowRounding.UpdateResizeBorders(_appWindow, titleBarHeightPx);
+            if (_uiBuilt && Root is not null)
+            {
+                bool rounded = _windowRounding.IsRoundedActive;
+                var nextRadius = rounded ? new CornerRadius(WindowCornerGeometry.LogicalCornerRadius) : new CornerRadius(0);
+                if (Root.CornerRadius != nextRadius)
+                    Root.CornerRadius = nextRadius;
+                if (WindowCornerFrame is not null)
+                {
+                    var nextVis = rounded ? Visibility.Visible : Visibility.Collapsed;
+                    if (WindowCornerFrame.Visibility != nextVis)
+                        WindowCornerFrame.Visibility = nextVis;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _rt.AddDiagnostic("ROUNDING " + ex);
+        }
+    }
+
+    private int GetTitleBarHeightPx()
+    {
         int titleBarHeightPx = 32;
         try
         {
@@ -204,67 +265,92 @@ public sealed partial class MainWindow : Window
             titleBarHeightPx = tbHeight > 0 ? tbHeight : (int)Math.Round(32 * scale);
         }
         catch { }
-
-        _windowRounding.Update(_appWindow, titleBarHeightPx);
-        if (_uiBuilt && Root is not null)
-        {
-            bool rounded = _windowRounding.IsRoundedActive;
-            var nextRadius = rounded ? new CornerRadius(WindowCornerGeometry.LogicalCornerRadius) : new CornerRadius(0);
-            if (Root.CornerRadius != nextRadius)
-                Root.CornerRadius = nextRadius;
-            if (WindowCornerFrame is not null)
-            {
-                var nextVis = rounded ? Visibility.Visible : Visibility.Collapsed;
-                if (WindowCornerFrame.Visibility != nextVis)
-                    WindowCornerFrame.Visibility = nextVis;
-            }
-        }
+        return titleBarHeightPx;
     }
 
     private void QueueDisplayLayoutRefresh()
     {
-        if (_windowClosed || _rt.Exiting || _displayLayoutQueued) return;
-        _displayLayoutQueued = true;
-        if (!DispatcherQueue.TryEnqueue(() =>
+        if (_hiddenToTray || _windowClosed || _rt.Exiting) return;
+        try
         {
-            _displayLayoutQueued = false;
-            RefreshDisplayLayout();
-        })) _displayLayoutQueued = false;
+            if (_displayRefreshTimer is null)
+            {
+                _displayRefreshTimer = DispatcherQueue.CreateTimer();
+                _displayRefreshTimer.Interval = TimeSpan.FromMilliseconds(120);
+                _displayRefreshTimer.IsRepeating = false;
+                _displayRefreshTimer.Tick += OnDisplayRefreshTick;
+            }
+            _displayRefreshTimer.Stop();
+            _displayRefreshTimer.Start();
+        }
+        catch (Exception ex)
+        {
+            _rt.AddDiagnostic("DISPLAY-QUEUE " + ex);
+        }
+    }
+
+    private void OnDisplayRefreshTick(DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (_hiddenToTray || _windowClosed || _rt.Exiting) return;
+        RefreshDisplayLayout();
     }
 
     private void RefreshDisplayLayout(DockRect? workOverride = null)
     {
-        if (_windowClosed || _rt.Exiting || _appWindow is null) return;
+        if (_hiddenToTray || _windowClosed || _rt.Exiting || _appWindow is null) return;
         try
         {
-            var area = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
+
+            var displayArea = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Nearest)
+                ?? DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Primary);
+            if (displayArea is null && workOverride is null) return;
+
+            var area = displayArea?.WorkArea ?? default;
             var work = workOverride ?? new DockRect(area.X, area.Y, area.Width, area.Height);
-            double scale = Math.Max(96, GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this))) / 96.0;
+            if (work.Width <= 0 || work.Height <= 0) return;
+
+            uint dpi = GetDpiForWindow(hwnd);
+            double scale = (dpi > 0 ? Math.Max(96u, dpi) : 96u) / 96.0;
             _rt.AddDiagnostic($"DISPLAY scale={scale:F2} work={work} position={_appWindow.Position} size={_appWindow.Size}");
             if (_appWindow.Presenter is OverlappedPresenter presenter)
             {
-                presenter.PreferredMinimumWidth = Math.Min(work.Width, (int)(420 * scale));
-                presenter.PreferredMinimumHeight = Math.Min(work.Height, (int)(560 * scale));
+                try
+                {
+                    presenter.PreferredMinimumWidth = Math.Max(1, Math.Min(work.Width, (int)(420 * scale)));
+                    presenter.PreferredMinimumHeight = Math.Max(1, Math.Min(work.Height, (int)(560 * scale)));
+                }
+                catch { }
+
                 if (presenter.State == OverlappedPresenterState.Restored)
                 {
                     var position = _appWindow.Position;
                     var size = _appWindow.Size;
                     var current = new DockRect(position.X, position.Y, size.Width, size.Height);
                     var fitted = EdgeDockGeometry.Fit(current, work);
-                    if (fitted.Width != current.Width || fitted.Height != current.Height)
+                    bool sizeChanged = fitted.Width > 0 && fitted.Height > 0
+                        && (fitted.Width != current.Width || fitted.Height != current.Height);
+                    bool posChanged = fitted.X != current.X || fitted.Y != current.Y;
+                    if (sizeChanged && posChanged)
+                        _appWindow.MoveAndResize(new RectInt32(fitted.X, fitted.Y, fitted.Width, fitted.Height));
+                    else if (sizeChanged)
                         _appWindow.Resize(new SizeInt32(fitted.Width, fitted.Height));
-                    if (fitted.X != current.X || fitted.Y != current.Y)
+                    else if (posChanged)
                         _appWindow.Move(new PointInt32(fitted.X, fitted.Y));
                 }
             }
             if (!_uiBuilt) return;
             _titleBarInset = double.NaN;
             _titleBarRegionApplied = false;
+            _windowRounding?.Reset();
             ApplyTitleBarMetrics();
             UpdateTitleBarInset();
-            UpdateTitleBarInteractiveRegion();
-            UpdateSettingsInputLayout();
-            UpdateWindowRounding();
+            QueueTitleBarInteractiveRegion();
+            QueueSettingsInputLayout();
+            _windowRounding?.UpdateRegion(_appWindow, redraw: true);
+            QueueWindowRoundingVisuals();
         }
         catch (Exception ex) { _rt.AddLog("显示布局更新失败：" + ex.Message); }
     }
@@ -285,10 +371,18 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarInset();
         DispatcherQueue.TryEnqueue(() =>
         {
-            ApplyTitleBarMetrics();
-            UpdateTitleBarInset();
-            UpdateTitleBarInteractiveRegion();
-            UpdateWindowRounding();
+            if (!_uiBuilt || _hiddenToTray || _windowClosed || _rt.Exiting) return;
+            try
+            {
+                ApplyTitleBarMetrics();
+                UpdateTitleBarInset();
+                UpdateTitleBarInteractiveRegion();
+                UpdateWindowRounding();
+            }
+            catch (Exception ex)
+            {
+                _rt.AddDiagnostic("TITLEBAR-INIT " + ex);
+            }
         });
     }
 
@@ -389,17 +483,49 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void QueueTitleBarInteractiveRegion()
+    {
+        if (!_uiBuilt || _hiddenToTray || _windowClosed || _rt.Exiting || _titleBarRegionQueued) return;
+        _titleBarRegionQueued = true;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            _titleBarRegionQueued = false;
+            UpdateTitleBarInteractiveRegion();
+        })) _titleBarRegionQueued = false;
+    }
+
+    private void QueueTitleBarLayoutUpdate()
+    {
+        if (!_uiBuilt || _hiddenToTray || _windowClosed || _rt.Exiting || _titleBarLayoutQueued) return;
+        _titleBarLayoutQueued = true;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            _titleBarLayoutQueued = false;
+            if (!_uiBuilt || _hiddenToTray || _windowClosed || _rt.Exiting) return;
+            try
+            {
+                UpdateTitleBarInset();
+                UpdateTitleBarInteractiveRegion();
+            }
+            catch (Exception ex)
+            {
+                _rt.AddDiagnostic("TITLEBAR-SIZE " + ex);
+            }
+        })) _titleBarLayoutQueued = false;
+    }
+
     /// <summary>
     /// 标题栏上已经没有自定义按钮了（设置入口收到左侧导航里），
     /// 这里只需保证直通区域是空的，整条标题栏都归系统拖动。
     /// </summary>
     private void UpdateTitleBarInteractiveRegion()
     {
-        if (_appWindow is null || _titleBarRegionApplied) return;
+        if (!_uiBuilt || _hiddenToTray || _windowClosed || _rt.Exiting || _appWindow is null || _titleBarRegionApplied) return;
 
         try
         {
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return;
             var id = Win32Interop.GetWindowIdFromWindow(hwnd);
             InputNonClientPointerSource.GetForWindowId(id)
                 .SetRegionRects(NonClientRegionKind.Passthrough, Array.Empty<RectInt32>());
@@ -451,7 +577,7 @@ public sealed partial class MainWindow : Window
         }
 
         // 齿轮显隐变了，标题栏的直通区域要跟着重报
-        DispatcherQueue.TryEnqueue(UpdateTitleBarInteractiveRegion);
+        QueueTitleBarInteractiveRegion();
     }
 
     private void ScheduleFitToggles()
@@ -475,9 +601,21 @@ public sealed partial class MainWindow : Window
     /// 用 Root 的实际宽度判断（含左侧导航栏），是因为 520 宽时卡片内宽只有 426，
     /// 按卡片宽度卡 440 会让默认窗口也换行。
     /// </summary>
+    private void QueueSettingsInputLayout()
+    {
+        if (!_uiBuilt || _hiddenToTray || _windowClosed || _rt.Exiting || _settingsInputLayoutQueued) return;
+        _settingsInputLayoutQueued = true;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            _settingsInputLayoutQueued = false;
+            try { UpdateSettingsInputLayout(); }
+            catch (Exception ex) { _rt.AddDiagnostic("SETTINGS-LAYOUT " + ex); }
+        })) _settingsInputLayoutQueued = false;
+    }
+
     private void UpdateSettingsInputLayout()
     {
-        if (!_uiBuilt) return;
+        if (!_uiBuilt || _hiddenToTray || _windowClosed || _rt.Exiting || Root is null) return;
 
         double width = Root.ActualWidth;
         if (width <= 0) return;
@@ -600,16 +738,8 @@ public sealed partial class MainWindow : Window
     /// <summary>标题栏首次布局完成（以及每次改尺寸、换显示器改 DPI）时，按钮才量得到实际宽高。</summary>
     private void OnTitleBarSized(object sender, SizeChangedEventArgs e)
     {
-        if (!_uiBuilt) return;
-        try
-        {
-            UpdateTitleBarInset();
-            UpdateTitleBarInteractiveRegion();
-        }
-        catch (Exception ex)
-        {
-            _rt.AddDiagnostic("TITLEBAR-SIZE " + ex);
-        }
+        if (!_uiBuilt || _hiddenToTray || _windowClosed || _rt.Exiting) return;
+        QueueTitleBarLayoutUpdate();
     }
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -633,14 +763,13 @@ public sealed partial class MainWindow : Window
 
             // 齿轮的点击区按客户区坐标算，窗口一改尺寸就得重报
             if (args.DidSizeChange)
-            {
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (_uiBuilt && !_windowClosed && !_rt.Exiting) UpdateTitleBarInteractiveRegion();
-                });
-            }
+                QueueTitleBarInteractiveRegion();
             if (args.DidSizeChange || args.DidPresenterChange)
-                UpdateWindowRounding();
+            {
+                if (_windowRounding?.Enabled == true && !_hiddenToTray)
+                    _windowRounding.UpdateRegion(_appWindow, redraw: false);
+                QueueWindowRoundingVisuals();
+            }
 
             if (!args.DidPresenterChange) return;
             if (sender.Presenter is not OverlappedPresenter presenter) return;
@@ -656,6 +785,9 @@ public sealed partial class MainWindow : Window
             _rt.AddDiagnostic("APPWINDOW-CHANGED " + ex);
         }
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hwnd);
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
@@ -768,6 +900,7 @@ public sealed partial class MainWindow : Window
         _logFlush = null;
         _uiClock?.Stop();
 
+        try { SetTitleBar(null); } catch { }
         Content = null;
         DropElementReferences();
 
@@ -888,8 +1021,10 @@ public sealed partial class MainWindow : Window
 
         _hiddenToTray = true;
         _saveTimer.Stop();
+        try { _displayRefreshTimer?.Stop(); } catch { }
 
         try { _appWindow?.Hide(); } catch { }
+        _windowRounding?.Reset();
 
         TeardownUi();
         _rt.AddLog("窗口已收进托盘，界面资源已释放");
@@ -1081,7 +1216,7 @@ public sealed partial class MainWindow : Window
             QueueRulesAccessRefresh(invalidate: true);
 
             // 首帧布局这时才算完，齿轮才量得到实际宽高
-            UpdateTitleBarInteractiveRegion();
+            QueueTitleBarInteractiveRegion();
         }
         catch (Exception ex)
         {
@@ -2063,7 +2198,7 @@ public sealed partial class MainWindow : Window
         };
 
         // 设置页三张输入卡：窗口窄于 440 才把输入框换到标题下方
-        Root.SizeChanged += (_, _) => UpdateSettingsInputLayout();
+        Root.SizeChanged += (_, _) => QueueSettingsInputLayout();
         Root.ActualThemeChanged += (_, _) => OnThemeChanged();
 
         AccountBox.TextChanged += (_, _) =>
@@ -3362,6 +3497,8 @@ public sealed partial class MainWindow : Window
 
         try { _saveTimer.Stop(); } catch { }
         try { _uiClock?.Stop(); } catch { }
+        try { _displayRefreshTimer?.Stop(); } catch { }
+        _displayRefreshTimer = null;
         _uiBuilt = false;
 
         _theme.Changed -= OnThemeChanged;
