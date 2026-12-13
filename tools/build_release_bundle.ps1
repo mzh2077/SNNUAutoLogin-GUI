@@ -89,20 +89,10 @@ $trimGroups = @{
         'System.Runtime.Serialization.Formatters.dll'
         'System.ServiceProcess.dll'
     )
-    # 诊断 / 反射元数据 / 动态代码生成
-    'diag-reflect' = @(
-        'System.Reflection.Metadata.dll'
-        'System.Reflection.Emit.dll'
-        'System.Reflection.Emit.ILGeneration.dll'
-        'System.Reflection.Primitives.dll'
-        'System.Reflection.TypeExtensions.dll'
-        'System.Diagnostics.Debug.dll'
-        'System.Diagnostics.DiagnosticSource.dll'
-        'System.Diagnostics.FileVersionInfo.dll'
-        'System.Diagnostics.StackTrace.dll'
-        'System.Diagnostics.TextWriterTraceListener.dll'
-        'System.Diagnostics.TraceSource.dll'
-    )
+    # 诊断 / 反射：整组不裁。
+    # WinRT 投影在 ItemsControl.ItemsSource 这类赋值上会走 DelegateHelpers.MakeNewCustomDelegate，
+    # 需要 System.Reflection.Emit 现场生成委托类型；System.Net.Http 又要 DiagnosticSource。
+    # 这些只在走到那一行才加载，--hosts-selftest 覆盖不到，2.0.7 首包就是启动即崩。
     # 控制台 / 数据流 / 通道
     'console-flow' = @(
         'System.Console.dll'
@@ -129,6 +119,20 @@ foreach ($g in $trimGroups.Keys) {
 }
 # 语言资源目录已由 SNNUAutoLogin.csproj 的 TrimUnusedRuntime 裁剪，只保留 zh-CN 与 en-us
 Write-Host "  共裁掉 $trimmed 个未加载程序集" -ForegroundColor Green
+
+# 裁剪之后必须还在的文件：漏了它们要么根本打不开，要么一点导航/输入就闪退。
+# 这里只是「还在不在」，不读内容，几毫秒就跑完。
+$required = @(
+    'System.Diagnostics.DiagnosticSource.dll',  # System.Net.Http 运行期要加载，缺了启动即崩
+    'WinUIEdit.dll',                            # TextBox 的编辑内核
+    'Microsoft.UI.Xaml.Phone.dll',              # NavigationViewItem 选中时要做类型解析
+    'Assets\app.ico',
+    'Assets\titlebar\icon.scale-200.png',
+    'Assets\tray\tray_connected_light.ico'
+)
+foreach ($f in $required) {
+    if (!(Test-Path -LiteralPath (Join-Path $publish $f))) { throw "裁剪后缺少必需文件：$f" }
+}
 
 # ---------------------------------------------------------------------------
 # 3. 验证裁剪后仍能跑（自检走完整代码路径，rc=0 才算过）
