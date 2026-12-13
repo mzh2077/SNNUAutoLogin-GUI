@@ -228,11 +228,12 @@
                 VerticalAlignment="Center"
                 Orientation="Horizontal"
                 Spacing="8">
+                <!--  16 逻辑像素：默认给 100% 那张，实际缩放由 ApplyTitleIcon() 按 DPI 换成 20/24/32 的位图  -->
                 <Image
                     x:Name="TitleIcon"
                     Width="16"
                     Height="16"
-                    Source="ms-appx:///Assets/app_16.png" />
+                    Source="ms-appx:///Assets/titlebar/icon.scale-100.png" />
                 <TextBlock
                     VerticalAlignment="Center"
                     FontSize="12"
@@ -672,123 +673,6 @@
                                 </StackPanel>
                             </Border>
 
-                            <!--  ────── 在线设备  ──────  -->
-                            <Expander
-                                x:Name="DeviceCard"
-                                Margin="0,0,0,24"
-                                Style="{StaticResource SettingsExpanderStyle}"
-                                Expanding="OnDeviceCardExpanding"
-                                IsExpanded="True">
-                                <Expander.Header>
-                                    <Grid Padding="4,8,4,8" ColumnSpacing="12">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-
-                                        <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE977;" />
-
-                                        <TextBlock
-                                            x:Name="DeviceSummary"
-                                            Grid.Column="1"
-                                            VerticalAlignment="Center"
-                                            FontSize="14"
-                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                            Text="在线设备：正在读取…"
-                                            TextTrimming="CharacterEllipsis" />
-                                        <Button Grid.Column="2" x:Name="DeviceRefreshBtn"
-                                            Style="{StaticResource SmallButtonStyle}" Content="刷新"
-                                            Click="OnDevicesRefreshClicked" />
-                                    </Grid>
-                                </Expander.Header>
-
-                                <StackPanel Padding="16,0,16,8">
-                                    <TextBlock x:Name="DeviceEmptyText" Style="{StaticResource HintStyle}" Text="尚未读取，点击刷新查看在线设备。" />
-
-                                    <ScrollViewer
-                                        MaxHeight="180"
-                                        HorizontalScrollBarVisibility="Disabled"
-                                        VerticalScrollBarVisibility="Auto">
-                                        <ItemsControl x:Name="DeviceList">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Grid
-                                                        Padding="0,8"
-                                                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-                                                        BorderThickness="0,1,0,0"
-                                                        ColumnSpacing="8">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-
-                                                        <StackPanel Spacing="1">
-                                                            <TextBlock
-                                                                FontSize="13"
-                                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                                                Text="{Binding DisplayName}"
-                                                                TextTrimming="CharacterEllipsis" />
-                                                            <TextBlock
-                                                                FontSize="11"
-                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                                Text="{Binding Ip}" />
-                                                            <TextBlock FontSize="11" Text="{Binding Detail}" TextWrapping="Wrap"
-                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                                        </StackPanel>
-
-                                                        <StackPanel
-                                                            Grid.Column="1"
-                                                            VerticalAlignment="Center"
-                                                            Orientation="Horizontal"
-                                                            Spacing="6">
-                                                            <TextBlock
-                                                                VerticalAlignment="Center"
-                                                                FontSize="11"
-                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                Text="{Binding Status}" />
-                                                            <Button
-                                                                Click="OnDeviceOfflineClicked"
-                                                                Content="下线"
-                                                                Style="{StaticResource SmallButtonStyle}"
-                                                                Tag="{Binding}"
-                                                                Visibility="{Binding CanForceOffline, Converter={StaticResource BoolToVisibility}}" />
-                                                            <TextBlock
-                                                                VerticalAlignment="Center"
-                                                                FontSize="11"
-                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                                Text="本机"
-                                                                Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVisibility}}" />
-                                                        </StackPanel>
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </ScrollViewer>
-
-                                    <Grid
-                                        x:Name="DeviceErrorRow"
-                                        Margin="0,4,0,0"
-                                        ColumnSpacing="8"
-                                        Visibility="Collapsed">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock
-                                            x:Name="DeviceErrorText"
-                                            VerticalAlignment="Center"
-                                            Style="{StaticResource HintStyle}"
-                                            Text="暂时读取不到设备信息" />
-                                        <HyperlinkButton
-                                            x:Name="DeviceRetryBtn"
-                                            Grid.Column="1"
-                                            Style="{StaticResource InlineLinkStyle}"
-                                            Content="重试" />
-                                    </Grid>
-                                </StackPanel>
-                            </Expander>
-
                             <!--  ────── 快捷设置：四项各一张独立卡片，间距 4  ──────  -->
                             <StackPanel Margin="0,0,0,24" Spacing="4">
                                 <Border Style="{StaticResource SettingsCardStyle}">
@@ -889,6 +773,137 @@
                                     </Grid>
                                 </Border>
                             </StackPanel>
+
+                            <!--  ────── 在线设备  ──────  -->
+                            <Expander
+                                x:Name="DeviceCard"
+                                Margin="0,0,0,24"
+                                Style="{StaticResource SettingsExpanderStyle}"
+                                Expanding="OnDeviceCardExpanding"
+                                IsExpanded="False">
+                                <Expander.Header>
+                                    <Grid Padding="4,8,4,8" ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE977;" />
+
+                                        <TextBlock
+                                            x:Name="DeviceSummary"
+                                            Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            FontSize="14"
+                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                            Text="在线设备：尚未读取"
+                                            TextTrimming="CharacterEllipsis" />
+
+                                        <!--  读取进度只占标题行，不撑开卡片，也不用改内容区高度  -->
+                                        <StackPanel
+                                            Grid.Column="2"
+                                            VerticalAlignment="Center"
+                                            Orientation="Horizontal"
+                                            Spacing="8">
+                                            <ProgressRing
+                                                x:Name="DeviceSummaryRing"
+                                                Width="16"
+                                                Height="16"
+                                                IsActive="False"
+                                                Visibility="Collapsed" />
+                                            <Button x:Name="DeviceRefreshBtn"
+                                                Style="{StaticResource SmallButtonStyle}" Content="刷新"
+                                                Click="OnDevicesRefreshClicked" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Expander.Header>
+
+                                <StackPanel Padding="16,0,16,8">
+                                    <TextBlock x:Name="DeviceEmptyText" Style="{StaticResource HintStyle}" Text="尚未读取，点击刷新查看在线设备。" />
+
+                                    <ScrollViewer
+                                        MaxHeight="180"
+                                        HorizontalScrollBarVisibility="Disabled"
+                                        VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl x:Name="DeviceList">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid
+                                                        Padding="0,8"
+                                                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                                        BorderThickness="0,1,0,0"
+                                                        ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <StackPanel Spacing="1">
+                                                            <TextBlock
+                                                                FontSize="13"
+                                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                                                Text="{Binding DisplayName}"
+                                                                TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock
+                                                                FontSize="11"
+                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                Text="{Binding Ip}" />
+                                                            <TextBlock FontSize="11" Text="{Binding Detail}" TextWrapping="Wrap"
+                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                        </StackPanel>
+
+                                                        <StackPanel
+                                                            Grid.Column="1"
+                                                            VerticalAlignment="Center"
+                                                            Orientation="Horizontal"
+                                                            Spacing="6">
+                                                            <TextBlock
+                                                                VerticalAlignment="Center"
+                                                                FontSize="11"
+                                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                Text="{Binding Status}" />
+                                                            <Button
+                                                                Click="OnDeviceOfflineClicked"
+                                                                Content="下线"
+                                                                Style="{StaticResource SmallButtonStyle}"
+                                                                Tag="{Binding}"
+                                                                Visibility="{Binding CanForceOffline, Converter={StaticResource BoolToVisibility}}" />
+                                                            <TextBlock
+                                                                VerticalAlignment="Center"
+                                                                FontSize="11"
+                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                                Text="本机"
+                                                                Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVisibility}}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+
+                                    <Grid
+                                        x:Name="DeviceErrorRow"
+                                        Margin="0,4,0,0"
+                                        ColumnSpacing="8"
+                                        Visibility="Collapsed">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock
+                                            x:Name="DeviceErrorText"
+                                            VerticalAlignment="Center"
+                                            Style="{StaticResource HintStyle}"
+                                            Text="暂时读取不到设备信息" />
+                                        <HyperlinkButton
+                                            x:Name="DeviceRetryBtn"
+                                            Grid.Column="1"
+                                            Style="{StaticResource InlineLinkStyle}"
+                                            Content="重试" />
+                                    </Grid>
+                                </StackPanel>
+                            </Expander>
 
                             <!--  ────── 最近事件  ──────  -->
                             <Expander
@@ -1004,11 +1019,11 @@
                                 <StackPanel Spacing="4">
                                     <!--  学号：宽态标题与输入同一行，输入固定 240 靠右  -->
                                     <Border Style="{StaticResource SettingsCardStyle}">
-                                        <Grid MinHeight="44" ColumnSpacing="12">
+                                        <Grid MinHeight="44" ColumnSpacing="16" VerticalAlignment="Center">
 
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" MinWidth="96" />
                                                 <ColumnDefinition x:Name="AccountColumn" Width="240" />
                                             </Grid.ColumnDefinitions>
                                             <Grid.RowDefinitions>
@@ -1039,11 +1054,11 @@
 
                                     <!--  密码：眼睛按钮放在输入框内部右侧  -->
                                     <Border Style="{StaticResource SettingsCardStyle}">
-                                        <Grid MinHeight="44" ColumnSpacing="12">
+                                        <Grid MinHeight="44" ColumnSpacing="16" VerticalAlignment="Center">
 
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" MinWidth="96" />
                                                 <ColumnDefinition x:Name="PasswordColumn" Width="240" />
                                             </Grid.ColumnDefinitions>
                                             <Grid.RowDefinitions>
@@ -1060,7 +1075,11 @@
                                                 Grid.Column="1"
                                                 VerticalAlignment="Center">
                                                 <TextBlock Style="{StaticResource RowTitleStyle}" Text="密码" />
-                                                <TextBlock Style="{StaticResource RowDescStyle}" Text="仅保存在本机，不会上传" />
+                                                <TextBlock
+                                                    Style="{StaticResource RowDescStyle}"
+                                                    Text="仅保存在本机"
+                                                    TextWrapping="NoWrap"
+                                                    TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
 
                                             <Grid
@@ -1100,11 +1119,11 @@
 
                                     <!--  出口运营商  -->
                                     <Border Style="{StaticResource SettingsCardStyle}">
-                                        <Grid MinHeight="44" ColumnSpacing="12">
+                                        <Grid MinHeight="44" ColumnSpacing="16" VerticalAlignment="Center">
 
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" MinWidth="96" />
                                                 <ColumnDefinition x:Name="OperatorColumn" Width="240" />
                                             </Grid.ColumnDefinitions>
                                             <Grid.RowDefinitions>
@@ -1423,19 +1442,23 @@
 
                                     <StackPanel x:Name="GuardRows" Padding="16,0,16,8">
 
+                                        <!--  展开区顶端只用一条实心 1px 线。
+                                             原来这里靠 Border.BorderThickness 画线，175% 缩放下 1px 会落在半像素上，
+                                             渲染成两条很淡的相邻线，看起来像重影。 -->
                                         <Border
-                                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
-                                            BorderThickness="0,1,0,0">
-                                            <Grid
-                                                MinHeight="52"
-                                                Padding="0,6"
-                                                ColumnSpacing="12">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE950;" />
+                                            Height="1"
+                                            Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                                        <Grid
+                                            MinHeight="52"
+                                            Padding="0,6"
+                                            ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                                <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE8EF;" />
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                     <TextBlock Style="{StaticResource RowTitleStyle}" Text="设备数上限" />
                                                     <TextBlock Style="{StaticResource RowDescStyle}" Text="包含本机" />
@@ -1448,8 +1471,7 @@
                                                     Style="{StaticResource RowNumberBoxStyle}"
                                                     Minimum="1"
                                                     Maximum="50" />
-                                            </Grid>
-                                        </Border>
+                                        </Grid>
 
                                         <Border
                                             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
@@ -1881,12 +1903,13 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
+                                            <!--  64 逻辑像素显示：位图取 256 那张（icon-main 渲染），175% 下才不会被放大糊掉  -->
                                             <Image
                                                 x:Name="AboutLogo"
                                                 Width="64"
                                                 Height="64"
                                                 VerticalAlignment="Center"
-                                                Source="ms-appx:///Assets/app_64.png" />
+                                                Source="ms-appx:///Assets/app_256.png" />
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock
                                                     FontSize="16"
