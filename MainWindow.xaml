@@ -2002,7 +2002,7 @@
                                                 <HyperlinkButton
                                                     Style="{StaticResource InlineLinkStyle}"
                                                     Content="Gitee"
-                                                    NavigateUri="https://gitee.com/mzh2077/SNNUAutoLogin-GUI" />
+                                                    NavigateUri="https://gitee.com/marike_86/SNNUAutoLogin-GUI" />
                                             </StackPanel>
                                         </Grid>
                                     </Border>
@@ -2029,7 +2029,7 @@
                                                 <HyperlinkButton
                                                     Style="{StaticResource InlineLinkStyle}"
                                                     Content="Gitee Issues"
-                                                    NavigateUri="https://gitee.com/mzh2077/SNNUAutoLogin-GUI/issues" />
+                                                    NavigateUri="https://gitee.com/marike_86/SNNUAutoLogin-GUI/issues" />
                                             </StackPanel>
                                         </Grid>
                                     </Border>
