@@ -1,0 +1,239 @@
+#!/usr/bin/env python
+"""把 GitHub 仓库的代码、tag、2.0 系列 release 同步到 Gitee。
+
+用法：
+    GITEE_TOKEN=xxxx python tools/sync_to_gitee.py            # 完整执行
+    GITEE_TOKEN=xxxx python tools/sync_to_gitee.py --dry-run  # 只打印计划
+    GITEE_TOKEN=xxxx python tools/sync_to_gitee.py --skip-code # 只同步 release
+
+凭据只从环境变量读，不落盘。
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+
+GH_REPO = "mzh2077/SNNUAutoLogin-GUI"
+GITEE_OWNER = "marike_86"
+GITEE_REPO = "SNNUAutoLogin-GUI"
+GITEE_API = "https://gitee.com/api/v5"
+GITEE_HTTPS = "https://gitee.com/%s/%s.git" % (GITEE_OWNER, GITEE_REPO)
+
+# 只同步这些 tag 前缀的 release 资产
+TAG_PREFIX = "2.0."
+# 资产名白名单：安装包与校验文件；便携包不上传，省容量
+ASSET_KEEP = re.compile(r"(Setup.*\.exe$)|(^SHA256SUMS[^/]*\.txt$)", re.I)
+
+CACHE = os.path.join(tempfile.gettempdir(), "snnu_gitee_cache")
+
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def gh_api(path):
+    tok = os.environ.get("GH_TOKEN")
+    req = urllib.request.Request("https://api.github.com" + path)
+    req.add_header("User-Agent", "snnu-sync")
+    if tok:
+        req.add_header("Authorization", "token " + tok)
+    return json.load(_opener.open(req, timeout=60))
+
+
+def gitee_api(method, path, params=None, form=None, timeout=120):
+    tok = os.environ.get("GITEE_TOKEN")
+    params = dict(params or {})
+    if tok:
+        params["access_token"] = tok
+    elif method != "GET":
+        raise RuntimeError("缺少环境变量 GITEE_TOKEN")
+    url = GITEE_API + path
+    data = None
+    headers = {"User-Agent": "snnu-sync"}
+    if form is not None:
+        body, ctype = _multipart(form)
+        data = body
+        headers["Content-Type"] = ctype
+        url += "?" + urllib.parse.urlencode(params)
+    else:
+        if method in ("GET", "DELETE"):
+            url += "?" + urllib.parse.urlencode(params)
+        else:
+            data = json.dumps(params).encode()
+            headers["Content-Type"] = "application/json;charset=UTF-8"
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        raw = _opener.open(req, timeout=timeout).read()
+        return json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:400]
+        raise RuntimeError("Gitee %s %s -> HTTP %d: %s" % (method, path, e.code, detail))
+
+
+def _multipart(fields):
+    """fields: [(name, value, filename, content_type)]，value 为 bytes 或 str。"""
+    boundary = "----snnu" + hashlib.md5(os.urandom(8)).hexdigest()
+    out = []
+    for name, value, filename, ctype in fields:
+        out.append(("--" + boundary + "\r\n").encode())
+        if filename:
+            out.append(
+                ('Content-Disposition: form-data; name="%s"; filename="%s"\r\n' % (name, filename)).encode()
+            )
+            out.append(("Content-Type: %s\r\n\r\n" % ctype).encode())
+            out.append(value if isinstance(value, bytes) else value.encode())
+        else:
+            out.append(('Content-Disposition: form-data; name="%s"\r\n\r\n' % name).encode())
+            out.append(value if isinstance(value, bytes) else str(value).encode())
+        out.append(b"\r\n")
+    out.append(("--" + boundary + "--\r\n").encode())
+    return b"".join(out), "multipart/form-data; boundary=" + boundary
+
+
+def run_git(args, cwd):
+    log("  $ git " + " ".join(args))
+    p = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise RuntimeError("git 失败: %s\n%s\n%s" % (" ".join(args), p.stdout, p.stderr))
+    return (p.stdout or "").strip()
+
+
+def remote_url_with_token():
+    """把 token 拼进 URL；只在本进程内存里用，不写入 git config。"""
+    tok = os.environ["GITEE_TOKEN"]
+    return "https://oauth2:%s@gitee.com/%s/%s.git" % (
+        urllib.parse.quote(tok, safe=""),
+        GITEE_OWNER,
+        GITEE_REPO,
+    )
+
+
+def sync_code(repo, dry):
+    log("\n[1/3] 代码与 tag")
+    local_tags = set(run_git(["tag", "-l"], repo).split())
+    remote = run_git(["ls-remote", GITEE_HTTPS], repo)
+    remote_tags = set()
+    for line in remote.splitlines():
+        ref = line.split("\t")[-1]
+        if ref.startswith("refs/tags/"):
+            remote_tags.add(ref[len("refs/tags/"):].rstrip("^{}"))
+    missing = sorted(local_tags - remote_tags)
+    log("  本地 tag %d 个，Gitee 已有 %d 个，缺 %d 个" % (len(local_tags), len(remote_tags), len(missing)))
+    log("  缺失: " + (", ".join(missing) if missing else "无"))
+
+    if dry:
+        log("  [dry-run] 会推送 main 与 %d 个 tag" % len(missing))
+        return
+
+    url = remote_url_with_token()
+    run_git(["push", url, "HEAD:refs/heads/main"], repo)
+    if missing:
+        run_git(["push", url] + ["refs/tags/%s:refs/tags/%s" % (t, t) for t in missing], repo)
+    log("  代码与 tag 推送完成")
+
+
+def download(asset):
+    os.makedirs(CACHE, exist_ok=True)
+    dest = os.path.join(CACHE, asset["name"])
+    if os.path.exists(dest) and os.path.getsize(dest) == asset["size"]:
+        log("  （缓存命中）%s" % asset["name"])
+        return dest
+    req = urllib.request.Request(asset["browser_download_url"])
+    req.add_header("User-Agent", "snnu-sync")
+    tok = os.environ.get("GH_TOKEN")
+    if tok and "api.github.com" in asset["browser_download_url"]:
+        req.add_header("Authorization", "token " + tok)
+    with _opener.open(req, timeout=600) as resp, open(dest, "wb") as fh:
+        while True:
+            chunk = resp.read(1 << 20)
+            if not chunk:
+                break
+            fh.write(chunk)
+    got = os.path.getsize(dest)
+    if asset["size"] and got != asset["size"]:
+        raise RuntimeError("下载大小不符 %s: %d != %d" % (asset["name"], got, asset["size"]))
+    return dest
+
+
+def sync_releases(dry):
+    log("\n[2/3] 读取 GitHub release")
+    rels = gh_api("/repos/%s/releases?per_page=60" % GH_REPO)
+    targets = [r for r in rels if r["tag_name"].startswith(TAG_PREFIX) and not r["draft"]]
+    targets.sort(key=lambda r: [int(x) for x in re.findall(r"\d+", r["tag_name"])])
+    log("  命中 %d 个版本: %s" % (len(targets), ", ".join(r["tag_name"] for r in targets)))
+
+    existing = {r["tag_name"]: r for r in gitee_api("GET", "/repos/%s/%s/releases" % (GITEE_OWNER, GITEE_REPO),
+                                                    {"page": 1, "per_page": 100})}
+    log("  Gitee 现有 release %d 个" % len(existing))
+
+    for r in targets:
+        keep = [a for a in r["assets"] if ASSET_KEEP.search(a["name"])]
+        size = sum(a["size"] for a in keep) / 1048576.0
+        state = "已存在" if r["tag_name"] in existing else "新建"
+        log("  %-8s %-6s body=%d字 资产=%d (%.1f MB)" % (r["tag_name"], state, len(r["body"] or ""), len(keep), size))
+        if dry:
+            for a in keep:
+                log("        + %s" % a["name"])
+            continue
+
+        gid = existing.get(r["tag_name"])
+        if gid:
+            gid = gid["id"]
+            gitee_api("PATCH", "/repos/%s/%s/releases/%d" % (GITEE_OWNER, GITEE_REPO, gid),
+                      {"name": r["name"] or r["tag_name"], "body": r["body"] or "",
+                       "prerelease": "true" if r["prerelease"] else "false"})
+            log("        更新说明")
+        else:
+            created = gitee_api("POST", "/repos/%s/%s/releases" % (GITEE_OWNER, GITEE_REPO),
+                                {"tag_name": r["tag_name"],
+                                 "name": r["name"] or r["tag_name"],
+                                 "body": r["body"] or "",
+                                 "prerelease": "true" if r["prerelease"] else "false"})
+            gid = created["id"]
+            log("        已创建 release id=%s" % gid)
+
+        have = {a["name"] for a in gitee_api("GET",
+                "/repos/%s/%s/releases/%d/attach_files" % (GITEE_OWNER, GITEE_REPO, gid))}
+        for a in keep:
+            if a["name"] in have:
+                log("        跳过（已上传）%s" % a["name"])
+                continue
+            path = download(a)
+            log("        上传 %s (%.1f MB) ..." % (a["name"], a["size"] / 1048576.0))
+            with open(path, "rb") as fh:
+                blob = fh.read()
+            gitee_api("POST", "/repos/%s/%s/releases/%d/attach_files" % (GITEE_OWNER, GITEE_REPO, gid),
+                      form=[("file", blob, a["name"], "application/octet-stream")], timeout=1200)
+            log("        完成 %s" % a["name"])
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--skip-code", action="store_true")
+    args = ap.parse_args()
+
+    if not args.dry_run and not os.environ.get("GITEE_TOKEN"):
+        log("缺少环境变量 GITEE_TOKEN")
+        return 2
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    log("仓库: %s" % repo)
+    if not args.skip_code:
+        sync_code(repo, args.dry_run)
+    sync_releases(args.dry_run)
+    log("\n[3/3] 完成")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
