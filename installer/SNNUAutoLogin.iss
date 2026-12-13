@@ -45,13 +45,18 @@ VersionInfoCopyright=Copyright (C) 2026 SNNU
 ; 默认装到当前用户的 Programs 目录（与 VS Code 用户版、Chrome 一致）：
 ; 不弹 UAC、不需要管理员权限，宿舍 / 实验室的受限账户也能装。
 ; 向导首屏允许切换成「为所有用户安装」（此时会装进 Program Files 并请求提权）。
-DefaultDirName={autopf}\{#AppNameEn}
+;
+; 2026-12 加了 SNNU 这一层：Windows 会把「exe 路径 → 任务栏按钮图标」的结果长期记住，
+; 旧路径一旦被记成白纸（图标提不出来），清 iconcache、重启资源管理器、重启电脑都不作数，
+; 只有换路径才恢复。多一层目录等于给以后的版本留了个干净入口。
+DefaultDirName={autopf}\SNNU\{#AppNameEn}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 DirExistsWarning=no
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-UsePreviousAppDir=yes
+; 升级时不要沿用旧目录——沿用就等于又装回被记坏的路径
+UsePreviousAppDir=no
 UsePreviousTasks=yes
 UsePreviousLanguage=yes
 AllowNoIcons=yes
