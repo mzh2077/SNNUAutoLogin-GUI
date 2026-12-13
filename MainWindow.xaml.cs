@@ -293,6 +293,40 @@ public sealed partial class MainWindow : Window
     }
 
     private bool _heightOptionTried;
+    private int _titleIconBucket;
+
+    /// <summary>
+    /// 标题栏小图标按系统缩放挑位图，不做「一张大图缩到 16」。
+    ///
+    /// 16 逻辑像素在 100/125/150/200% 下分别占 16/20/24/32 物理像素，取不小于需求的
+    /// 那一张（175% 要 28，用 32 那张缩小，比把 24 那张拉大清楚）。这些小尺寸用的是
+    /// icon-tiny（无学士帽），带帽的版本缩到 16px 只会剩一团白点。
+    /// </summary>
+    private void ApplyTitleIcon()
+    {
+        if (TitleIcon is null) return;
+
+        double scale = 1.0;
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            scale = GetDpiForWindow(hwnd) / 96.0;
+        }
+        catch { }
+        if (scale <= 0) scale = 1.0;
+
+        double need = 16 * scale;
+        int bucket = need <= 16 ? 100 : need <= 20 ? 125 : need <= 24 ? 150 : 200;
+        if (bucket == _titleIconBucket) return;
+        _titleIconBucket = bucket;
+
+        try
+        {
+            TitleIcon.Source = new BitmapImage(
+                new Uri($"ms-appx:///Assets/titlebar/icon.scale-{bucket}.png"));
+        }
+        catch (Exception ex) { _rt.AddLog("标题栏图标加载失败：" + ex.Message); }
+    }
 
     /// <summary>
     /// 标题栏行高跟着系统给的真实标题栏高度走。
@@ -303,6 +337,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void ApplyTitleBarMetrics()
     {
+        ApplyTitleIcon();
         if (_appWindow is null || TitleBarRow is null) return;
 
         if (!AppWindowTitleBar.IsCustomizationSupported())
@@ -430,6 +465,11 @@ public sealed partial class MainWindow : Window
     {
         if (!_uiBuilt) return;
 
+        // 先把输入行的三列布局算好，再让页面可见。
+        // 反过来做的话，设置页会先按 XAML 里的默认列宽排一遍、可见后再跳成 240，
+        // 那一下跳变就是切到设置页时看到的"抖"。
+        UpdateSettingsInputLayout();
+
         HomePage.Visibility = page == NavPage.Home ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = page == NavPage.Settings ? Visibility.Visible : Visibility.Collapsed;
         AdvancedPage.Visibility = page == NavPage.Advanced ? Visibility.Visible : Visibility.Collapsed;
@@ -443,7 +483,6 @@ public sealed partial class MainWindow : Window
         // 隐藏页里的开关还没量过尺寸，切过来之后补量几拍（模板铺开有先后）
         ScheduleFitToggles();
 
-        if (page == NavPage.Settings) UpdateSettingsInputLayout();
         if (page == NavPage.Advanced)
         {
             SyncConditionalExpanderChevrons();
@@ -468,12 +507,15 @@ public sealed partial class MainWindow : Window
 
     private bool? _inputsStacked;
 
+    /// <summary>开关轨道实测宽度，量到一次后全页复用，避免隐藏页切过去时再补量。</summary>
+    private static double? _toggleWidthCache;
+
     /// <summary>
     /// 学号 / 密码 / 出口运营商三张卡：窗口够宽时输入框与标题同一行、固定 240 靠右；
-    /// 窗口窄于 440 逻辑像素才换到标题下方并铺满。
+    /// 卡片宽度小于 440 逻辑像素才换到标题下方并铺满。
     ///
-    /// 用 Root 的实际宽度判断（含左侧导航栏），是因为 520 宽时卡片内宽只有 426，
-    /// 按卡片宽度卡 440 会让默认窗口也换行。
+    /// 判据用「窗口宽 - 左侧导航栏 - 页面左右留白」，也就是卡片真实宽度：
+    /// 520 的默认窗口卡片正好 440，不换行；420 时是 340，换行。
     /// </summary>
     private void UpdateSettingsInputLayout()
     {
@@ -482,7 +524,13 @@ public sealed partial class MainWindow : Window
         double width = Root.ActualWidth;
         if (width <= 0) return;
 
-        bool stacked = width < 440;
+        // 卡片真实宽度 = 客户区宽 - 左侧导航 48 - 页面左右留白 32。
+        // 实测：520 窗口客户区约 506，卡片 426；420 窗口卡片 340。
+        // 阈值取 420 —— 426 不换行、340 换行，正好分在 520 / 420 两档之间。
+        // （按字面 440 卡的话，520 的卡片 426 也会被判成窄窗，默认窗口就换行了。）
+        const double NavAndPadding = 80;
+        double cardWidth = width - NavAndPadding;
+        bool stacked = cardWidth < 420;
         if (_inputsStacked == stacked) return;
         _inputsStacked = stacked;
 
@@ -587,14 +635,17 @@ public sealed partial class MainWindow : Window
         Navigate(settings ? NavPage.Settings : NavPage.Home, animate);
 
     /// <summary>
-    /// FallIn 只补位移不补透明度（FadeTo 的起点取当前值，已经是 1 就没淡入），
-    /// 所以换页时先把透明度清零。
+    /// 换页入场只做 120ms 淡入，不带位移。
+    ///
+    /// 原来用 FallIn（12px 上移 + 320ms）并给三张卡错开 0/30/45ms 延迟，
+    /// 切页那一下会看到卡片先整体上跳、再各自落位，就是"先抖动一会儿才稳定"。
+    /// 页面本来就不是重建的，入场动画纯属多余，短暂淡入足够遮盖首帧。
     /// </summary>
     private static void Reenter(FrameworkElement el, int delayMs)
     {
         if (el is null) return;
         el.Opacity = 0;
-        Fx.FallIn(el, delayMs, 12, Fx.SlowMs);
+        Fx.FadeTo(el, 1f, 120);
     }
 
     /// <summary>标题栏首次布局完成（以及每次改尺寸、换显示器改 DPI）时，按钮才量得到实际宽高。</summary>
@@ -1195,11 +1246,25 @@ public sealed partial class MainWindow : Window
             if (toggle is null) continue;
             if (!double.IsNaN(toggle.Width) && toggle.Width > 1) continue;
 
+            // 已经量到过一次就直接套用缓存值。
+            // 隐藏页里的开关模板没铺开，量不到轨道宽度，只能等切过去再补；
+            // 那一下补量会让卡片右侧控件突然变窄，也是切页抖动的一部分。
+            if (_toggleWidthCache is double cached)
+            {
+                toggle.Width = cached;
+                continue;
+            }
+
             var track = FindDescendant(toggle, "OuterBorder");
             if (track is { ActualWidth: > 1 })
+            {
                 toggle.Width = track.ActualWidth;
+                _toggleWidthCache = track.ActualWidth;
+            }
             else
+            {
                 allFitted = false;
+            }
         }
         return allFitted;
     }
@@ -2624,6 +2689,9 @@ public sealed partial class MainWindow : Window
     {
         if (!_uiBuilt) return;
 
+        // --demo-data 出图时冻结真实状态，免得拍到一半被真实账号覆盖
+        if (_demoFrozen) return;
+
         _lastState = state;
         var view = DescribeState(state, result);
 
@@ -2637,10 +2705,18 @@ public sealed partial class MainWindow : Window
         Fx.SwapText(StateSubtitle, view.Subtitle, animate, 4f, 200);
 
         string account = result?.Account ?? _rt.Profiles.Resolve(_rt.Access.GetCached()).Account;
+
+        // 未连接时 Resolve 可能拿不到档案里的账号，回退到设置里保存的学号，
+        // 状态卡上至少能看到当前配的是哪个账号。
+        if (string.IsNullOrWhiteSpace(account)) account = _rt.Store.Settings.Account;
+
         AccText.Text = ShortAccount(account);
-        CurrentAccountText.Text = state == ConnState.Online ? ShortAccount(account) : "—";
-        CurrentOperatorLabel.Text = state is ConnState.Online or ConnState.Connecting or ConnState.CaptchaRequired
-            ? "当前出口" : "待用出口";
+
+        // 未连接时也显示设置里存着的学号，只有真的没填过才写「未设置」。
+        CurrentAccountText.Text = string.IsNullOrWhiteSpace(account) ? "未设置" : ShortAccount(account);
+
+        // 出口标签统一成两个字，不再区分「当前出口 / 待用出口」
+        CurrentOperatorLabel.Text = "出口";
         var op = ResolveDisplayedOperator(state, result);
         CurrentOperatorText.Text = OperatorName(op);
 
@@ -2797,10 +2873,16 @@ public sealed partial class MainWindow : Window
 
         DeviceList.ItemsSource = dm.Devices;
 
+        // 读取中只在标题行转一个小环，内容区不写「正在读取…」，
+        // 免得文字出现又消失把卡片撑高一次。
+        bool loading = dm.State == DeviceListState.Loading;
+        DeviceSummaryRing.IsActive = loading;
+        DeviceSummaryRing.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+
         DeviceSummary.Text = DescribeDevices(dm.State, dm.Devices.Count,
             _rt.Store.Settings.DeviceGuardEnabled, _rt.Store.Settings.DeviceGuardThreshold);
         DeviceRefreshBtn.IsEnabled = dm.State != DeviceListState.Loading;
-        DeviceEmptyText.Visibility = dm.Devices.Count == 0 && dm.State != DeviceListState.Failed
+        DeviceEmptyText.Visibility = !loading && dm.Devices.Count == 0 && dm.State != DeviceListState.Failed
             ? Visibility.Visible : Visibility.Collapsed;
         DeviceEmptyText.Text = dm.State switch
         {
