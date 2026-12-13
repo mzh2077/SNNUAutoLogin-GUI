@@ -201,16 +201,18 @@ public sealed partial class MainWindow
         try
         {
             ShowSettingsPage(false, animate: false);
+            // 设备卡默认折叠（主页只显示一行摘要），自检这里显式展开再量内容区。
+            DeviceCard.IsExpanded = true;
             await RefreshDevicesAsync(manager);
             await Task.Delay(120);
             if (!DeviceCard.IsExpanded || DeviceList.Items.Count != 2 || !DeviceRefreshBtn.IsEnabled
                 || DeviceEmptyText.Visibility != Visibility.Collapsed)
-                throw new InvalidOperationException("Online devices must be expanded, populated and refreshable");
+                throw new InvalidOperationException($"Online devices must be expanded, populated and refreshable (expanded={DeviceCard.IsExpanded}, items={DeviceList.Items.Count}, reads={portal.Reads}, refreshEnabled={DeviceRefreshBtn.IsEnabled}, empty={DeviceEmptyText.Visibility})");
             manager.Invalidate();
             RenderDeviceList(manager);
             await RefreshDevicesAsync(manager);
             if (DeviceList.Items.Count != 2 || portal.Reads != 2)
-                throw new InvalidOperationException("Device list did not reload after invalidation");
+                throw new InvalidOperationException($"Device list did not reload after invalidation (reads={portal.Reads}, items={DeviceList.Items.Count})");
 
             portal.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var pending = RefreshDevicesAsync(manager);
@@ -238,9 +240,10 @@ public sealed partial class MainWindow
             ApplyState(ConnState.Online, LoginResult.Online("demo-user@telecom", "192.0.2.10", "2026-01-01 00:00:00"), false);
             if (CurrentAccountText.Text != "demo-user" || CurrentOperatorText.Text != "中国电信")
                 throw new InvalidOperationException("Current account/operator must follow the portal session");
+            // 主页卡序：状态卡 → 账号/出口/开关 → 在线设备 → 最近事件
             if (DeviceCard.TransformToVisual(Root).TransformPoint(new(0, 0)).Y
-                >= QuickEditAccountBtn.TransformToVisual(Root).TransformPoint(new(0, 0)).Y)
-                throw new InvalidOperationException("Device list must precede the quick settings cards");
+                <= QuickEditAccountBtn.TransformToVisual(Root).TransformPoint(new(0, 0)).Y)
+                throw new InvalidOperationException("Device list must follow the quick settings cards");
             portal.Fail = true;
             await RefreshDevicesAsync(manager);
             if (DeviceErrorRow.Visibility != Visibility.Visible || !DeviceRefreshBtn.IsEnabled)
