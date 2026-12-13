@@ -1,17 +1,23 @@
-"""从 Assets/icon-main.svg、icon-small.svg 生成全部图标资源。
+"""从 Assets/icon-main.svg、icon-small.svg、icon-tiny.svg 生成全部图标资源。
 
-只依赖 Pillow + 本机 Edge（headless 渲染 SVG）。所有尺寸都从一张 2048px 的母版
+只依赖 Pillow + 本机 Edge（headless 渲染 SVG）。每个尺寸都从一张 2048px 的母版
 LANCZOS 降采样，避免小尺寸各画一遍导致笔画粗细不一致。
 
+三个源文件的分工（2026-12 起）：
+  icon-main.svg   三层弧 + 学士帽   → 48px 以上（关于页 64、安装包、磁贴、256）
+  icon-small.svg  两层弧 + 学士帽   → 32px（任务栏 / 窗口图标那一档）
+  icon-tiny.svg   两层弧，无学士帽  → 16/20/24（标题栏、托盘）
+
 产出：
-  Assets/app.ico                     16/20/24/32/40/48/64/256，同一个主图标
-  Assets/app_16/32/64/256.png        关于页、标题栏、磁贴共用
-  Assets/Square44x44.png 等 MSIX 磁贴   居中、四周 15% 边距
-  Assets/tray/tray_{connected,disconnected,error}_{dark,light}.ico   16/20/24，与主图标一致
+  Assets/app.ico                          16/20/24 tiny、32 small、40/48/64/256 main
+  Assets/app_16.png (tiny) app_32.png (small) app_64/256.png (main)
+  Assets/titlebar/icon.scale-{100,125,150,200}.png   16/20/24/32，标题栏按 DPI 挑
+  Assets/Square44x44.png 等 MSIX 磁贴                main，居中，四周 15% 边距
+  Assets/tray/tray_{connected,disconnected,error}_{dark,light}.ico   单色，16/20/24
 
 说明：源 SVG 的画布是 1024，图形本身只占左下约 66%。这里按「墨迹外框」等比裁切并
 四周留 5% 空隙再缩放，图形的形状、比例、颜色都不动——不裁的话 16px 下会挤在角落里
-只剩一小点。
+只剩一小点。三个源各按自己的墨迹框裁切，所以没帽的 tiny 在 16px 下能占满画面。
 """
 import os
 import re
@@ -19,24 +25,25 @@ import struct
 import subprocess
 import tempfile
 import pathlib
-import zlib
 
 from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 ASSETS = HERE / "Assets"
 TRAY = ASSETS / "tray"
+TITLEBAR = ASSETS / "titlebar"
 
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 
 MASTER = 2048          # 母版边长
-INK_PAD = 0.05         # 裁切后四周留白（占成品边长）
+INK_PAD = 0.08         # 裁切后四周留白（占成品边长）；任务栏里和别家图标摆一起别顶满
 
-ICO_SMALL = [16, 20, 24, 32]      # 小尺寸也从 icon-main.svg 生成
-ICO_LARGE = [40, 48, 64, 256]
+ICO_TINY = [16, 20, 24]           # 无学士帽
+ICO_SMALL = [32]                  # 简化版（带帽）
+ICO_LARGE = [40, 48, 64, 256]     # 完整版（带帽）
 
-# 托盘单色：深色墨（浅色任务栏）/ 白色（深色任务栏）
+# 托盘单色：深色墨（浅色任务栏）/ 白色（深色任务栏），即两种主题下的系统文字色
 INK_LIGHT_TASKBAR = "#1A1A1A"
 INK_DARK_TASKBAR = "#FFFFFF"
 
@@ -103,13 +110,13 @@ def square_box(img, pad_ratio=INK_PAD):
     return (cx - side / 2, cy - side / 2, side, side)
 
 
-def master(inner):
+def master(inner, pad_ratio=INK_PAD, size=MASTER):
     """先按原画布渲一张，量出墨迹外框，再按外框裁一次。"""
-    raw = _shot(inner, (0, 0, 1024, 1024), MASTER, str(pathlib.Path(tempfile.mkdtemp()) / "raw.png"))
-    x, y, side, _ = square_box(raw)
-    k = 1024 / MASTER
+    raw = _shot(inner, (0, 0, 1024, 1024), size, str(pathlib.Path(tempfile.mkdtemp()) / "raw.png"))
+    x, y, side, _ = square_box(raw, pad_ratio)
+    k = 1024 / size
     return _shot(inner, (x * k, y * k, side * k, side * k),
-                 MASTER, str(pathlib.Path(tempfile.mkdtemp()) / "crop.png"))
+                 size, str(pathlib.Path(tempfile.mkdtemp()) / "crop.png"))
 
 
 def scale(img, size):
@@ -140,66 +147,57 @@ def write_ico(path, entries):
 
 # ─────────────────────────── 托盘 ───────────────────────────
 
-TRAY_ARCS = [
-    ("M220 235.7 A569.3 569.3 0 0 1 789.3 805", 100),
-    ("M220 475.7 A329.3 329.3 0 0 1 549.3 805", 100),
-]
+# icon-tiny 的两个扇形（原样抄自 icon-tiny.svg），单色版只换填充色，形状不动。
+# 两层原来靠两种蓝色区分，压成单色后内层落在同一块实心里，轮廓就是外圈那个扇形；
+# 16px 下再挖一道缝只会糊成噪点，所以按实心轮廓出一个剪影。
+TRAY_SHAPE = "M220 805 L220 235.7 A569.3 569.3 0 0 1 789.3 805 Z"
 
-BADGE_C, BADGE_R = 815, 215      # 感叹号角标的圆心与半径（1024 画布）
-SLASH_GAP, SLASH_W = 260, 120    # 斜线两侧挖空的宽度、斜线本身的宽度
+# 斜线与感叹号角标（1024 画布右下角留白处 → 成品右下角）
+BADGE_X, BADGE_Y, BADGE_R = 800, 800, 180
+SLASH_GAP, SLASH_W = 140, 100
+SLASH_D = "M120 100 L900 880"
 
 
 def tray_svg(color, state):
-    """单色托盘图标：只留 icon-small 里的两层波纹（去掉学士帽、去掉直腿），
+    """单色托盘图标：icon-tiny 的扇形剪影（无学士帽），
     state = connected / disconnected / error。
 
     角标都用 mask 挖透明缝，不依赖托盘背景色，浅色/深色任务栏都能贴。
     """
-    body = "".join(
-        f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{w}" '
-        f'stroke-linecap="round"/>'
-        for d, w in TRAY_ARCS
-    )
-
+    shape = f'<path d="{TRAY_SHAPE}" fill="{color}"/>'
     mask = ""
     overlay = ""
 
     if state == "disconnected":
-        # 一道斜线压在波纹上，两侧挖 200 单位的透明缝
-        mask = ('<mask id="cut"><rect width="1024" height="1024" fill="#fff"/>'
-                f'<path d="M170 150 L870 850" stroke="#000" stroke-width="{SLASH_GAP}" '
+        # 一道斜线把扇形划开，两侧挖一条透明缝
+        mask = (f'<mask id="cut"><rect width="1024" height="1024" fill="#fff"/>'
+                f'<path d="{SLASH_D}" stroke="#000" stroke-width="{SLASH_GAP}" '
                 'stroke-linecap="round"/></mask>')
-        overlay = (f'<path d="M170 150 L870 850" stroke="{color}" stroke-width="{SLASH_W}" '
+        overlay = (f'<path d="{SLASH_D}" stroke="{color}" stroke-width="{SLASH_W}" '
                    'stroke-linecap="round"/>')
-        body = f'<g mask="url(#cut)">{body}</g>'
+        shape = f'<g mask="url(#cut)">{shape}</g>'
 
     elif state == "error":
-        # 右下角实心圆，感叹号是挖空的；圆外再挖一圈缝，不压住波纹
-        c, r = BADGE_C, BADGE_R
-        bar_w, bar_h = int(r * 0.30), int(r * 0.62)
+        # 右下角实心圆，感叹号挖透明；圆外再挖一圈缝，不压住扇形
+        cx, cy, r = BADGE_X, BADGE_Y, BADGE_R
+        bar_w, bar_h = int(r * 0.32), int(r * 0.58)
         mask = (f'<mask id="cut"><rect width="1024" height="1024" fill="#fff"/>'
-                f'<circle cx="{c}" cy="{c}" r="{int(r * 1.34)}" fill="#000"/>'
-                f'<circle cx="{c}" cy="{c}" r="{r}" fill="#fff"/>'
-                f'<rect x="{c - bar_w // 2}" y="{c - int(r * 0.46)}" width="{bar_w}" '
-                f'height="{bar_h}" rx="{bar_w // 2}" fill="#000"/>'
-                f'<circle cx="{c}" cy="{c + int(r * 0.44)}" r="{int(r * 0.16)}" fill="#000"/></mask>')
-        overlay = f'<circle cx="{c}" cy="{c}" r="{r}" fill="{color}" mask="url(#cut)"/>'
-        body = f'<g mask="url(#cut)">{body}</g>'
+                f'<circle cx="{cx}" cy="{cy}" r="{int(r * 1.32)}" fill="#000"/></mask>')
+        badge_mask = ('<mask id="bm"><rect width="1024" height="1024" fill="#fff"/>'
+                      f'<rect x="{cx - bar_w // 2}" y="{cy - int(r * 0.44)}" width="{bar_w}" '
+                      f'height="{bar_h}" rx="{bar_w // 2}" fill="#000"/>'
+                      f'<circle cx="{cx}" cy="{cy + int(r * 0.40)}" r="{int(r * 0.16)}" fill="#000"/></mask>')
+        overlay = (badge_mask + f'<circle cx="{cx}" cy="{cy}" r="{r}" '
+                   f'fill="{color}" mask="url(#bm)"/>')
+        shape = f'<g mask="url(#cut)">{shape}</g>'
 
-    return f"<defs>{mask}</defs>{body}{overlay}"
-
-
-def mono_master(inner):
-    """单色图标母版：按原始 1024 画布渲一次，裁到墨迹外框后再渲一次（一次一状态）。"""
-    raw = _shot(inner, (0, 0, 1024, 1024), 1024, str(pathlib.Path(tempfile.mkdtemp()) / "m.png"))
-    x, y, side, _ = square_box(raw, pad_ratio=0.04)
-    return _shot(inner, (x, y, side, side), 1024, str(pathlib.Path(tempfile.mkdtemp()) / "mc.png"))
+    return f"<defs>{mask}</defs>{shape}{overlay}"
 
 
 # ─────────────────────────── 磁贴 ───────────────────────────
 
 def tile(img, w, h, content=0.70):
-    """把图标居中放进 w×h 的透明画布，长边占 content，四周留白。"""
+    """把图标居中放进 w×h 的透明画布，短边占 content，四周留 15% 边距。"""
     out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     side = int(round(min(w, h) * content))
     ic = scale(img, side)
@@ -210,35 +208,49 @@ def tile(img, w, h, content=0.70):
 def main():
     ASSETS.mkdir(exist_ok=True)
     TRAY.mkdir(exist_ok=True)
+    TITLEBAR.mkdir(exist_ok=True)
 
     print("渲染母版…")
     big = master(read_svg(ASSETS / "icon-main.svg"))
+    small = master(read_svg(ASSETS / "icon-small.svg"))
+    tiny = master(read_svg(ASSETS / "icon-tiny.svg"))
 
-    # app.ico
-    entries = [(s, scale(big, s)) for s in ICO_SMALL + ICO_LARGE]
+    # app.ico：小两档用没帽的 tiny，32 用 small，40 以上用 main
+    entries = ([(s, scale(tiny, s)) for s in ICO_TINY]
+               + [(s, scale(small, s)) for s in ICO_SMALL]
+               + [(s, scale(big, s)) for s in ICO_LARGE])
     write_ico(ASSETS / "app.ico", entries)
     print("app.ico", (ASSETS / "app.ico").stat().st_size, "bytes", [s for s, _ in entries])
 
     # 单独 PNG
-    for name, img, s in (("app_16.png", big, 16), ("app_32.png", big, 32),
-                         ("app_64.png", big, 64), ("app_256.png", big, 256)):
-        scale(img, s).save(ASSETS / name)
-    print("app_16/32/64/256.png")
+    scale(tiny, 16).save(ASSETS / "app_16.png")
+    scale(small, 32).save(ASSETS / "app_32.png")
+    scale(big, 64).save(ASSETS / "app_64.png")
+    scale(big, 256).save(ASSETS / "app_256.png")
+    print("app_16(tiny) / app_32(small) / app_64,256(main)")
+
+    # 标题栏：按系统缩放给 16/20/24/32 各一张
+    for suffix, s in ((100, 16), (125, 20), (150, 24), (200, 32)):
+        scale(tiny, s).save(TITLEBAR / f"icon.scale-{suffix}.png")
+    print("titlebar icon.scale-100/125/150/200 = 16/20/24/32")
 
     # MSIX 磁贴
-    tile(scale(big, 256), 44, 44).save(ASSETS / "Square44x44.png")
-    tile(scale(big, 256), 44, 44).save(ASSETS / "Square44x44.targetsize-44_altform-unplated.png")
+    tile(big, 44, 44).save(ASSETS / "Square44x44.png")
+    tile(big, 44, 44).save(ASSETS / "Square44x44.targetsize-44_altform-unplated.png")
     tile(big, 150, 150).save(ASSETS / "Square150x150.png")
     tile(big, 310, 150).save(ASSETS / "Wide310x150.png")
     tile(big, 256, 256).save(ASSETS / "StoreLogo-256.png")
     print("tiles 44/150/310x150/256")
 
-    # 托盘与窗口使用同一彩色主图标；三态通过现有悬浮提示表达。
-    # 保留原来的状态/主题文件名，兼容已存在的托盘加载逻辑。
+    # 托盘：tiny 的单色版，三态 × 两种任务栏主题
+    # 帧要覆盖各档缩放下的 SM_CXSMICON：100%→16、125%→20、150%→24、175%→28、200%→32。
+    # 少一帧 ExtractIconEx 就会拿邻近那帧拉伸，175% 下原来从 24 拉到 28，糊得很明显。
     for state in ("connected", "disconnected", "error"):
         for theme, color in (("dark", INK_LIGHT_TASKBAR), ("light", INK_DARK_TASKBAR)):
-            write_ico(TRAY / f"tray_{state}_{theme}.ico", [(s, scale(big, s)) for s in (16, 20, 24)])
-    print("tray 6 个 ico（16/20/24）")
+            mono = master(tray_svg(color, state), pad_ratio=0.06, size=1024)
+            write_ico(TRAY / f"tray_{state}_{theme}.ico",
+                      [(s, scale(mono, s)) for s in (16, 20, 24, 28, 32, 40)])
+    print("tray 6 个 ico（16/20/24/28/32/40，单色）")
 
 
 if __name__ == "__main__":
