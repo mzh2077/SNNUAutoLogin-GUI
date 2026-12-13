@@ -33,6 +33,7 @@ TAG_PREFIX = "2.0."
 ASSET_KEEP = re.compile(r"(Setup.*\.exe$)|(^SHA256SUMS[^/]*\.txt$)", re.I)
 
 CACHE = os.path.join(tempfile.gettempdir(), "snnu_gitee_cache")
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -111,7 +112,9 @@ def run_git(args, cwd):
 def remote_url_with_token():
     """把 token 拼进 URL；只在本进程内存里用，不写入 git config。"""
     tok = os.environ["GITEE_TOKEN"]
-    return "https://oauth2:%s@gitee.com/%s/%s.git" % (
+    user = os.environ.get("GITEE_USER", "ifm2077")
+    return "https://%s:%s@gitee.com/%s/%s.git" % (
+        user,
         urllib.parse.quote(tok, safe=""),
         GITEE_OWNER,
         GITEE_REPO,
@@ -142,9 +145,21 @@ def sync_code(repo, dry):
     log("  代码与 tag 推送完成")
 
 
-def download(asset):
+def download(asset, tag=None):
     os.makedirs(CACHE, exist_ok=True)
-    dest = os.path.join(CACHE, asset["name"])
+    name = asset["name"]
+    # SHA256SUMS.txt 每个版本都叫这个名字，必须按 tag 分开缓存，否则会互相覆盖
+    if tag and not name.lower().endswith(".exe"):
+        dest = os.path.join(CACHE, "%s_%s" % (tag, name))
+        ready = os.path.join(CACHE, "SHA256SUMS-%s.txt" % tag)
+        if not os.path.exists(dest) and os.path.exists(ready):
+            node = open(ready, "rb").read()
+            if len(node) == asset["size"]:
+                open(dest, "wb").write(node)
+                log("  （本地校验文件）%s" % name)
+                return dest
+    else:
+        dest = os.path.join(CACHE, name)
     if os.path.exists(dest) and os.path.getsize(dest) == asset["size"]:
         log("  （缓存命中）%s" % asset["name"])
         return dest
@@ -190,14 +205,17 @@ def sync_releases(dry):
         if gid:
             gid = gid["id"]
             gitee_api("PATCH", "/repos/%s/%s/releases/%d" % (GITEE_OWNER, GITEE_REPO, gid),
-                      {"name": r["name"] or r["tag_name"], "body": r["body"] or "",
+                      {"tag_name": r["tag_name"],
+                       "name": r["name"] or r["tag_name"], "body": r["body"] or "",
                        "prerelease": "true" if r["prerelease"] else "false"})
             log("        更新说明")
         else:
+            tip = run_git(["rev-parse", r["tag_name"] + "^{commit}"], REPO_DIR)
             created = gitee_api("POST", "/repos/%s/%s/releases" % (GITEE_OWNER, GITEE_REPO),
                                 {"tag_name": r["tag_name"],
                                  "name": r["name"] or r["tag_name"],
                                  "body": r["body"] or "",
+                                 "target_commitish": tip,
                                  "prerelease": "true" if r["prerelease"] else "false"})
             gid = created["id"]
             log("        已创建 release id=%s" % gid)
@@ -208,7 +226,7 @@ def sync_releases(dry):
             if a["name"] in have:
                 log("        跳过（已上传）%s" % a["name"])
                 continue
-            path = download(a)
+            path = download(a, r["tag_name"])
             log("        上传 %s (%.1f MB) ..." % (a["name"], a["size"] / 1048576.0))
             with open(path, "rb") as fh:
                 blob = fh.read()
@@ -226,7 +244,7 @@ def main():
     if not args.dry_run and not os.environ.get("GITEE_TOKEN"):
         log("缺少环境变量 GITEE_TOKEN")
         return 2
-    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    repo = REPO_DIR
     log("仓库: %s" % repo)
     if not args.skip_code:
         sync_code(repo, args.dry_run)
