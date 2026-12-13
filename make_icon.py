@@ -131,13 +131,42 @@ def png_bytes(img):
     return tmp.read_bytes()
 
 
+def dib_bytes(img):
+    """32bpp 的 BMP 帧（ICO 内部格式）：BITMAPINFOHEADER + 自下而上 BGRA + AND 掩码。
+
+    256 以外的帧必须用这个。Windows 的图标索引服务（任务栏、资源管理器、
+    开始菜单都走它）对 ico 里的 PNG 压缩帧支持不完整：PrivateExtractIcons /
+    ExtractIconEx 能把图取出来，任务栏按钮却给一张白纸。只有 256×256 帧用 PNG
+    是微软自己推荐的组合。
+    """
+    img = img.convert("RGBA")
+    w, h = img.size
+    px = img.load()
+    rows = []
+    for y in range(h - 1, -1, -1):          # DIB 自下而上
+        row = bytearray()
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            row += bytes((b, g, r, a))
+        rows.append(bytes(row))
+    xor = b"".join(rows)
+    stride = ((w + 31) // 32) * 4           # AND 掩码每行 4 字节对齐，全 0（透明看 alpha）
+    and_mask = b"\x00" * (stride * h)
+    header = struct.pack("<IiiHHIIiiII", 40, w, h * 2, 1, 32, 0,
+                         len(xor) + len(and_mask), 0, 0, 0, 0)
+    return header + xor + and_mask
+
+
 def write_ico(path, entries):
-    """entries: [(size, PIL.Image)]；256 的目录项宽高记 0，data 统一存 PNG。"""
+    """entries: [(size, PIL.Image)]；256 的目录项宽高记 0。
+
+    小于 256 的帧走 BMP，256 才走 PNG 压缩——见 dib_bytes 上面的说明。
+    """
     entries = sorted(entries, key=lambda e: e[0])
     blobs, dirs = b"", b""
     offset = 6 + 16 * len(entries)
     for size, img in entries:
-        data = png_bytes(img)
+        data = png_bytes(img) if size >= 256 else dib_bytes(img)
         w = 0 if size >= 256 else size
         dirs += struct.pack("<BBBBHHII", w, w, 0, 0, 1, 32, len(data), offset)
         blobs += data
