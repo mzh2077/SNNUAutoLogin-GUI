@@ -3037,7 +3037,8 @@ public sealed partial class MainWindow : Window
 
     private void OnDeviceCardExpanding(Expander sender, ExpanderExpandingEventArgs args)
     {
-        if (!_uiBuilt) return;
+        // 自检环境全程不联网：展开设备卡不再顺手去读真实门户（替身由自检自己注入）。
+        if (!_uiBuilt || _rt.IsUiTest) return;
         if (_rt.Devices.State is DeviceListState.Idle or DeviceListState.Failed) _ = RefreshDevicesAsync();
     }
 
