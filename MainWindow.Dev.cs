@@ -16,6 +16,11 @@ public sealed partial class MainWindow
 {
     private bool _hooksRan;
 
+    /// <summary>--demo-data 出图期间冻结真实状态，避免真实学号/出口被拍进截图。</summary>
+    private bool _demoFrozen;
+
+    private DeviceManager? _demoDevices;
+
     /// <summary>导航诊断：把每一步追加到 %TEMP%\snnu_nav.txt（出问题时看断在哪）。</summary>
     internal static void NavTrace(string s)
     {
@@ -298,8 +303,53 @@ public sealed partial class MainWindow
             catch { }
         }
 
+        // --demo-data：换成演示账号与演示设备再出图，README 截图不能露出真实学号、IP、MAC
+        if (Environment.GetCommandLineArgs().AsSpan().Contains("--demo-data"))
+        {
+            await InjectDemoDataAsync();
+            await Task.Delay(420);
+        }
+
         await CaptureAsync();
         _rt.Exit();
+    }
+
+    /// <summary>
+    /// 出图专用：写一套假数据进界面（在线状态、demo-user、192.0.2.x 设备），
+    /// 立刻冻结后续真实状态刷新。只在 --snapshot --demo-data 时走。
+    /// </summary>
+    private async Task InjectDemoDataAsync()
+    {
+        ApplyState(ConnState.Online,
+            LoginResult.Online("demo-user@mobile", "192.0.2.10", "2026-12-05 23:30:00"), false);
+
+        // 上面这次是演示状态，之后就冻结，别让真实巡检把它覆盖回去
+        _demoFrozen = true;
+
+        _demoDevices ??= new DeviceManager(EventDispatcher.Inline, new DemoDevicePortal(), ownsClient: false);
+        await RefreshDevicesAsync(_demoDevices);
+        DeviceCard.IsExpanded = true;
+        await Task.Delay(160);
+    }
+
+    /// <summary>出图用的假门户：固定返回两台 192.0.2.x 文档地址设备。</summary>
+    private sealed class DemoDevicePortal : IOnlineDevicePortal
+    {
+        public Task<DeviceListResult> GetOnlineDevicesAsync(int port, System.Threading.CancellationToken ct = default)
+            => Task.FromResult(DeviceListResult.Ok(
+                new[]
+                {
+                    new OnlineDevice { DeviceName = "演示电脑", Ip = "192.0.2.10", Mac = "02:00:00:00:00:01", IsCurrent = true },
+                    new OnlineDevice { DeviceName = "演示手机", Ip = "192.0.2.11", Mac = "02:00:00:00:00:02", SessionId = "demo" }
+                }, null));
+
+        public Task<bool> DisconnectAsync(int port, System.Threading.CancellationToken ct = default)
+            => Task.FromResult(true);
+
+        public Task<bool> ForceOfflineAsync(string frameUrl, string sessionId, System.Threading.CancellationToken ct = default)
+            => Task.FromResult(true);
+
+        public void Dispose() { }
     }
 
     /// <summary>模拟点右上角关闭：应转成托盘驻留 + 释放内容树，召回后应能重建。</summary>
