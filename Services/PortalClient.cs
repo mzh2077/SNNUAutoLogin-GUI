@@ -328,10 +328,10 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         {
             using var resp = await ClientFor(port)
                 .GetAsync(RootFor(port) + "userstatus.jsp", ct).ConfigureAwait(false);
-            var html = await ReadHtmlAsync(resp, ct).ConfigureAwait(false);
-
             if (!resp.IsSuccessStatusCode)
                 return (DeviceListResult.Fail($"设备状态页返回 HTTP {(int)resp.StatusCode}"), false);
+
+            var html = await ReadHtmlAsync(resp, ct).ConfigureAwait(false);
 
             var currentIp = Match(html, @"当前IP[：:]\s*(?:<[^>]+>\s*)*([0-9]{1,3}(?:\.[0-9]{1,3}){3})");
             var frameUrl = ExtractDeviceFrameUrl(html);

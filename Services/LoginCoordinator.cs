@@ -425,11 +425,23 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         int port = profile.Port;
 
         bool periodic = PeriodicReauthenticationDue();
-        bool force = Interlocked.Exchange(ref _forceRelogin, 0) == 1 || periodic;
+        bool forced = Interlocked.Exchange(ref _forceRelogin, 0) == 1;
+        bool force = forced || periodic;
+
+        // 强制重登的意图还没被执行就提前返回时（网络切换、Portal 不可达、等验证码……），
+        // 把标志放回去，否则「守卫要求重新认证」会在这一轮里悄悄丢掉。
+        void RestoreForce()
+        {
+            if (forced) Interlocked.Exchange(ref _forceRelogin, 1);
+        }
 
         var status = await _client.GetStatusAsync(port, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
+        if (networkVersion != Volatile.Read(ref _networkVersion))
+        {
+            RestoreForce();
+            return (true, false);
+        }
         LastCheckAt = DateTime.Now;
 
         if (status.Success && !force)
@@ -449,18 +461,16 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             if (!disconnected)
             {
+                RestoreForce();
                 _portalDown = false;
                 SetState(ConnState.Failed, LoginResult.Fail("断开原连接失败，未执行定时重新认证"));
                 return (false, false);
             }
-            if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
-        }
-
-        if (force)
-        {
-            // 守卫刚把本机连接断掉了：即使状态查询还看到旧的在线会话，也按重新认证处理
-            LogLine("收到重新认证请求，正在重新登录…");
-            NoteIdleReason(null);
+            if (networkVersion != Volatile.Read(ref _networkVersion))
+            {
+                RestoreForce();
+                return (true, false);
+            }
         }
 
         bool portalDown = status.Message.Contains("Portal", StringComparison.Ordinal)
@@ -468,6 +478,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
 
         if (portalDown)
         {
+            RestoreForce();
             NoteIdleReason("portal");
             _portalDown = true;
             SetState(ConnState.Failed, status);
@@ -476,9 +487,11 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
 
         _portalDown = false;
 
-        // 已经在等用户填验证码：别再自动提交，否则会把用户手里的验证码刷掉
+        // 已经在等用户填验证码：别再自动提交，否则会把用户手里的验证码刷掉。
+        // 这轮没真正登录，强制重登标志留着，等验证码结束再执行。
         if (_awaitingCaptcha)
         {
+            RestoreForce();
             SetState(ConnState.CaptchaRequired, LastResult);
             return (true, false);
         }
@@ -490,12 +503,14 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         if (_suppressAuto || (!AutoLoginAllowed && !force)
             || string.IsNullOrWhiteSpace(account) || string.IsNullOrEmpty(password))
         {
+            RestoreForce();
             NoteIdleReason("idle");
             SetState(ConnState.Offline, status);
             return (true, false);
         }
 
         NoteIdleReason(null);
+        if (force) LogLine("收到重新认证请求，正在重新登录…");
         SetState(ConnState.Connecting, status);
         LogLine("检测到未认证，正在自动登录…");
 
@@ -503,7 +518,11 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             .LoginAsync(port, account, password, profile.Operator, ct, force)
             .ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
+        if (networkVersion != Volatile.Read(ref _networkVersion))
+        {
+            AbortConnecting();
+            return (true, false);
+        }
 
         if (r.Success)
         {
@@ -590,7 +609,11 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                     LogLine(message);
                     return;
                 }
-                if (networkVersion != Volatile.Read(ref _networkVersion)) return;
+                if (networkVersion != Volatile.Read(ref _networkVersion))
+                {
+                    AbortConnecting();
+                    return;
+                }
                 ClearCaptcha();
                 if (switchOutlet is not null)
                 {
@@ -602,7 +625,11 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             var r = await _client.LoginAsync(port, account, password, profile.Operator, ct,
                 force: reconnect || switchOutlet is not null).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            if (networkVersion != Volatile.Read(ref _networkVersion)) return;
+            if (networkVersion != Volatile.Read(ref _networkVersion))
+            {
+                AbortConnecting();
+                return;
+            }
             if (r.Success)
             {
                 _startupLoginPending = false;
@@ -625,7 +652,16 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 LogLine($"登录失败：{r.Message}");
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 程序退出 / 取消：界面正在关闭，不必再改状态
+        }
+        catch (Exception ex)
+        {
+            // 任何意外异常都不能把界面留在「正在连接」上
+            SetState(ConnState.Failed, LoginResult.Fail($"连接异常：{ex.Message}"));
+            LogLine($"连接异常：{ex.Message}");
+        }
         finally
         {
             _gate.Release();
@@ -659,7 +695,13 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             PendingCaptcha = null;
         }
 
-        if (ct.IsCancellationRequested || networkVersion != Volatile.Read(ref _networkVersion))
+        if (networkVersion != Volatile.Read(ref _networkVersion))
+        {
+            AbortConnecting();
+            ClearCaptcha();
+            return;
+        }
+        if (ct.IsCancellationRequested)
         {
             ClearCaptcha();
             return;
@@ -700,6 +742,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             ct.ThrowIfCancellationRequested();
             if (_captchaNetworkVersion != Volatile.Read(ref _networkVersion))
             {
+                AbortConnecting();
                 ClearCaptcha();
                 return LoginResult.Fail("网络已切换，请重新登录");
             }
@@ -724,10 +767,16 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch { PendingCaptcha = null; }
 
-                if (ct.IsCancellationRequested || _captchaNetworkVersion != Volatile.Read(ref _networkVersion))
+                if (_captchaNetworkVersion != Volatile.Read(ref _networkVersion))
                 {
+                    AbortConnecting();
                     ClearCaptcha();
                     return LoginResult.Fail("网络已切换，请重新登录");
+                }
+                if (ct.IsCancellationRequested)
+                {
+                    ClearCaptcha();
+                    return LoginResult.Fail("程序正在退出");
                 }
 
                 _portalDown = false;
@@ -743,7 +792,20 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             LogLine($"登录失败：{r.Message}");
             return r;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return LoginResult.Fail("程序正在退出"); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return LoginResult.Fail("程序正在退出");
+        }
+        catch (Exception ex)
+        {
+            // 提交验证码时出意外也不能把状态留在「正在连接」
+            var failed = LoginResult.Fail($"验证码提交异常：{ex.Message}");
+            ClearCaptcha();
+            _portalDown = false;
+            SetState(ConnState.Failed, failed);
+            LogLine($"验证码提交异常：{ex.Message}");
+            return failed;
+        }
         finally
         {
             _gate.Release();
@@ -782,7 +844,14 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 PendingCaptcha = null;
             }
 
-            if (operation.Token.IsCancellationRequested || _captchaNetworkVersion != Volatile.Read(ref _networkVersion))
+            if (_captchaNetworkVersion != Volatile.Read(ref _networkVersion))
+            {
+                ClearCaptcha();
+                SetState(ConnState.Idle, null);
+                RequestImmediateCheck();
+                return;
+            }
+            if (operation.Token.IsCancellationRequested)
             {
                 ClearCaptcha();
                 return;
@@ -873,6 +942,16 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// 操作进行到一半网络切换了：把「正在连接」的占位状态收回来并叫醒下一轮巡检，
+    /// 不要让界面一直停在连接中。
+    /// </summary>
+    private void AbortConnecting()
+    {
+        if (State == ConnState.Connecting) SetState(ConnState.Idle, null);
+        RequestImmediateCheck();
     }
 
     private void SetState(ConnState state, LoginResult? result)

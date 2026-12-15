@@ -311,7 +311,9 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
             var devices = new List<OnlineDevice>(result.Devices.Count);
             foreach (var d in result.Devices)
             {
-                d.Ports.Add(effectivePort);
+                // 门户解析每次都会新建对象；但测试替身或复用对象会被多次 Reload，
+                // 端口只记一次，免得明细里出现「端口 8603/8603」。
+                if (!d.Ports.Contains(effectivePort)) d.Ports.Add(effectivePort);
                 devices.Add(d);
             }
 

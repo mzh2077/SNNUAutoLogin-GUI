@@ -326,5 +326,18 @@ await dm6.RefreshAsync(8605);
 Check("切换端口后用的是新端口", fake6.LastPort == 8605, $"端口 {fake6.LastPort}");
 Check("切换端口后记住了该端口", dm6.Port == 8605, dm6.Port.ToString());
 
+// 复用同一个设备对象多次刷新时，端口不能重复累加
+var reusePortal = new FakePortal
+{
+    DevicesResult = DeviceListResult.Ok(
+        new[] { new OnlineDevice { Ip = "10.1.1.1", Mac = "aa:bb:cc:dd:ee:ff" } }, null)
+};
+using var dmReuse = new DeviceManager(new Microsoft.UI.Dispatching.DispatcherQueue(), reusePortal);
+await dmReuse.RefreshAsync();
+await dmReuse.RefreshAsync();
+Check("重复刷新不重复记录接入端口",
+    dmReuse.Devices.Count == 1 && dmReuse.Devices[0].Ports.Count == 1 && dmReuse.Devices[0].Ports[0] == 8603,
+    string.Join(",", dmReuse.Devices[0].Ports));
+
 Console.WriteLine(failed == 0 ? "\n全部通过" : $"\n{failed} 项失败");
 return failed == 0 ? 0 : 1;

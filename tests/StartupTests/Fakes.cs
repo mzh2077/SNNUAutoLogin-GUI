@@ -107,6 +107,7 @@ namespace SNNUAutoLogin.Services
         public static LoginResult Status { get; set; } = LoginResult.Fail("offline");
         public static Func<CancellationToken, Task<LoginResult>>? StatusRequest { get; set; }
         public static LoginResult Login { get; set; } = new() { Success = true };
+        public static Func<Task<LoginResult>>? LoginRequest { get; set; }
         public static int LoginCalls { get; set; }
         public static int LastPort { get; set; }
 
@@ -139,7 +140,7 @@ namespace SNNUAutoLogin.Services
             LastAccount = account;
             LastForce = force;
             DisconnectCallsAtLogin = DisconnectCalls;
-            return Task.FromResult(Login);
+            return LoginRequest?.Invoke() ?? Task.FromResult(Login);
         }
 
         public Task<LoginResult> LoginAsync(int port, string account, string password, Operator op, string captcha,
@@ -147,7 +148,8 @@ namespace SNNUAutoLogin.Services
         {
             LoginCalls++;
             LastPort = port;
-            return Task.FromResult(Login);
+            LastForce = force;
+            return LoginRequest?.Invoke() ?? Task.FromResult(Login);
         }
 
         public Task<CaptchaImage?> FetchCaptchaAsync(int port, CancellationToken ct = default) =>
