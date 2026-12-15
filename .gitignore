@@ -1,4 +1,6 @@
 # 构建产物
+.build/
+.swiftpm/
 [Bb]in/
 [Oo]bj/
 release/
