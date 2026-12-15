@@ -1,0 +1,137 @@
+name: Attach beta packages to release
+
+# 把 Linux 桌面/命令行与 macOS 客户端标成 beta 的包，附到同一个 GitHub Release 上。
+# 发版时 release_publish.py 建好 release 后会自动触发这里；如果 CI 还没跑完，
+# 会等对应版本的 Linux / macOS 构建成功后再上传。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 目标 release tag（例如 2.0.9）
+        required: true
+      version:
+        description: 版本号，留空则从该 tag 的 SNNUAutoLogin.csproj 读取
+        required: false
+      linux_run_id:
+        description: 指定 Linux workflow run ID，留空自动找最近一次成功构建
+        required: false
+      macos_run_id:
+        description: 指定 macOS workflow run ID，留空自动找最近一次成功构建
+        required: false
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: beta-packages-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Find artifacts, package and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          VERSION_INPUT: ${{ inputs.version }}
+          LINUX_RUN_INPUT: ${{ inputs.linux_run_id }}
+          MACOS_RUN_INPUT: ${{ inputs.macos_run_id }}
+          WAIT_SECONDS: "2400"
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="$(printf '%s' "${TAG:-${VERSION_INPUT:-}}" | tr -d ' \t')"
+          [[ -n "$version" ]] || { echo "缺少 tag" >&2; exit 2; }
+
+          if [[ -z "${VERSION_INPUT:-}" ]]; then
+            VERSION="$(gh api -H "Accept: application/vnd.github.raw" \
+              "repos/$REPO/contents/SNNUAutoLogin.csproj?ref=$version" \
+              | grep -oP '(?<=<Version>)[^<]+' | head -1)"
+          else
+            VERSION="$VERSION_INPUT"
+          fi
+          [[ -n "$VERSION" ]] || { echo "无法从 tag $version 读取版本号" >&2; exit 2; }
+          echo "目标 release: $version，版本号 $VERSION"
+
+          resolve_run() {
+            local workflow="$1"; shift
+            local deadline=$((SECONDS + WAIT_SECONDS))
+            while :; do
+              while IFS=$'\t' read -r id sha; do
+                [[ -n "$id" ]] || continue
+                local v
+                v="$(gh api -H "Accept: application/vnd.github.raw" \
+                  "repos/$REPO/contents/SNNUAutoLogin.csproj?ref=$sha" 2>/dev/null \
+                  | grep -oP '(?<=<Version>)[^<]+' | head -1 || true)"
+                [[ "$v" == "$VERSION" ]] || continue
+                local ok=1 name
+                for name in "$@"; do
+                  if ! gh api "repos/$REPO/actions/runs/$id/artifacts" --paginate \
+                      --jq '.artifacts[].name' 2>/dev/null | grep -Fxq "$name"; then
+                    ok=0; break
+                  fi
+                done
+                if [[ "$ok" == 1 ]]; then printf '%s\n' "$id"; return 0; fi
+              done < <(gh api "repos/$REPO/actions/workflows/$workflow/runs?branch=main&status=success&per_page=20" \
+                         --jq '.workflow_runs[] | [.id, .head_sha] | @tsv' 2>/dev/null || true)
+              if (( SECONDS >= deadline )); then return 1; fi
+              echo "等待 $workflow 成功构建 $VERSION ..."
+              sleep 20
+            done
+          }
+
+          if [[ -n "${LINUX_RUN_INPUT:-}" ]]; then
+            LINUX_RUN="$LINUX_RUN_INPUT"
+          else
+            LINUX_RUN="$(resolve_run linux.yml \
+              SNNUAutoLogin-linux-x64-ubuntu-24.04 SNNUAutoLogin-linux-x64-debian-13)" \
+              || { echo "找不到包含 $VERSION 产物的 Linux 成功构建" >&2; exit 1; }
+          fi
+          if [[ -n "${MACOS_RUN_INPUT:-}" ]]; then
+            MACOS_RUN="$MACOS_RUN_INPUT"
+          else
+            MACOS_RUN="$(resolve_run macos.yml "SNNUAutoLogin-macOS-$VERSION")" \
+              || { echo "找不到包含 $VERSION 产物的 macOS 成功构建" >&2; exit 1; }
+          fi
+          echo "Linux run=$LINUX_RUN，macOS run=$MACOS_RUN"
+
+          rm -rf staging out
+          mkdir -p staging out
+          gh run download "$LINUX_RUN" -R "$REPO" \
+            -n SNNUAutoLogin-linux-x64-ubuntu-24.04 -D staging/ubuntu
+          gh run download "$LINUX_RUN" -R "$REPO" \
+            -n SNNUAutoLogin-linux-x64-debian-13 -D staging/debian
+          gh run download "$MACOS_RUN" -R "$REPO" \
+            -n "SNNUAutoLogin-macOS-$VERSION" -D staging/macos
+
+          # Linux 便携包与 AppImage 用 Ubuntu 24.04 的构建：glibc 更旧，两个发行版都能跑
+          appimage="$(find staging/ubuntu -maxdepth 2 -name 'SNNUAutoLogin-*-x86_64.AppImage' | head -1)"
+          tarball="$(find staging/ubuntu -maxdepth 2 -name "SNNUAutoLogin-$VERSION-linux-x64.tar.gz" | head -1)"
+          [[ -s "$appimage" && -s "$tarball" ]] || { echo "Linux 产物不完整" >&2; exit 1; }
+          cp "$appimage" "out/SNNUAutoLogin-$VERSION-linux-x64-beta.AppImage"
+          cp "$tarball" "out/SNNUAutoLogin-$VERSION-linux-x64-beta.tar.gz"
+
+          # 两个发行版各自带一份 deb 包，文件名保持 deb 原名，装的时候不会对不上依赖
+          (cd staging/ubuntu && zip -q -j out.zip \
+            snnuautologin_"$VERSION"_amd64.deb snnuautologin-desktop_"$VERSION"_amd64.deb)
+          mv staging/ubuntu/out.zip "out/SNNUAutoLogin-$VERSION-linux-x64-ubuntu24.04-beta.zip"
+          (cd staging/debian && zip -q -j out.zip \
+            snnuautologin_"$VERSION"_amd64.deb snnuautologin-desktop_"$VERSION"_amd64.deb)
+          mv staging/debian/out.zip "out/SNNUAutoLogin-$VERSION-linux-x64-debian13-beta.zip"
+
+          maczip="$(find staging/macos -maxdepth 2 -name "SNNUAutoLogin-$VERSION-macOS-*.zip" | head -1)"
+          [[ -s "$maczip" ]] || { echo "macOS 产物不完整" >&2; exit 1; }
+          cp "$maczip" "out/$(basename "$maczip" .zip)-beta.zip"
+
+          (cd out && sha256sum * | sort -k2 > SHA256SUMS-beta.txt)
+          ls -lh out
+
+          gh release upload "$TAG" out/* -R "$REPO" --clobber
+          echo "已附加到 https://github.com/$REPO/releases/tag/$TAG"
