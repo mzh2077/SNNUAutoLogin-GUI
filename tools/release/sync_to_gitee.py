@@ -5,6 +5,7 @@
     GITEE_TOKEN=xxxx python tools/release/sync_to_gitee.py            # 完整执行
     GITEE_TOKEN=xxxx python tools/release/sync_to_gitee.py --dry-run  # 只打印计划
     GITEE_TOKEN=xxxx python tools/release/sync_to_gitee.py --skip-code # 只同步 release
+    GITEE_TOKEN=xxxx python tools/release/sync_to_gitee.py --only 2.0.9 # 只同步指定版本
 
 凭据只从环境变量读，不落盘。
 """
@@ -101,11 +102,15 @@ def _multipart(fields):
     return b"".join(out), "multipart/form-data; boundary=" + boundary
 
 
+def _mask(s):
+    return re.sub(r"://[^@/]+@", "://***@", str(s))
+
+
 def run_git(args, cwd):
-    log("  $ git " + " ".join(args))
+    log("  $ git " + " ".join(_mask(a) for a in args))
     p = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True)
     if p.returncode != 0:
-        raise RuntimeError("git 失败: %s\n%s\n%s" % (" ".join(args), p.stdout, p.stderr))
+        raise RuntimeError("git 失败: %s\n%s\n%s" % (_mask(" ".join(args)), _mask(p.stdout), _mask(p.stderr)))
     return (p.stdout or "").strip()
 
 
@@ -145,24 +150,35 @@ def sync_code(repo, dry):
     log("  代码与 tag 推送完成")
 
 
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def download(asset, tag=None):
     os.makedirs(CACHE, exist_ok=True)
     name = asset["name"]
-    # SHA256SUMS.txt 每个版本都叫这个名字，必须按 tag 分开缓存，否则会互相覆盖
+    # 本地构建产物优先，用 GitHub 返回的 sha256 digest 校验，省去从 GitHub 下载
+    local = os.path.join(REPO_DIR, "artifacts", name)
+    digest = (asset.get("digest") or "").lower()
+    if os.path.exists(local) and os.path.getsize(local) == asset["size"]:
+        if not digest.startswith("sha256:") or _file_sha256(local) == digest[len("sha256:"):]:
+            log("  （本地产物）%s" % name)
+            return local
+        log("  （本地产物校验不符，跳过）%s" % name)
+    # 每个版本都有同名 SHA256SUMS*.txt，按 tag 分开缓存，避免互相覆盖
     if tag and not name.lower().endswith(".exe"):
         dest = os.path.join(CACHE, "%s_%s" % (tag, name))
-        ready = os.path.join(CACHE, "SHA256SUMS-%s.txt" % tag)
-        if not os.path.exists(dest) and os.path.exists(ready):
-            node = open(ready, "rb").read()
-            if len(node) == asset["size"]:
-                open(dest, "wb").write(node)
-                log("  （本地校验文件）%s" % name)
-                return dest
     else:
         dest = os.path.join(CACHE, name)
     if os.path.exists(dest) and os.path.getsize(dest) == asset["size"]:
-        log("  （缓存命中）%s" % asset["name"])
-        return dest
+        if not digest.startswith("sha256:") or _file_sha256(dest) == digest[len("sha256:"):]:
+            log("  （缓存命中）%s" % name)
+            return dest
+        os.remove(dest)
     req = urllib.request.Request(asset["browser_download_url"])
     req.add_header("User-Agent", "snnu-sync")
     tok = os.environ.get("GH_TOKEN")
@@ -180,10 +196,12 @@ def download(asset, tag=None):
     return dest
 
 
-def sync_releases(dry):
+def sync_releases(dry, only=None):
     log("\n[2/3] 读取 GitHub release")
     rels = gh_api("/repos/%s/releases?per_page=60" % GH_REPO)
     targets = [r for r in rels if r["tag_name"].startswith(TAG_PREFIX) and not r["draft"]]
+    if only:
+        targets = [r for r in targets if r["tag_name"] in only]
     targets.sort(key=lambda r: [int(x) for x in re.findall(r"\d+", r["tag_name"])])
     log("  命中 %d 个版本: %s" % (len(targets), ", ".join(r["tag_name"] for r in targets)))
 
@@ -239,7 +257,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--skip-code", action="store_true")
+    ap.add_argument("--only", default="", help="只同步指定 tag，多个用逗号分隔，例如 2.0.9")
     args = ap.parse_args()
+    only = {t.strip() for t in args.only.split(",") if t.strip()}
 
     if not args.dry_run and not os.environ.get("GITEE_TOKEN"):
         log("缺少环境变量 GITEE_TOKEN")
@@ -248,7 +268,7 @@ def main():
     log("仓库: %s" % repo)
     if not args.skip_code:
         sync_code(repo, args.dry_run)
-    sync_releases(args.dry_run)
+    sync_releases(args.dry_run, only)
     log("\n[3/3] 完成")
     return 0
 
