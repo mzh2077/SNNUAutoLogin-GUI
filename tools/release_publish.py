@@ -2,8 +2,11 @@
 """给指定 tag 在 GitHub 与 Gitee 建 release 并上传资产。
 
 用法：
-    GH_TOKEN=xx GITEE_TOKEN=yy python tools/release_publish.py 2.0.8 --sha <commit> \
-        --exe installer/Output/SNNUAutoLogin-Setup-2.0.8.exe --body-file /tmp/body.md
+    GH_TOKEN=xx GITEE_TOKEN=yy python tools/release_publish.py 2.0.9 --sha <commit> \
+        --exe artifacts/SNNUAutoLogin-Setup-2.0.9.exe \
+        --portable artifacts/SNNUAutoLogin-Portable-2.0.9-win-x64.zip --body-file /tmp/body.md
+
+每次发布必须同时带上便携包（--portable），SHA256SUMS.txt 会同时列出安装包和便携包。
 """
 
 import argparse
@@ -60,14 +63,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("tag")
     ap.add_argument("--sha", required=True, help="GitHub 侧 tag 指向的 commit")
-    ap.add_argument("--exe", required=True)
+    ap.add_argument("--exe", required=True, help="Windows 安装包路径")
+    ap.add_argument("--portable", required=True, help="Windows 便携包 zip 路径（每次发布都必须带上）")
     ap.add_argument("--body-file", required=True)
     a = ap.parse_args()
     body = open(a.body_file, encoding="utf-8").read().strip()
 
-    blob = open(os.path.join(SELF, a.exe), "rb").read()
-    sums = hashlib.sha256(blob).hexdigest()
-    sums_text = "%s *%s\n" % (sums, os.path.basename(a.exe))
+    exe_name = os.path.basename(a.exe)
+    portable_name = os.path.basename(a.portable)
+    exe_blob = open(os.path.join(SELF, a.exe), "rb").read()
+    portable_blob = open(os.path.join(SELF, a.portable), "rb").read()
+    sums_text = "".join(
+        "%s  %s\n" % (hashlib.sha256(data).hexdigest(), name)
+        for name, data in ((exe_name, exe_blob), (portable_name, portable_blob))
+    )
+    sums_blob = sums_text.encode()
 
     # --- GitHub: tag ---
     try:
@@ -81,15 +91,18 @@ def main():
         rid = rels[a.tag]["id"]
         gh("/releases/%d" % rid, "PATCH", {"name": a.tag, "body": body, "prerelease": False})
         print("GitHub release 已存在，更新说明 id=%d" % rid)
-        have = {x["name"] for x in gh("/releases/%d/assets" % rid)}
+        assets = {x["name"]: x["id"] for x in gh("/releases/%d/assets" % rid)}
     else:
         r = gh("/releases", "POST", {"tag_name": a.tag, "name": a.tag, "body": body,
                                      "prerelease": False, "draft": False})
-        rid, have = r["id"], set()
+        rid, assets = r["id"], {}
         print("GitHub release 已创建 id=%d" % rid)
 
-    for name, data in ((os.path.basename(a.exe), blob), ("SHA256SUMS.txt", sums_text.encode())):
-        if name in have:
+    # SHA256SUMS.txt 的内容随资产变化，已存在时先删掉重传
+    if "SHA256SUMS.txt" in assets:
+        gh("/releases/assets/%d" % assets["SHA256SUMS.txt"], "DELETE")
+    for name, data in ((exe_name, exe_blob), (portable_name, portable_blob), ("SHA256SUMS.txt", sums_blob)):
+        if name in assets and name != "SHA256SUMS.txt":
             print("  跳过（已存在）%s" % name)
             continue
         up = gh("/releases/%d/assets?name=%s" % (rid, urllib.parse.quote(name)),
@@ -123,7 +136,7 @@ def main():
             ghave.add(x.get("title") or x.get("name") or "")
     except RuntimeError:
         pass
-    for name, data in ((os.path.basename(a.exe), blob), ("SHA256SUMS.txt", sums_text.encode())):
+    for name, data in ((exe_name, exe_blob), (portable_name, portable_blob), ("SHA256SUMS.txt", sums_blob)):
         if name in ghave:
             print("  跳过（已上传）%s" % name)
             continue
