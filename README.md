@@ -14,7 +14,7 @@ SNNU 校园网助手客户端。可以在 Windows 托盘后台运行，支持断
   <a href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest"><img src="https://img.shields.io/github/v/release/mzh2077/SNNUAutoLogin-GUI?label=version&amp;color=E05D29" alt="最新正式版本"></a>
 </p>
 
-[Windows 下载](https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest) · [Linux 预览版](https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/tag/linux-1.6.0) · [反馈问题](https://github.com/mzh2077/SNNUAutoLogin-GUI/issues)
+[最新版本下载](https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest)（Windows 安装版与便携包，以及标有 `beta` 的 Linux、macOS 客户端） · [反馈问题](https://github.com/mzh2077/SNNUAutoLogin-GUI/issues)
 
 ![Windows 客户端主界面，账号与在线设备均为演示数据](docs/screenshots/windows-overview.jpg)
 
@@ -48,11 +48,11 @@ Windows 版支持 Windows 10 2004 及以上和 Windows 11（x64）。安装版�
 
 ## Linux 预览版
 
-Linux 2.0.9 面向 Ubuntu 24.04 和 Debian 13（x64）。桌面端是 GTK4 + libadwaita 写的，跟系统原生控件一致，只依赖发行版自带的 `python3-gi`，桌面包本身只有几十 KB。桌面和命令行共用后台服务，安装桌面 `.deb` 前先安装同版本的命令行与服务包，也可以下载同时包含两种入口的便携包。登录后自启需要自行启用。 [Linux 安装与命令说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Linux/README.md)
+Linux 2.0.9 面向 Ubuntu 24.04 和 Debian 13（x64）。桌面端是 GTK4 + libadwaita 写的，跟系统原生控件一致，只依赖发行版自带的 `python3-gi`，桌面包本身只有几十 KB。桌面和命令行共用后台服务，安装桌面 `.deb` 前先安装同版本的命令行与服务包，也可以下载同时包含两种入口的便携包。登录后自启需要自行启用。Linux 安装包仍标为 beta，与 Windows 安装包放在同一个 Release 里，文件名带 `-beta`。 [Linux 安装与命令说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Linux/README.md)
 
 ## macOS 客户端
 
-macOS 2.0.9 面向 macOS 13 及以上。界面用 SwiftUI + AppKit 写，带菜单栏图标和独立窗口；后台仍由同一套 .NET 核心（`Shared/SNNUAutoLogin.Core.csproj`）提供，通过 Unix 域套接字和界面通信，命令与 Linux 端一致。当前提供 GitHub Actions 构建的 ARM64 压缩包，使用 ad-hoc 签名，首次打开需要在 Finder 里右键「打开」。无线名称受系统定位权限限制，读不到时按「不可靠」处理。 [macOS 构建与使用说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Mac/README.md) · [设计说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/docs/macos.md)
+macOS 2.0.9 面向 macOS 13 及以上。界面用 SwiftUI + AppKit 写，带菜单栏图标和独立窗口；后台仍由同一套 .NET 核心（`Shared/SNNUAutoLogin.Core.csproj`）提供，通过 Unix 域套接字和界面通信，命令与 Linux 端一致。当前提供 GitHub Actions 构建的 ARM64 压缩包 `SNNUAutoLogin-<版本>-macOS-arm64-beta.zip`，和 Windows 包在同一个 Release 里，使用 ad-hoc 签名，首次打开需要在 Finder 里右键「打开」。无线名称受系统定位权限限制，读不到时按「不可靠」处理。 [macOS 构建与使用说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Mac/README.md) · [设计说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/docs/macos.md)
 
 ## 本地数据与排障
 
