@@ -9,7 +9,7 @@
 安装命令行与后台服务包后，按需安装同版本的桌面包。
 
 ```bash
-version=1.7.0
+version=2.0.9
 sudo apt install "./snnuautologin_${version}_amd64.deb"
 sudo apt install "./snnuautologin-desktop_${version}_amd64.deb"
 systemctl --user daemon-reload
@@ -94,7 +94,7 @@ sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-pango-1.0
 dotnet run --project tests/LinuxCoreTests -c Release
 python3 Linux/DesktopGtk/tests/test_client.py   # 帧格式与错误分支，不需要图形环境
 python3 Linux/DesktopGtk/tests/ui_smoke.py      # 窗口构造与状态渲染，不需要 GTK
-bash Linux/packaging/build.sh 1.7.0
+bash Linux/packaging/build.sh 2.0.9
 ```
 
 产物在 `artifacts/linux/`。发布前需要在两种发行版上完成桌面、密钥环、自启和安装卸载实测，并用校园网测试账号完成门户认证和设备守卫验收。
