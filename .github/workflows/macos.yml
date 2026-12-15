@@ -1,0 +1,98 @@
+name: macOS build and tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Mac/**'
+      - 'Shared/**'
+      - 'Services/**'
+      - 'tests/LinuxCoreTests/**'
+      - '.github/workflows/macos.yml'
+  pull_request:
+    paths:
+      - 'Mac/**'
+      - 'Shared/**'
+      - 'Services/**'
+      - 'tests/LinuxCoreTests/**'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 覆盖版本号（默认读取 SNNUAutoLogin.csproj）
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Show toolchains
+        run: |
+          swift --version
+          dotnet --version
+          uname -m
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          version="${{ inputs.version }}"
+          if [[ -z "$version" ]]; then
+            version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' SNNUAutoLogin.csproj | head -1)"
+          fi
+          printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          echo "版本 $version"
+      - name: Build backend
+        run: dotnet build Mac/Agent/SNNUAutoLogin.Mac.Agent.csproj -c Release -o "$RUNNER_TEMP/mac-agent"
+      - name: Smoke-test backend over Unix socket
+        shell: bash
+        run: |
+          export SNNUAUTOLOGIN_HOME="$(mktemp -d)"
+          "$RUNNER_TEMP/mac-agent/snnuautologin" agent > "$RUNNER_TEMP/agent.log" 2>&1 &
+          agent_pid=$!
+          ok=0
+          for _ in $(seq 1 60); do
+            if [[ -S "$SNNUAUTOLOGIN_HOME/agent.sock" ]]; then ok=1; break; fi
+            sleep 0.2
+          done
+          if [[ "$ok" != 1 ]]; then
+            echo "后台没有创建套接字"
+            cat "$RUNNER_TEMP/agent.log" || true
+            kill -9 "$agent_pid" 2>/dev/null || true
+            exit 1
+          fi
+          status=0
+          python3 Mac/Agent/tests/smoke.py "$SNNUAUTOLOGIN_HOME/agent.sock" || status=$?
+          kill "$agent_pid" 2>/dev/null || true
+          sleep 1
+          kill -9 "$agent_pid" 2>/dev/null || true
+          echo "--- agent log ---"
+          cat "$RUNNER_TEMP/agent.log" || true
+          exit "$status"
+      - name: Swift package tests
+        run: swift test --package-path Mac/App
+      - name: Package app bundle
+        run: bash Mac/packaging/build_app.sh "${{ steps.version.outputs.value }}"
+      - name: Verify bundle
+        shell: bash
+        run: |
+          app="artifacts/macos/SNNUAutoLogin.app"
+          test -x "$app/Contents/MacOS/SNNUAutoLogin"
+          test -x "$app/Contents/Resources/agent/snnuautologin"
+          test -f "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          (cd artifacts/macos && shasum -a 256 -c SHA256SUMS.txt)
+          ls -lh artifacts/macos
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SNNUAutoLogin-macOS-${{ steps.version.outputs.value }}
+          path: artifacts/macos/*
+          if-no-files-found: error

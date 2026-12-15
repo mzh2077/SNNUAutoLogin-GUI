@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>snnuautologin</AssemblyName>
+    <RootNamespace>SNNUAutoLogin.Mac</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>2.0.9</Version>
+    <FileVersion>2.0.9.0</FileVersion>
+    <AssemblyVersion>2.0.9.0</AssemblyVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Shared/SNNUAutoLogin.Core.csproj" />
+  </ItemGroup>
+</Project>
