@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 
-@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false

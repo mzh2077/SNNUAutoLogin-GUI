@@ -44,7 +44,7 @@ public final class AgentClient: @unchecked Sendable {
         } catch {
             throw AgentError.protocolError("请求无法编码")
         }
-        return try await withCheckedThrowingContinuation { continuation in
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<AgentReply, Error>) in
             queue.async {
                 do {
                     let body = try Self.roundTrip(payload: payload, maxMessage: self.maxMessage)
