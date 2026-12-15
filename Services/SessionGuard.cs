@@ -13,7 +13,10 @@ namespace SNNUAutoLogin.Services;
 /// </summary>
 public sealed class SessionGuard : IDisposable
 {
-    private const string ClassName = "SNNUAutoLogin.SessionGuard";
+    // 窗口类名按实例唯一：RegisterClassEx 注册的是进程级全局类，
+    // 如果所有实例共用一个类名，第二个实例的 RegisterClassEx 会失败，
+    // 它的窗口仍会绑定到第一个实例的窗口过程（那个实例早就销毁了）—— 通知就再也送不到新实例。
+    private readonly string _className = "SNNUAutoLogin.SessionGuard." + Guid.NewGuid().ToString("N");
 
     private const uint WM_CLOSE = 0x0010;
     private const uint WM_WTSSESSION_CHANGE = 0x02B1;
@@ -44,6 +47,7 @@ public sealed class SessionGuard : IDisposable
 
     private Thread? _thread;
     private IntPtr _hwnd;
+    private IntPtr _hinst;
     private IntPtr _displayNotify;
     private volatile bool _locked;
     private volatile bool _displayOff;
@@ -84,7 +88,7 @@ public sealed class SessionGuard : IDisposable
 
     public void Start()
     {
-        if (_thread is not null) return;
+        if (_disposed || _thread is not null) return;
 
         _thread = new Thread(ThreadProc)
         {
@@ -94,7 +98,7 @@ public sealed class SessionGuard : IDisposable
         _thread.Start();
 
         // 等窗口建好再返回：启动阶段就要知道初始是锁屏还是解锁
-        _ready.Wait(2000);
+        try { _ready.Wait(2000); } catch (ObjectDisposedException) { }
     }
 
     private void ThreadProc()
@@ -102,24 +106,28 @@ public sealed class SessionGuard : IDisposable
         try
         {
             IntPtr hInst = GetModuleHandleW(null);
+            _hinst = hInst;
 
             var wc = new WNDCLASSEXW
             {
                 cbSize = (uint)Marshal.SizeOf<WNDCLASSEXW>(),
                 lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_proc),
                 hInstance = hInst,
-                lpszClassName = ClassName
+                lpszClassName = _className
             };
 
-            RegisterClassExW(ref wc);   // 已注册会失败，忽略
+            RegisterClassExW(ref wc);
 
             _hwnd = CreateWindowExW(
-                WS_EX_TOOLWINDOW, ClassName, ClassName,
+                WS_EX_TOOLWINDOW, _className, _className,
                 0, 0, 0, 0, 0,
                 IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
 
             if (_hwnd == IntPtr.Zero)
+            {
+                UnregisterClassW(_className, hInst);
                 return;
+            }
 
             _available = WTSRegisterSessionNotification(_hwnd, NOTIFY_FOR_THIS_SESSION);
 
@@ -168,7 +176,9 @@ public sealed class SessionGuard : IDisposable
         }
         finally
         {
-            _ready.Set();
+            // Dispose 可能已把 _ready 释放掉（例如 Join 超时后线程才走到这里）：
+            // 后台线程上未捕获的 ObjectDisposedException 会直接终止进程。
+            try { _ready.Set(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -221,6 +231,7 @@ public sealed class SessionGuard : IDisposable
                     try { WTSUnRegisterSessionNotification(hWnd); } catch { }
                     DestroyWindow(hWnd);
                     _hwnd = IntPtr.Zero;
+                    try { UnregisterClassW(_className, _hinst); } catch { }
                     PostQuitMessage(0);
                     return IntPtr.Zero;
             }
@@ -308,8 +319,15 @@ public sealed class SessionGuard : IDisposable
         IntPtr h = _hwnd;
         if (h != IntPtr.Zero) PostMessageW(h, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
 
-        try { _thread?.Join(1500); } catch { }
-        _ready.Dispose();
+        bool exited = false;
+        try { exited = _thread is null || _thread.Join(1500); } catch { }
+
+        // 只有线程确实退出了才释放等待句柄；否则线程收尾时还会碰它，
+        // 留给 GC 回收即可，绝不能让它踩到已释放对象。
+        if (exited)
+        {
+            try { _ready.Dispose(); } catch { }
+        }
     }
 
     // ────────────────────────── Win32 ──────────────────────────
@@ -368,6 +386,9 @@ public sealed class SessionGuard : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern ushort RegisterClassExW(ref WNDCLASSEXW lpwcx);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool UnregisterClassW(string lpClassName, IntPtr hInstance);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr CreateWindowExW(

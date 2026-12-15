@@ -26,6 +26,7 @@ try
     File.Delete(secret);
     Directory.CreateDirectory(secret); // deterministic write failure
     Check(!store.SavePassword("new-password"), "password write failure reported");
+    Check(store.LoadPassword() == "test-password", "failed password write does not change the loaded password");
     Directory.Delete(secret);
     Check(store.SavePassword("new-password"), "same password retried after failure");
     reloaded.Load();
@@ -184,6 +185,36 @@ try
             "新版规则用自己的出口");
     }
     finally { Directory.Delete(root2, true); }
+
+    // 清空密码的一致性：多凭据文件损坏时，不能先删掉旧版密码文件再报失败
+    string root3 = Path.Combine(AppContext.BaseDirectory, "SNNU-CredentialTests3-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root3);
+    try
+    {
+        var clearStore = new CredentialStore(root3);
+        clearStore.Load();
+        Check(clearStore.SavePassword("keep-me"), "setup: save a password before clearing");
+
+        string secret3 = Path.Combine(root3, "secret.bin");
+        string secrets3 = Path.Combine(root3, "secrets.json");
+        string goodSecrets3 = File.ReadAllText(secrets3, Encoding.UTF8);
+
+        File.WriteAllText(secrets3, "{broken");
+        var brokenClear = new CredentialStore(root3);
+        brokenClear.Load();
+        Check(brokenClear.LoadPassword() == "keep-me", "corrupt multi-credential file still falls back to legacy password");
+        Check(!brokenClear.SavePassword(""), "clear password fails while multi-credential file is corrupt");
+        Check(File.Exists(secret3), "failed clear keeps the legacy password file");
+        Check(brokenClear.LoadPassword() == "keep-me", "failed clear leaves the old password in effect");
+
+        File.WriteAllText(secrets3, goodSecrets3);
+        Check(clearStore.SavePassword(""), "clear password succeeds after the file is restored");
+        var afterClear = new CredentialStore(root3);
+        afterClear.Load();
+        Check(afterClear.LoadPassword() == "", "cleared password does not come back after restart");
+        Check(!File.Exists(secret3), "successful clear also removes the legacy password file");
+    }
+    finally { Directory.Delete(root3, true); }
 
     Console.WriteLine($"{checks} credential checks passed.");
 }

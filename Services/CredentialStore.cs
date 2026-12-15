@@ -234,52 +234,135 @@ public sealed class CredentialStore : ICredentialSource
             // 与缓存一致说明没改过，跳过 DPAPI 加密与写盘（点「登录」时不再重复落盘）
             if (_pwdLoaded && !_passwordDirty && string.Equals(_pwdCache, password, StringComparison.Ordinal)) return true;
 
-            _pwdCache = password;
-            _pwdLoaded = true;
-            _passwordDirty = true;
-
             try
             {
                 if (!Directory.Exists(Dir)) Directory.CreateDirectory(Dir);
 
+                // 先读多凭据文件：读不懂就直接失败、什么都不动。
+                // 旧实现在清空密码时先删 secret.bin 再读它，读不懂时旧密文仍留在
+                // secrets.json 里、重启后旧密码又回来了，同时旧版文件也丢了。
+                var (readStatus, existing) = ReadSecretsWithStatus();
+                if (readStatus == SecretsReadStatus.Unreadable)
+                {
+                    ResetPasswordCache();
+                    return false;
+                }
+
                 if (password.Length == 0)
                 {
-                    File.Delete(SecretPath);
-
-                    // 多凭据文件里的全局条目也要一起清掉
-                    var (readStatus, secrets) = ReadSecretsWithStatus();
-                    if (readStatus == SecretsReadStatus.Unreadable) return false;
-                    if (secrets is not null && !string.IsNullOrEmpty(secrets.Global))
-                    {
-                        secrets.Global = "";
-                        if (!WriteSecrets(secrets)) return false;
-                    }
-
-                    _passwordDirty = false;
-                    return true;
+                    if (!ClearPasswordFiles(existing)) return false;
                 }
-
-                var data = Encoding.UTF8.GetBytes(password);
-                try
+                else
                 {
-                    var cipher = ProtectedData.Protect(data, Entropy, DataProtectionScope.CurrentUser);
-
-                    // 双写：旧文件留给旧版读，新文件给新版读 —— 降级回旧版也能用当前密码
-                    WriteAtomically(SecretPath, cipher);
-
-                    var (readStatus, existing) = ReadSecretsWithStatus();
-                    if (readStatus == SecretsReadStatus.Unreadable) return false;
-                    var secrets = existing ?? new SecretsFile();
-                    secrets.Global = Convert.ToBase64String(cipher);
-                    if (!WriteSecrets(secrets)) return false;
-
-                    _passwordDirty = false;
-                    return true;
+                    if (!WritePasswordFiles(password, existing)) return false;
                 }
-                finally { CryptographicOperations.ZeroMemory(data); }
+
+                _pwdCache = password;
+                _pwdLoaded = true;
+                _passwordDirty = false;
+                return true;
             }
-            catch { return false; }
+            catch
+            {
+                // 失败时不能把未落盘的密码留在缓存里：否则同进程读到的“新密码”
+                // 和重启后从磁盘读到的旧密码不一致。
+                ResetPasswordCache();
+                return false;
+            }
         }
+    }
+
+    /// <summary>清空全部密码（多凭据文件里的全局条目 + 旧版兼容文件）。失败返回 false 且尽量保持原样。</summary>
+    private bool ClearPasswordFiles(SecretsFile? existing)
+    {
+        if (existing is not null && !string.IsNullOrEmpty(existing.Global))
+        {
+            string previous = existing.Global;
+            existing.Global = "";
+            if (!WriteSecrets(existing))
+            {
+                ResetPasswordCache();
+                return false;
+            }
+
+            try
+            {
+                File.Delete(SecretPath);
+            }
+            catch
+            {
+                // 旧版文件删不掉：把多凭据文件恢复原样，别留下“新文件已清、旧文件还有”的半截状态
+                existing.Global = previous;
+                WriteSecrets(existing);
+                ResetPasswordCache();
+                return false;
+            }
+            return true;
+        }
+
+        try
+        {
+            File.Delete(SecretPath);
+            return true;
+        }
+        catch
+        {
+            ResetPasswordCache();
+            return false;
+        }
+    }
+
+    /// <summary>写入全局密码（旧版 secret.bin 与多凭据文件双写）。失败时回滚已写的文件并返回 false。</summary>
+    private bool WritePasswordFiles(string password, SecretsFile? existing)
+    {
+        var data = Encoding.UTF8.GetBytes(password);
+        byte[] cipher;
+        try
+        {
+            cipher = ProtectedData.Protect(data, Entropy, DataProtectionScope.CurrentUser);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(data);
+        }
+
+        byte[]? previousSecret = null;
+        bool hadSecret = File.Exists(SecretPath);
+        if (hadSecret)
+        {
+            try { previousSecret = File.ReadAllBytes(SecretPath); }
+            catch { previousSecret = null; }
+        }
+
+        // 双写：旧文件留给旧版读，新文件给新版读 —— 降级回旧版也能用当前密码
+        WriteAtomically(SecretPath, cipher);
+
+        var secrets = existing ?? new SecretsFile();
+        secrets.Global = Convert.ToBase64String(cipher);
+        if (!WriteSecrets(secrets))
+        {
+            // 新文件没写成功：把旧版文件也退回去，避免两份文件各说各话
+            try
+            {
+                if (hadSecret && previousSecret is { Length: > 0 })
+                    WriteAtomically(SecretPath, previousSecret);
+                else if (!hadSecret && File.Exists(SecretPath))
+                    File.Delete(SecretPath);
+            }
+            catch { }
+            ResetPasswordCache();
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>把内存缓存清掉，下次读取重新以磁盘为准。</summary>
+    private void ResetPasswordCache()
+    {
+        _pwdCache = null;
+        _pwdLoaded = false;
+        _passwordDirty = false;
     }
 
     /// <summary>读取密码（首次解密后缓存，后续调用为纯内存读取）。</summary>

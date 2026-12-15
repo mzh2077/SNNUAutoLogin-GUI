@@ -112,3 +112,43 @@ Check(borders.Valid
     "custom resize borders start below titlebar without overlapping");
 Check(!WindowCornerGeometry.ComputeResizeBorders(520, 680, 32, 1.0, true).Valid,
     "maximized window disables custom resize borders");
+
+// 后台监听线程：反复启停不能把事件/等待句柄踩坏，Dispose 必须幂等（崩溃级回归）
+for (int i = 0; i < 20; i++)
+{
+    var guard = new SessionGuard();
+    guard.Start();
+    guard.Start();
+    guard.Dispose();
+    guard.Dispose();
+}
+Check(true, "session guard start/dispose is repeatable and idempotent");
+
+using (var guard = new SessionGuard())
+{
+    guard.Start();
+    if (guard.Handle != IntPtr.Zero)
+    {
+        bool before = guard.IsLocked;
+        bool? seen = null;
+        guard.LockChanged += locked => seen = locked;
+        guard.SimulateLock(!before);
+        for (int i = 0; i < 150 && seen is null; i++) Thread.Sleep(10);
+        Check(seen == !before && guard.IsLocked == !before,
+            "session guard delivers the simulated lock notification through its hidden window");
+    }
+}
+
+for (int i = 0; i < 20; i++)
+{
+    var stay = new StayAwake();
+    stay.Start();
+    stay.Start();
+    stay.Set(true);
+    stay.Reassert();
+    stay.Set(false);
+    stay.Dispose();
+    stay.Dispose();
+    stay.Set(true);
+}
+Check(true, "stay-awake start/set/dispose is repeatable and idempotent");

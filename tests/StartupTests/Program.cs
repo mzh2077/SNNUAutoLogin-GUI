@@ -258,6 +258,41 @@ using (var coordinator = new LoginCoordinator(periodicStore, new DispatcherQueue
     await coordinator.RefreshAsync();
     Check(PortalClient.LoginCalls == 1, "disabled periodic authentication never forces a login");
 }
+// 手动连接：登录过程中的意外异常 / 网络切换不能把状态永久留在 Connecting
+using (var coordinator = new LoginCoordinator(new CredentialStore(), new DispatcherQueue()))
+{
+    PortalClient.LoginRequest = () => throw new InvalidOperationException("boom");
+    bool leaked = false;
+    try { await coordinator.ManualConnectAsync(); }
+    catch (InvalidOperationException) { leaked = true; }
+    finally { PortalClient.LoginRequest = null; }
+    Check(!leaked && coordinator.State == ConnState.Failed,
+        "manual connect reports unexpected login exception instead of staying Connecting");
+}
+using (var coordinator = new LoginCoordinator(new CredentialStore(), new DispatcherQueue()))
+{
+    PortalClient.LoginRequest = () => { coordinator.InvalidateNetwork(); return Task.FromResult(ok); };
+    try { await coordinator.ManualConnectAsync(); }
+    finally { PortalClient.LoginRequest = null; }
+    Check(coordinator.State != ConnState.Connecting, "network switch during manual login clears Connecting state");
+}
+
+// 强制重登标志不能被「状态查询途中网络切换」悄悄吃掉
+using (var coordinator = new LoginCoordinator(new CredentialStore(), new DispatcherQueue(), true))
+{
+    PortalClient.LoginCalls = 0;
+    PortalClient.Login = ok;
+    PortalClient.Status = offline;
+    PortalClient.StatusRequest = _ => { coordinator.InvalidateNetwork(); return Task.FromResult(offline); };
+    coordinator.RequestReauthenticate();
+    await coordinator.RefreshAsync();
+    PortalClient.StatusRequest = null;
+    Check(PortalClient.LoginCalls == 0, "forced check skips login while the network is switching");
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 1 && PortalClient.LastForce,
+        "forced relogin survives a network switch during the status check");
+}
+
 Console.WriteLine($"{checks} checks passed.");
 
 sealed class OutletRuleResolver : IConnectionProfileResolver

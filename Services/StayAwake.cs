@@ -39,7 +39,7 @@ public sealed class StayAwake : IDisposable
 
     public void Start()
     {
-        if (_thread is not null) return;
+        if (_disposed || _thread is not null) return;
 
         _thread = new Thread(Loop)
         {
@@ -47,7 +47,7 @@ public sealed class StayAwake : IDisposable
             Name = "SNNU.StayAwake"
         };
         _thread.Start();
-        _started.Wait(1000);
+        try { _started.Wait(1000); } catch (ObjectDisposedException) { }
     }
 
     /// <summary>申请 / 撤销「保持运行」。可在任意线程调用。</summary>
@@ -75,7 +75,7 @@ public sealed class StayAwake : IDisposable
 
     private void Loop()
     {
-        _started.Set();
+        try { _started.Set(); } catch (ObjectDisposedException) { }
 
         while (true)
         {
@@ -113,11 +113,19 @@ public sealed class StayAwake : IDisposable
         if (_disposed) return;
         _disposed = true;
 
-        _signal.Set();
-        try { _thread?.Join(1200); } catch { }
+        AutoResetEvent signal = _signal;
+        try { signal.Set(); } catch (ObjectDisposedException) { }
 
-        _signal.Dispose();
-        _started.Dispose();
+        bool exited = false;
+        try { exited = _thread is null || _thread.Join(1200); } catch { }
+
+        // 线程还活着就别释放它要用的等待句柄：迟到的一次 WaitOne/Set 会抛
+        // ObjectDisposedException，在后台线程上会直接终止进程。交给 GC 即可。
+        if (exited)
+        {
+            try { signal.Dispose(); } catch { }
+            try { _started.Dispose(); } catch { }
+        }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
