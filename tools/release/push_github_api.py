@@ -81,13 +81,16 @@ def main():
 
         entries = []
         for f in files:
-            path = os.path.join(SELF, f)
             if f in deleted:
                 entries.append({"path": f, "mode": "100644", "type": "blob", "sha": None})
                 continue
-            with open(path, "rb") as fh:
-                blob = gh("POST", "/git/blobs",
-                          {"content": base64.b64encode(fh.read()).decode(), "encoding": "base64"})
+            # 从 git 对象读原始字节，不读工作区：core.autocrlf 会把工作区变成 CRLF
+            p = subprocess.run(["git", "cat-file", "blob", "%s:%s" % (sha, f)],
+                               cwd=SELF, capture_output=True)
+            if p.returncode:
+                raise RuntimeError("git cat-file %s:%s: %s" % (sha, f, p.stderr.decode("utf-8", "replace")))
+            blob = gh("POST", "/git/blobs",
+                      {"content": base64.b64encode(p.stdout).decode(), "encoding": "base64"})
             entries.append({"path": f, "mode": "100644", "type": "blob", "sha": blob["sha"]})
 
         base_tree = gh("GET", "/git/commits/" + parent)["tree"]["sha"]
