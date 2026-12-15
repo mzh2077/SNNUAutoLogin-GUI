@@ -2,7 +2,7 @@
 
 <img src="https://raw.githubusercontent.com/mzh2077/SNNUAutoLogin-GUI/main/Assets/app_256.png" width="72" alt="应用图标">
 
-<h1 align="center">SNNUAutoLogin-GUI</h1>
+# SNNUAutoLogin-GUI
 
 陕西师范大学校园网自动登录工具，原生 WinUI 3 客户端。
 
@@ -27,7 +27,7 @@
     <td width="50%" valign="top"><strong>连接规则</strong><br>按有线、任意 Wi-Fi 或指定 SSID 匹配账号与运营商。</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><strong>在线设备管理</strong><br>查看会话、下线其它设备，可配合守卫自动恢复。</td>
+    <td width="50%" valign="top"><strong>在线设备与守卫</strong><br>查看在线会话、下线其它终端；开启守卫后，设备数超过阈值且连续探测不通时自动重连。</td>
     <td width="50%" valign="top"><strong>原生 WinUI 3 界面</strong><br>跟随系统深浅色，支持验证码与贴边收起。</td>
   </tr>
 </table>
@@ -51,6 +51,7 @@
       <br><sub>高级设置与自动重连</sub>
     </td>
     <td align="center" width="50%">
+      <!-- tray-menu.png 原图宽 459px，属于窄图；调整 width 时请不要超过原图宽度，避免被放大失真 -->
       <img src="docs/screenshots/tray-menu.png" width="380" alt="系统托盘右键菜单">
       <br><sub>系统托盘右键菜单</sub>
     </td>
@@ -74,18 +75,16 @@
 > [!WARNING]
 > 安装包没有购买代码签名，首次运行如被 SmartScreen 拦截，点「更多信息」→「仍要运行」。开启「关闭时驻留托盘」后，关闭窗口不会退出后台；要彻底退出请从托盘菜单操作。
 
-Linux 与 macOS 客户端仍在测试中，包名带 `-beta`，和 Windows 包放在同一个 Release。详见 [Linux 说明](Linux/README.md) · [macOS 说明](Mac/README.md)。
+Linux 与 macOS 客户端仍在测试中，包名带 `-beta`，与 Windows 包在同一个 Release。安装、构建与平台限制见 [Linux/README.md](Linux/README.md) 和 [Mac/README.md](Mac/README.md)。
 
 ## 常见问题
 
-- **需要另外安装 .NET 运行时吗？** 不需要，发布包自带运行时。
-- **支持哪些系统？** Windows 10 2004 及以上、Windows 11（x64）。
-- **浏览器能上网，为什么守卫显示异常？** 先在守卫卡片点「立即检测一次」，再到「在线设备」点刷新。守卫只探测目标地址，设备列表来自校园网门户；探测通过但列表读取失败时会跳过本轮。域名或网址走 HTTP(S)，收到 2xx 才算通过；纯 IP 走 ping。
-- **配置和密码存在哪？** 设置保存在 `%LOCALAPPDATA%\SNNUAutoLogin`，密码使用当前 Windows 用户的 DPAPI 加密；Linux 可保存到系统密钥环。
-- **怎么彻底退出后台？** 开启「关闭时驻留托盘」后关闭窗口不会退出，从托盘菜单退出即可。
+- **浏览器能上网，为什么守卫显示异常？** 守卫默认关闭，且只探测设置里的目标地址。先确认已开启守卫，在卡片上点「立即检测」；仍异常就到「在线设备」点刷新。域名或网址走 HTTP(S)，收到 2xx 才算通过，纯 IP 走 ping；探测通过但设备列表读取失败时，本轮会跳过。
+- **配置和密码存在哪？** 设置保存在 `%LOCALAPPDATA%\SNNUAutoLogin`，密码使用当前 Windows 用户的 DPAPI 加密后保存在本地；Linux 版使用系统密钥环。
 - **怎么反馈问题？** 运行 `SNNUAutoLogin.exe --diag`，日志写入 `%TEMP%\snnu_diag.txt`；附上客户端版本、系统版本、网络接入方式和复现步骤，分享前遮盖学号、IP 和 MAC 地址。
 
 <details>
+
 <summary>点击展开本地构建指南</summary>
 
 技术栈：C# / .NET 8 / WinUI 3 / Windows App SDK 1.8，发布包自包含运行时。Linux（Python + GTK4）与 macOS（SwiftUI）客户端的后台同样复用仓库中的 `Shared/SNNUAutoLogin.Core.csproj`。
@@ -108,12 +107,10 @@ dotnet run --project tests/GuardTests -c Release
 ./tools/build_release.ps1
 ```
 
-Linux 的构建与打包见 [Linux/README.md](Linux/README.md)，macOS 见 [Mac/README.md](Mac/README.md)。
-
 </details>
 
 ## 说明与许可
 
-本项目为非官方客户端，仅用于个人校园网便捷登录与学习交流，与陕西师范大学官方无关。开发者不收集任何账号密码，登录请求只发送给学校认证门户；请遵守学校的网络使用规定，不要滥用多设备下线或频繁重连。
+本项目是非官方客户端，与陕西师范大学官方无关，仅供个人便捷登录与学习交流使用。程序不收集账号密码，登录请求只发送给学校认证门户。请遵守学校网络使用规定，不要滥用多设备下线或频繁重连。
 
 按 [PolyForm Noncommercial License 1.0.0](LICENSE) 授权，主要作者 [mzh2077](https://github.com/mzh2077) 和 [marike86](https://github.com/marike86)，分发时请保留 [NOTICE](NOTICE) 中的署名声明。
