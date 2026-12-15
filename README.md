@@ -34,7 +34,6 @@
 
 ## 界面预览
 
-<!-- 图片占位：四张截图放到 docs/screenshots/ 下，替换下面的 src 即可；建议宽度不小于 760px，主界面浅色 / 深色各一张。 -->
 <table>
   <tr>
     <td align="center" width="50%">
@@ -52,8 +51,8 @@
       <br><sub>高级设置与自动重连</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/screenshots/tray-menu.png" width="380" alt="系统托盘菜单与气泡通知">
-      <br><sub>系统托盘菜单与气泡通知</sub>
+      <img src="docs/screenshots/tray-menu.png" width="380" alt="系统托盘右键菜单">
+      <br><sub>系统托盘右键菜单</sub>
     </td>
   </tr>
 </table>
