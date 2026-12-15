@@ -13,7 +13,7 @@ struct BannerBar: View {
                 .textSelection(.enabled)
             Spacer()
             Button("关闭", action: onDismiss)
-                .buttonStyle(.link)
+                .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
