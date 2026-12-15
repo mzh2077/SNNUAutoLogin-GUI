@@ -2,7 +2,7 @@
 # 打一个 AppImage：后台自带，双击就能用，不用装任何包。
 #
 # 用法：build_appimage.sh VERSION CLI_DIR PYTHON_SRC ICON OUTPUT
-#   VERSION     1.7.0~preview.1 这种；文件名里会写成 1.7.0-preview.1
+#   VERSION     2.0.9~preview.1 这种；文件名里会写成 2.0.9-preview.1
 #   CLI_DIR     dotnet publish 出来的自包含后台目录
 #   PYTHON_SRC  Linux/DesktopGtk/snnuautologin_desktop（Python 包本身）
 #   ICON        256x256 的 png
