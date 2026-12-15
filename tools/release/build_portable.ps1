@@ -1,5 +1,5 @@
-param(
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts'),
+﻿param(
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\..\artifacts'),
     [switch]$PassThru,
     [switch]$StageOnly,
     # 本机开启了 Smart App Control（WDAC 信誉策略）。策略按「文件内容哈希」判定，
@@ -8,7 +8,7 @@ param(
     [string]$AssemblySuffix = ''
 )
 $ErrorActionPreference = 'Stop'
-$project = Join-Path $PSScriptRoot '..\SNNUAutoLogin.csproj'
+$project = Join-Path $PSScriptRoot '..\..\SNNUAutoLogin.csproj'
 [xml]$projectXml = Get-Content -LiteralPath $project -Encoding UTF8 -Raw
 $version = $projectXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 $assembly = 'SNNUAutoLogin'
@@ -23,7 +23,16 @@ $publishArgs = @($project, '-c', 'Release', '-r', 'win-x64', '-p:Platform=x64', 
 if ($AssemblySuffix) { $publishArgs += @("-p:AssemblyName=$assembly") }
 dotnet publish @publishArgs | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed' }
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\README.md') -Destination $publish
+$repo = Join-Path $PSScriptRoot '..\..'
+Copy-Item -LiteralPath (Join-Path $repo 'README.md') -Destination $publish
+# README 里的相对链接在便携包内也要能用：附上许可、截图和平台说明。
+foreach ($rel in @('LICENSE', 'NOTICE', 'NOTICE.md', 'Linux\README.md', 'Mac\README.md')) {
+    $target = Join-Path $publish $rel
+    New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repo $rel) -Destination $target
+}
+New-Item -ItemType Directory -Path (Join-Path $publish 'docs') -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $repo 'docs\screenshots') -Destination (Join-Path $publish 'docs') -Recurse
 if ($StageOnly) {
     [pscustomobject]@{ PublishDirectory = $publish; Version = $version }
     return

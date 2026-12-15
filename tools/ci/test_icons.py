@@ -1,6 +1,6 @@
 """Render shipped ICOs through Windows, checking transparency and visible ink.
 
-Usage: python tools/test_icons.py [publish-directory]
+Usage: python tools/ci/test_icons.py [publish-directory]
 Uses only the standard library; tests the same DrawIconEx path as the shell.
 """
 import ctypes as c
@@ -63,7 +63,7 @@ def check(path, size, background):
     print(f"PASS {path.name} {size}px on {background}")
 
 
-root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
+root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 for size in [16, 20, 24, 32, 40, 48, 64, 256]:
     for bg in [32, 245]:
         check(root / "Assets/app.ico", size, bg)

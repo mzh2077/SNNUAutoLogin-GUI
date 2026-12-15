@@ -1,6 +1,6 @@
 """截屏幕一块区域（不做窗口枚举，直接 BitBlt 桌面），用于看任务栏/托盘的实拍效果。
 
-用法：python tools/grab_screen.py out.png x y w h
+用法：python tools/dev/grab_screen.py out.png x y w h
 坐标按物理像素（进程已声明 per-monitor DPI aware）。
 """
 import ctypes

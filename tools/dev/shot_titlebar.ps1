@@ -1,4 +1,4 @@
-param([string]$Out = "$env:TEMP\snnu_titlebar.png", [int]$CropRight = 300, [int]$CropTop = 0, [int]$CropHeight = 50, [int]$Zoom = 4)
+﻿param([string]$Out = "$env:TEMP\snnu_titlebar.png", [int]$CropRight = 300, [int]$CropTop = 0, [int]$CropHeight = 50, [int]$Zoom = 4)
 
 Add-Type -AssemblyName System.Drawing
 # Make this process per-monitor DPI aware, otherwise window metrics come back

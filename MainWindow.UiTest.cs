@@ -672,4 +672,12 @@ public sealed partial class MainWindow
         }
         catch { }
     }
+
+    /// <summary>生成一张真的 PNG（1x1 白点），走完整的 BitmapDecoder 解码路径。</summary>
+    private static byte[] LoadSamplePng()
+    {
+        // 最小的合法 PNG：IHDR + 1 像素 IDAT + IEND
+        return Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+    }
 }

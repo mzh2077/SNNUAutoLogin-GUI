@@ -104,7 +104,7 @@ dotnet run --project tests/GuardTests -c Release
 生成 Windows 安装版和便携包还需要安装 Inno Setup 6：
 
 ```powershell
-./tools/build_release.ps1
+./tools/release/build_release.ps1
 ```
 
 </details>

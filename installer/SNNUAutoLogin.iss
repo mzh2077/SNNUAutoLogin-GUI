@@ -1,10 +1,10 @@
 ﻿; ============================================================================
 ;  SNNU 校园网助手 —— 安装包构建脚本（Inno Setup 6）
 ;
-;  构建：  build_installer.bat
-;  或手工：ISCC.exe SNNUAutoLogin.iss
+;  构建：  tools\release\build_release.ps1（同时产出安装版和便携包）
+;  或手工：ISCC.exe SNNUAutoLogin.iss（读取 ..\release）
 ;
-;  产物：  installer\Output\SNNUAutoLogin-Setup-<版本>.exe
+;  产物：  SNNUAutoLogin-Setup-<版本>.exe
 ; ============================================================================
 
 #define AppName        "SNNU 校园网助手"

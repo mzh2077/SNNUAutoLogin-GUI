@@ -2,7 +2,7 @@
 """给指定 tag 在 GitHub 与 Gitee 建 release 并上传资产。
 
 用法：
-    GH_TOKEN=xx GITEE_TOKEN=yy python tools/release_publish.py 2.0.9 --sha <commit> \
+    GH_TOKEN=xx GITEE_TOKEN=yy python tools/release/release_publish.py 2.0.9 --sha <commit> \
         --exe artifacts/SNNUAutoLogin-Setup-2.0.9.exe \
         --portable artifacts/SNNUAutoLogin-Portable-2.0.9-win-x64.zip --body-file /tmp/body.md
 
@@ -23,7 +23,7 @@ import urllib.request
 
 GH_REPO = "mzh2077/SNNUAutoLogin-GUI"
 GITEE_OWNER, GITEE_REPO = "marike_86", "SNNUAutoLogin-GUI"
-SELF = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SELF = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 

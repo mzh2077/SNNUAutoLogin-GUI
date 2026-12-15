@@ -43,8 +43,6 @@ public sealed partial class MainWindow
         // 自检：把一张假验证码塞进来，检查面板布局与交互（配合 --snapshot 出图）
         if (argv.AsSpan().Contains("--captcha-demo")) Guard(RunCaptchaDemoAsync);
 
-        if (argv.AsSpan().Contains("--module-probe")) Guard(RunModuleProbeAsync);
-
         // 自检：用 AutomationPeer.Invoke 走一遍「点导航项」的路径，定位点击闪退
         if (argv.AsSpan().Contains("--click-nav")) Guard(RunClickNavAsync);
 
