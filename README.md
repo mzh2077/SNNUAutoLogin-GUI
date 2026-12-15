@@ -4,7 +4,7 @@
 
 # SNNUAutoLogin-GUI
 
-SNNU 校园网助手客户端。可以在 Windows 托盘后台运行，支持断线重连，也可以按宿舍 Wi-Fi、其他无线网络和有线网络分别配置账号。另有 Linux 桌面与命令行预览版。
+SNNU 校园网助手客户端。可以在 Windows 托盘后台运行，支持断线重连，也可以按宿舍 Wi-Fi、其他无线网络和有线网络分别配置账号。另有 Linux 桌面与命令行预览版，以及 macOS 的 SwiftUI 客户端。
 
 <p>
   <img src="https://img.shields.io/badge/Windows-10%202004%2B%20%7C%2011-0078D4" alt="Windows 10 2004 及以上或 Windows 11">
@@ -50,6 +50,10 @@ Windows 版支持 Windows 10 2004 及以上和 Windows 11（x64）。安装版�
 
 Linux 2.0.9 面向 Ubuntu 24.04 和 Debian 13（x64）。桌面端是 GTK4 + libadwaita 写的，跟系统原生控件一致，只依赖发行版自带的 `python3-gi`，桌面包本身只有几十 KB。桌面和命令行共用后台服务，安装桌面 `.deb` 前先安装同版本的命令行与服务包，也可以下载同时包含两种入口的便携包。登录后自启需要自行启用。 [Linux 安装与命令说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Linux/README.md)
 
+## macOS 客户端
+
+macOS 2.0.9 面向 macOS 13 及以上。界面用 SwiftUI + AppKit 写，带菜单栏图标和独立窗口；后台仍由同一套 .NET 核心（`Shared/SNNUAutoLogin.Core.csproj`）提供，通过 Unix 域套接字和界面通信，命令与 Linux 端一致。当前提供 GitHub Actions 构建的 ARM64 压缩包，使用 ad-hoc 签名，首次打开需要在 Finder 里右键「打开」。无线名称受系统定位权限限制，读不到时按「不可靠」处理。 [macOS 构建与使用说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Mac/README.md) · [设计说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/docs/macos.md)
+
 ## 本地数据与排障
 
 Windows 设置保存在 `%LOCALAPPDATA%\SNNUAutoLogin`，密码使用当前 Windows 用户的 DPAPI 加密。Linux 可把密码保存到系统密钥环，或仅在后台进程运行期间使用。
@@ -68,7 +72,7 @@ dotnet run --project tests/DeviceListTests -c Release
 dotnet run --project tests/GuardTests -c Release
 ```
 
-安装 Inno Setup 6 后运行 `./tools/build_release.ps1` 可生成 Windows 安装版和 ZIP 便携版。Linux 后台用 .NET 10 SDK 构建，桌面端是 Python + GTK4，构建和打包步骤见 [Linux 开发说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Linux/README.md)。
+安装 Inno Setup 6 后运行 `./tools/build_release.ps1` 可生成 Windows 安装版和 ZIP 便携版。Linux 后台用 .NET 10 SDK 构建，桌面端是 Python + GTK4，构建和打包步骤见 [Linux 开发说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Linux/README.md)。macOS 后台用 .NET 8 SDK 构建，前端需要 Xcode / Swift 5.9+，`bash Mac/packaging/build_app.sh` 生成 `.app` 和压缩包，见 [macOS 说明](https://github.com/mzh2077/SNNUAutoLogin-GUI/blob/main/Mac/README.md)。
 
 本项目为非官方客户端。请在自己的设备上使用，并遵守学校的网络使用规定。 [贡献者](https://github.com/mzh2077/SNNUAutoLogin-GUI/graphs/contributors)
 
