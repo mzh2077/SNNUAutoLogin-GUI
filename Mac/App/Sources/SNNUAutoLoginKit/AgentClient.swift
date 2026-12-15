@@ -132,7 +132,7 @@ public final class AgentClient: @unchecked Sendable {
         try data.withUnsafeBytes { raw in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
             while offset < data.count {
-                let written = send(fd, base + offset, data.count - offset, 0)
+                let written = Darwin.send(fd, base + offset, data.count - offset, 0)
                 if written < 0 {
                     if errno == EINTR { continue }
                     throw AgentError.unavailable("写入后台失败：\(String(cString: strerror(errno)))")
@@ -151,7 +151,7 @@ public final class AgentClient: @unchecked Sendable {
         try data.withUnsafeMutableBytes { raw in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
             while offset < count {
-                let received = recv(fd, base + offset, count - offset, 0)
+                let received = Darwin.recv(fd, base + offset, count - offset, 0)
                 if received < 0 {
                     if errno == EINTR { continue }
                     throw AgentError.unavailable("读取后台响应失败：\(String(cString: strerror(errno)))")
