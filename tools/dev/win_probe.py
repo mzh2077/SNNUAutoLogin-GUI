@@ -2,9 +2,9 @@
 
 PowerShell 的 Add-Type 在本机被安全策略拦了，这里用 ctypes 直连 user32。
 用法：
-    python tools/win_probe.py list                 列出所有可见顶层窗口
-    python tools/win_probe.py rect <pid|name>      打印窗口矩形与 DPI
-    python tools/win_probe.py shot <pid|name> <out.png> [right] [height]
+    python tools/dev/win_probe.py list                 列出所有可见顶层窗口
+    python tools/dev/win_probe.py rect <pid|name>      打印窗口矩形与 DPI
+    python tools/dev/win_probe.py shot <pid|name> <out.png> [right] [height]
 """
 import ctypes
 import ctypes.wintypes as wt

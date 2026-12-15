@@ -29,7 +29,7 @@ import pathlib
 from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
-ASSETS = HERE / "Assets"
+ASSETS = HERE.parent.parent / "Assets"
 TRAY = ASSETS / "tray"
 TITLEBAR = ASSETS / "titlebar"
 

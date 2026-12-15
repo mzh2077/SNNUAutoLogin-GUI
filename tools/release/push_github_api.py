@@ -2,8 +2,8 @@
 """把本地领先 GitHub main 的提交，用 Git Data API 推上去（git push 在这台机器上常年不通）。
 
 用法：
-    GH_TOKEN=xxx python tools/push_github_api.py           # 执行
-    GH_TOKEN=xxx python tools/push_github_api.py --dry-run
+    GH_TOKEN=xxx python tools/release/push_github_api.py           # 执行
+    GH_TOKEN=xxx python tools/release/push_github_api.py --dry-run
 """
 
 import base64
@@ -16,7 +16,7 @@ import urllib.request
 
 REPO = "mzh2077/SNNUAutoLogin-GUI"
 API = "https://api.github.com/repos/" + REPO
-SELF = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SELF = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -68,8 +68,9 @@ def main():
     for line in log:
         sha, date = line.split(" ", 1)
         msg = git("log", "-1", "--format=%B", sha).rstrip()
-        files = [f for f in git("show", "--name-only", "--format=", sha).splitlines() if f]
-        stat = git("show", "--name-status", "--format=", sha).splitlines()
+        # 关闭重命名识别：重命名要按「删除旧路径 + 新增新路径」提交，否则远端会留下旧文件
+        files = [f for f in git("-c", "diff.renames=false", "show", "--name-only", "--format=", sha).splitlines() if f]
+        stat = git("-c", "diff.renames=false", "show", "--name-status", "--format=", sha).splitlines()
         deleted = {p.split("\t", 1)[1] for p in stat if p.startswith("D")}
         print("\n%s  %s" % (sha[:8], msg.splitlines()[0][:60]))
         print("   文件: %s" % ", ".join(files))

@@ -5,7 +5,7 @@
 | 项目名 | `device_guard_profiles` |
 | 产品 | SNNUAutoLogin-GUI（陕西师范大学校园网自动认证客户端 · WinUI 3 桌面应用） |
 | 形态 | 增量开发，基于 `feature/device-guard-profiles`（已含 `feature/online-device-management`） |
-| 上游文档 | `docs/prd-device-guard-profiles.md`（增量 PRD，含数据模型草案 §5） |
+| 上游文档 | `docs/design/prd-device-guard-profiles.md`（增量 PRD，含数据模型草案 §5） |
 | 文档类型 | 系统架构设计 + 任务分解（**只设计，不含实现代码**） |
 | 语言 | 简体中文（界面文案一律中文） |
 | 消费方 | 架构师（本文档）→ 开发 → 测试 |

@@ -1,6 +1,6 @@
-param(
+﻿param(
     [Parameter(Mandatory)][string]$Executable,
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '../artifacts/windows-ui')
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '../../artifacts/windows-ui')
 )
 $ErrorActionPreference = 'Stop'
 $appPath = (Resolve-Path -LiteralPath $Executable).Path
