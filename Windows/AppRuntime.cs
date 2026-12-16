@@ -94,6 +94,18 @@ public sealed class AppRuntime : IAsyncDisposable
     /// <summary>状态中文标题（托盘提示与窗口共用）。</summary>
     public string StateLabel { get; private set; } = "待机";
 
+    /// <summary>主操作按钮文案（窗口主按钮与托盘菜单共用）。</summary>
+    public static string LoginActionLabelFor(ConnState state, bool portalDown) => portalDown
+        ? "重新检测"
+        : state switch
+        {
+            ConnState.Online => "重新登录",
+            ConnState.Connecting => "正在认证…",
+            _ => "立即连接"
+        };
+
+    public string LoginActionLabel => LoginActionLabelFor(State, PortalDown);
+
     public event Action<ConnState, LoginResult?>? StateChanged;
     public event Action<string>? Logged;
     public event Action<LogEntry>? RawLogged;
@@ -259,6 +271,7 @@ public sealed class AppRuntime : IAsyncDisposable
 
     private TrayMenuState MenuState() => new()
     {
+        LoginLabel = LoginActionLabel,
         AutoStart = Store.Settings.AutoStart,
         AutoReconnect = Store.Settings.AutoReconnect,
         MinimizeToTray = Store.Settings.MinimizeToTray,

@@ -15,6 +15,7 @@ public enum TrayIconKind
 
 public sealed class TrayMenuState
 {
+    public string LoginLabel { get; set; } = "立即连接";
     public bool AutoStart { get; set; }
     public bool AutoReconnect { get; set; }
     public bool MinimizeToTray { get; set; } = true;
@@ -330,14 +331,15 @@ public sealed class TrayIcon : IDisposable
         _menuOpen = true;
         try
         {
+            string loginLabel = string.IsNullOrWhiteSpace(_state.LoginLabel) ? "立即连接" : _state.LoginLabel;
             AppendMenu(menu, MF_STRING | MF_DEFAULT, (UIntPtr)CmdShow, "显示主窗口");
-            AppendMenu(menu, MF_STRING, (UIntPtr)CmdLogin, "立即登录");
+            AppendMenu(menu, MF_STRING, (UIntPtr)CmdLogin, loginLabel);
             AppendMenu(menu, MF_SEPARATOR, UIntPtr.Zero, null);
 
             AppendMenu(menu, MF_STRING | (_state.AutoStart ? MF_CHECKED : 0),
-                (UIntPtr)CmdToggleAutoStart, "开机自动登录");
+                (UIntPtr)CmdToggleAutoStart, "开机自动启动");
             AppendMenu(menu, MF_STRING | (_state.AutoReconnect ? MF_CHECKED : 0),
-                (UIntPtr)CmdToggleReconnect, "断线自动重连");
+                (UIntPtr)CmdToggleReconnect, "掉线自动重连");
             AppendMenu(menu, MF_STRING | (_state.MinimizeToTray ? MF_CHECKED : 0),
                 (UIntPtr)CmdToggleTray, "关闭窗口时最小化到托盘");
 

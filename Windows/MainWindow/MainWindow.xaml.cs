@@ -2865,14 +2865,7 @@ public sealed partial class MainWindow : Window
 
         // 主按钮跟着状态走：不在校园网时点「连接」没有意义，改成重新检测
         bool portalDown = _rt.PortalDown;
-        ConnectLabel.Text = portalDown
-            ? "重新检测"
-            : state switch
-            {
-                ConnState.Online => "重新登录",
-                ConnState.Connecting => "正在认证…",
-                _ => "立即连接"
-            };
+        ConnectLabel.Text = AppRuntime.LoginActionLabelFor(state, portalDown);
 
         ConnectIcon.Glyph = portalDown
             ? "\uE72C"
