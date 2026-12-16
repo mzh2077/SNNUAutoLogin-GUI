@@ -1,0 +1,38 @@
+<resources>
+    <!-- Material 3 色板（深色） -->
+    <color name="md_primary">#9CD48F</color>
+    <color name="md_on_primary">#00390D</color>
+    <color name="md_primary_container">#145214</color>
+    <color name="md_on_primary_container">#B7F0B1</color>
+    <color name="md_inverse_primary">#2E7D32</color>
+    <color name="md_secondary">#BBCBB5</color>
+    <color name="md_on_secondary">#273422</color>
+    <color name="md_secondary_container">#3D4B38</color>
+    <color name="md_on_secondary_container">#D8E7D0</color>
+    <color name="md_tertiary">#A1D0C1</color>
+    <color name="md_on_tertiary">#05372D</color>
+    <color name="md_tertiary_container">#214E43</color>
+    <color name="md_on_tertiary_container">#BCEBDC</color>
+    <color name="md_error">#FFB4AB</color>
+    <color name="md_on_error">#690005</color>
+    <color name="md_error_container">#93000A</color>
+    <color name="md_on_error_container">#FFDAD6</color>
+    <color name="md_background">#10150F</color>
+    <color name="md_on_background">#E0E4DB</color>
+    <color name="md_surface">#10150F</color>
+    <color name="md_on_surface">#E0E4DB</color>
+    <color name="md_surface_variant">#424940</color>
+    <color name="md_on_surface_variant">#C2C9BD</color>
+    <color name="md_outline">#8C9388</color>
+    <color name="md_outline_variant">#424940</color>
+    <color name="md_surface_dim">#10150F</color>
+    <color name="md_surface_bright">#363A34</color>
+    <color name="md_surface_container_lowest">#0B0F0A</color>
+    <color name="md_surface_container_low">#191D17</color>
+    <color name="md_surface_container">#1D221C</color>
+    <color name="md_surface_container_high">#272B25</color>
+    <color name="md_surface_container_highest">#323630</color>
+    <color name="md_inverse_surface">#E0E4DB</color>
+    <color name="md_inverse_on_surface">#2D322B</color>
+    <color name="md_scrim">#000000</color>
+</resources>

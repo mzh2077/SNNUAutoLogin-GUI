@@ -4,9 +4,9 @@
 
 # SNNUAutoLogin-GUI
 
-给陕西师范大学师生用的 Windows 校园网自动登录客户端。
+给陕西师范大学师生用的校园网自动登录客户端。
 
-<a href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest"><img src="https://img.shields.io/github/v/release/mzh2077/SNNUAutoLogin-GUI?label=release&amp;color=2E7D32" alt="最新版本"></a> <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4" alt="平台"> <img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555" alt="许可证">
+<a href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest"><img src="https://img.shields.io/github/v/release/mzh2077/SNNUAutoLogin-GUI?label=release&amp;color=2E7D32" alt="最新版本"></a> <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-0078D4" alt="平台"> <img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555" alt="许可证">
 
 [下载](https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest) · [反馈问题](https://github.com/mzh2077/SNNUAutoLogin-GUI/issues)
 
@@ -46,10 +46,11 @@
 - 在线设备卡片可以查看并下线其他设备；开启同时在线设备监测后，设备数超过上限且连续三轮网络不通时会重新登录。
 - 高级设置可以调整在线检查间隔、定时重新认证和网络连通性检测；定时重新认证期间可能短暂断网。
 - 原生 WinUI 3 界面跟随系统深浅色，窗口贴到屏幕边缘后自动收起。
+- Android 客户端使用原生控件与 Material 3 界面，沿用相同的门户登录、连接规则、设备管理与后台巡检逻辑。
 
 ## 下载与安装
 
-Windows 客户端要求 Windows 10 2004 及以上或 Windows 11，64 位 x64。发布包自带 .NET 运行时，不需要另外安装依赖。Linux 与 macOS 客户端还在测试中，包名带 `-beta`，和 Windows 包放在同一个 Release。
+Windows 客户端要求 Windows 10 2004 及以上或 Windows 11，64 位 x64。发布包自带 .NET 运行时，不需要另外安装依赖。Linux、macOS 与 Android 客户端还在测试中，包名带 `-beta`，和 Windows 包放在同一个 Release。
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
@@ -57,9 +58,11 @@ Windows 客户端要求 Windows 10 2004 及以上或 Windows 11，64 位 x64。�
 | Windows 便携包 | `SNNUAutoLogin-Portable-<版本>-win-x64.zip` | 完整解压后直接运行其中的 EXE。 |
 | Linux beta | `SNNUAutoLogin-<版本>-linux-x64-beta.AppImage`<br>`SNNUAutoLogin-<版本>-linux-x64-beta.tar.gz`<br>`SNNUAutoLogin-<版本>-linux-x64-ubuntu24.04-beta.zip`<br>`SNNUAutoLogin-<版本>-linux-x64-debian13-beta.zip` | x86-64；安装与运行见 [Linux/README.md](Linux/README.md)。 |
 | macOS beta | `SNNUAutoLogin-<版本>-macOS-arm64-beta.zip` | Apple 芯片（arm64）；安装与运行见 [Mac/README.md](Mac/README.md)。 |
+| Android beta | `SNNUAutoLogin-<版本>-android-beta.apk` | Android 6.0（API 23）及以上；安装与运行见 [Android/README.md](Android/README.md)。 |
 
 > [!WARNING]
-> 安装包没有代码签名。首次运行被 SmartScreen 拦截时，点「更多信息」→「仍要运行」。
+> Windows 安装包没有代码签名。首次运行被 SmartScreen 拦截时，点「更多信息」→「仍要运行」。
+> Android beta 包未上架应用商店，安装时需要允许安装未知来源应用。
 > 开启「关闭窗口时最小化到托盘」后，关闭窗口不会退出程序；要彻底退出，从托盘菜单选「退出」。
 
 ## 使用方法
@@ -68,6 +71,8 @@ Windows 客户端要求 Windows 10 2004 及以上或 Windows 11，64 位 x64。�
 2. 之后主按钮会按状态显示「立即连接」「重新登录」或「重新检测」，点它即可。门户要求验证码时，在「需要验证码」处按图输入，点「验证并登录」。
 3. 在「设置」里按需开启「开机自动启动」「掉线自动重连」「锁屏时保持在线」「关闭窗口时最小化到托盘」。
 4. 在「高级设置」里调整「在线检查间隔」「定时重新认证」「同时在线设备监测」「网络连通性检测」「连接规则」；「关于」页可以打开认证门户、源码和问题反馈。
+
+Android 客户端通过底部导航切换「主页」「设置」「高级设置」「关于」，连接、验证码、在线设备和连接规则的操作与桌面端一致；后台巡检状态显示在通知栏，可在通知里点「退出后台」。
 
 ## 常见问题
 
@@ -83,7 +88,7 @@ Windows 客户端要求 Windows 10 2004 及以上或 Windows 11，64 位 x64。�
 <details>
 <summary>配置和密码存在哪？</summary>
 
-设置和凭据保存在 `%LOCALAPPDATA%\SNNUAutoLogin`。密码用当前 Windows 用户的 DPAPI 加密后保存在本地，磁盘上没有明文。Linux 版使用系统密钥环。
+Windows 版的设置和凭据保存在 `%LOCALAPPDATA%\SNNUAutoLogin`，密码用当前 Windows 用户的 DPAPI 加密后保存在本地，磁盘上没有明文。Linux 版使用系统密钥环。Android 版保存在应用私有目录的 `settings.json` 与 `secrets.json`，密码由 Android Keystore 中的 AES-GCM 密钥加密，并已关闭系统备份。
 
 </details>
 
@@ -106,7 +111,7 @@ Windows 客户端要求 Windows 10 2004 及以上或 Windows 11，64 位 x64。�
 <details>
 <summary>本地构建指南</summary>
 
-技术栈：C# / .NET 8 / WinUI 3 / Windows App SDK 1.8，发布包自包含运行时。Linux（Python + GTK4）与 macOS（SwiftUI）客户端的后台同样复用仓库中的 `Shared/SNNUAutoLogin.Core.csproj`。
+技术栈：C# / .NET 8 / WinUI 3 / Windows App SDK 1.8，发布包自包含运行时。Linux（Python + GTK4）、macOS（SwiftUI）与 Android（原生控件 + Material 3）客户端的后台同样复用仓库中的 `Shared/SNNUAutoLogin.Core.csproj`。
 
 需要 .NET 8 SDK，从仓库根目录执行：
 
@@ -125,6 +130,8 @@ dotnet run --project tests/GuardTests -c Release
 ```powershell
 ./tools/release/build_release.ps1
 ```
+
+Android 客户端需要 .NET 8 SDK、Android workload（platform 34 与 build-tools 34.0.0）和 JDK 17，构建与签名说明见 [Android/README.md](Android/README.md)。
 
 </details>
 

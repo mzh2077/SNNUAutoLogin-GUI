@@ -82,9 +82,9 @@ jobs:
           fi
 
           if [[ "$configuration" == "Release" ]]; then
-            apk_name="SNNUAutoLogin-${version}-android.apk"
+            apk_name="SNNUAutoLogin-${version}-android-beta.apk"
           else
-            apk_name="SNNUAutoLogin-${version}-android-debug.apk"
+            apk_name="SNNUAutoLogin-${version}-android-beta-debug.apk"
           fi
 
           {

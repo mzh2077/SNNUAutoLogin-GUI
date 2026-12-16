@@ -7,8 +7,8 @@
         --portable artifacts/SNNUAutoLogin-Portable-2.0.9-win-x64.zip --body-file /tmp/body.md
 
 每次发布必须同时带上便携包（--portable），SHA256SUMS.txt 会同时列出安装包和便携包。
-GitHub Release 发布后，.github/workflows/beta_packages.yml 会自动把该版本的 Linux 与
-macOS 客户端包（文件名带 -beta）和 SHA256SUMS-beta.txt 附到同一个 Release 上。
+GitHub Release 发布后，.github/workflows/beta_packages.yml 会自动把该版本的 Linux、
+macOS 与 Android 客户端包（文件名带 -beta）和 SHA256SUMS-beta.txt 附到同一个 Release 上。
 """
 
 import argparse
@@ -71,10 +71,10 @@ def main():
     a = ap.parse_args()
     body = open(a.body_file, encoding="utf-8").read().strip()
     beta_note = (
-        "\n\n### Linux 与 macOS 客户端（Beta）\n\n"
-        "Linux 桌面 / 命令行和 macOS 客户端目前还是 beta，包名带 `-beta`，"
+        "\n\n### Linux、macOS 与 Android 客户端（Beta）\n\n"
+        "Linux 桌面 / 命令行、macOS 和 Android 客户端目前还是 beta，包名带 `-beta`，"
         "由 CI 自动附在同一个 GitHub Release 下，校验和见 `SHA256SUMS-beta.txt`。"
-        "安装说明见仓库里的 `Linux/README.md` 与 `Mac/README.md`。"
+        "安装说明见仓库里的 `Linux/README.md`、`Mac/README.md` 与 `Android/README.md`。"
     )
     gh_body = body if "Beta）" in body else body + beta_note
 
