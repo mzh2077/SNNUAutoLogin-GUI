@@ -61,7 +61,7 @@ Swift 侧用 `AgentRequest` / `AgentReply` 解码，`AppSettings`、`ConnectionR
 
 ## 验证方式
 
-GitHub Actions 的 `macos-14` 工作流（`.github/workflows/macos.yml`）会：
+GitHub Actions 的 `macos-15` 工作流（`.github/workflows/macos.yml`）会：
 
 1. 用 .NET 8 构建 `Mac/Agent`，在 macOS 上启动后台，通过 Python 脚本走真实 Unix 套接字验证 `status`、`settings`、`save-settings` 和旧 `settingsVersion` 拒绝逻辑；
 2. 运行 `swift test`（协议编解码与缺省字段）；

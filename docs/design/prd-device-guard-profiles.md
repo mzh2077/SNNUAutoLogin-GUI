@@ -18,19 +18,19 @@
 
 | # | 现状事实 | 来源 |
 | --- | --- | --- |
-| B1 | 设置模型 `AppSettings` 是**全局单账号**：`Account` + `Operator` + 4 个开关 + `CheckIntervalSeconds`；没有「端口」字段 | `Services/CredentialStore.cs` |
-| B2 | 密码是**单份** DPAPI 密文，落在 `secret.bin`；加密熵 `SNNU.AutoLogin.v1`，作用域 `CurrentUser` | `Services/CredentialStore.cs` |
-| B3 | `Load()` 把 `CheckIntervalSeconds` 越界时**重置为 8**（不是钳到边界），有效范围 4–120 | `Services/CredentialStore.cs` |
-| B4 | 巡检间隔在界面上是**预设下拉** `{4, 8, 15, 30}`；`LoadSettingsToUi` 用 `Array.IndexOf` 反查下标，取不到就**显示第 2 项（8 秒）**，`PersistToStore` 再把索引写回设置 | `MainWindow.xaml.cs` |
-| B5 | 在线态的实际巡检节奏有**下限 5 秒**：`NextDelay` 里 `Math.Max(5, CheckIntervalSeconds)`；界面「每 N 秒巡检」显示的是这个**生效值** | `Services/LoginCoordinator.cs` / `MainWindow.xaml.cs` |
-| B6 | `PortalClient.Root` **硬编码 8603**；登录、状态查询、验证码全部走这个根地址。`RootFor(port)` 目前**只有** `GetOnlineDevicesAsync` 与 `DisconnectAsync` 在用 | `Services/PortalClient.cs` |
-| B7 | 接入端口候选集 `PortalClient.KnownPorts = { 8603, 8601, 8602, 8605, 8609, 8604, 8606, 8607, 8608, 8610, 8600 }`，注释写明「不同端口对应不同接入方式（有线 / 无线 / 各运营商出口）」 | `Services/PortalClient.cs` |
-| B8 | 在线设备列表 `DeviceManager.Devices` 来自 `IOnlineDevicePortal.GetOnlineDevicesAsync(port)`；**目前只有用户手动点刷新或切端口才会拉取**，没有后台自动刷新 | `Services/DeviceManager.cs` / `MainWindow.xaml.cs` |
-| B9 | 断开本机：`DeviceManager.DisconnectSelfAsync()` → `IOnlineDevicePortal.DisconnectAsync(port)`（`/snnuportal/logoff`）；**该方法不接受端口参数，用的是 `DeviceManager.Port` 成员** | `Services/DeviceManager.cs` |
-| B10 | `DeviceManager.Port` 默认 8603，且**不持久化**（只在内存里，跟随「在线设备」卡片的端口下拉） | `Services/DeviceManager.cs` / `MainWindow.xaml.cs` |
-| B11 | `LoginCoordinator` 有 `RequestImmediateCheck()` 可提前唤醒一轮巡检；手动登录 `ManualConnectAsync()` | `Services/LoginCoordinator.cs` |
-| B12 | 端口下拉的切换会**直接改写** `DeviceManager.Port`，并触发一次列表刷新 | `MainWindow.xaml.cs` `OnDevicePortChanged` |
-| B13 | 开发期自检 `--ui-test` 直接引用了 `IntervalBox`（`MainWindow.UiTest.cs`），改巡检间隔控件必须同步改这里，否则自检脚本编译不过 | `MainWindow.UiTest.cs` |
+| B1 | 设置模型 `AppSettings` 是**全局单账号**：`Account` + `Operator` + 4 个开关 + `CheckIntervalSeconds`；没有「端口」字段 | `Windows/Services/CredentialStore.cs` |
+| B2 | 密码是**单份** DPAPI 密文，落在 `secret.bin`；加密熵 `SNNU.AutoLogin.v1`，作用域 `CurrentUser` | `Windows/Services/CredentialStore.cs` |
+| B3 | `Load()` 把 `CheckIntervalSeconds` 越界时**重置为 8**（不是钳到边界），有效范围 4–120 | `Windows/Services/CredentialStore.cs` |
+| B4 | 巡检间隔在界面上是**预设下拉** `{4, 8, 15, 30}`；`LoadSettingsToUi` 用 `Array.IndexOf` 反查下标，取不到就**显示第 2 项（8 秒）**，`PersistToStore` 再把索引写回设置 | `Windows/MainWindow/MainWindow.xaml.cs` |
+| B5 | 在线态的实际巡检节奏有**下限 5 秒**：`NextDelay` 里 `Math.Max(5, CheckIntervalSeconds)`；界面「每 N 秒巡检」显示的是这个**生效值** | `Windows/Services/LoginCoordinator.cs` / `Windows/MainWindow/MainWindow.xaml.cs` |
+| B6 | `PortalClient.Root` **硬编码 8603**；登录、状态查询、验证码全部走这个根地址。`RootFor(port)` 目前**只有** `GetOnlineDevicesAsync` 与 `DisconnectAsync` 在用 | `Windows/Services/PortalClient.cs` |
+| B7 | 接入端口候选集 `PortalClient.KnownPorts = { 8603, 8601, 8602, 8605, 8609, 8604, 8606, 8607, 8608, 8610, 8600 }`，注释写明「不同端口对应不同接入方式（有线 / 无线 / 各运营商出口）」 | `Windows/Services/PortalClient.cs` |
+| B8 | 在线设备列表 `DeviceManager.Devices` 来自 `IOnlineDevicePortal.GetOnlineDevicesAsync(port)`；**目前只有用户手动点刷新或切端口才会拉取**，没有后台自动刷新 | `Windows/Services/DeviceManager.cs` / `Windows/MainWindow/MainWindow.xaml.cs` |
+| B9 | 断开本机：`DeviceManager.DisconnectSelfAsync()` → `IOnlineDevicePortal.DisconnectAsync(port)`（`/snnuportal/logoff`）；**该方法不接受端口参数，用的是 `DeviceManager.Port` 成员** | `Windows/Services/DeviceManager.cs` |
+| B10 | `DeviceManager.Port` 默认 8603，且**不持久化**（只在内存里，跟随「在线设备」卡片的端口下拉） | `Windows/Services/DeviceManager.cs` / `Windows/MainWindow/MainWindow.xaml.cs` |
+| B11 | `LoginCoordinator` 有 `RequestImmediateCheck()` 可提前唤醒一轮巡检；手动登录 `ManualConnectAsync()` | `Windows/Services/LoginCoordinator.cs` |
+| B12 | 端口下拉的切换会**直接改写** `DeviceManager.Port`，并触发一次列表刷新 | `Windows/MainWindow/MainWindow.xaml.cs` `OnDevicePortChanged` |
+| B13 | 开发期自检 `--ui-test` 直接引用了 `IntervalBox`（`Windows/MainWindow/MainWindow.UiTest.cs`），改巡检间隔控件必须同步改这里，否则自检脚本编译不过 | `Windows/MainWindow/MainWindow.UiTest.cs` |
 | B14 | 现有测试分三套、纯控制台断言风格：`tests/CredentialTests`、`tests/DeviceListTests`、`tests/StartupTests` | `tests/` |
 
 **由基线直接推出的三个硬约束**（架构必须处理，否则功能不成立）：
@@ -170,7 +170,7 @@
 | --- | --- | --- | --- |
 | X-01 | 全部新增设置项与规则在 `settings.json` 中**向后兼容**：老版本读到新文件不崩（至少不因新字段缺失而整体失效） | P0 | 用新版 `settings.json` 回滚旧版，旧版仍能正常启动并使用旧字段 |
 | X-02 | 三项功能各自的**回归测试**齐备，沿用现有 `tests/` 的纯控制台断言风格 | P0 | 新增测试可独立运行并返回 0/1 退出码 |
-| X-03 | 同步更新 `README.md`（特性、更新记录）、`SNNUAutoLogin.csproj` 的 `<Version>`、installer 的 `AppVer` | P2 | 版本号三处一致 |
+| X-03 | 同步更新 `README.md`（特性、更新记录）、`Windows/SNNUAutoLogin.csproj` 的 `<Version>`、installer 的 `AppVer` | P2 | 版本号三处一致 |
 | X-04 | 界面文案全部简体中文，术语统一（「巡检时长」「设备数阈值」「连接规则」「出口端口」「匹配方式」） | P0 | 通读界面无中英混排、无术语混用 |
 | X-05 | 新增卡片入场动效沿用现有 `Fx` 节奏（300 ms 减速、30 ms 错落），不引入新的动效体系 | P2 | `--snapshot` 出图无异常 |
 
@@ -597,7 +597,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 版本号 | `SNNUAutoLogin.csproj` 的 `<Version>` / `<FileVersion>` / `<AssemblyVersion>`、`installer/SNNUAutoLogin.iss` 的 `#define AppVer` 三处同步 |
+| 版本号 | `Windows/SNNUAutoLogin.csproj` 的 `<Version>` / `<FileVersion>` / `<AssemblyVersion>`、`installer/SNNUAutoLogin.iss` 的 `#define AppVer` 三处同步 |
 | README | 「特性」补三条；「使用」补「连接规则」说明；「隐私与数据」补 `secrets.json` 路径与说明多凭据；「更新记录」新增小节 |
 | 文档 | `docs/porting-guide.md` 补一节「换学校时怎么改规则 / 守卫」 |
 | 隐私声明 | README 现有表述「只会向学校 Portal 提交账号、密码与出口类型」需要补充：**外网探测会向用户配置的探测目标地址发一次请求**（这是新增的对外流量，需在隐私说明里写明） |

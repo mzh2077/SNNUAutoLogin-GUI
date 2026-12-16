@@ -176,9 +176,9 @@ graph TD
 
 | 项 | 内容 |
 | --- | --- |
-| **选定** | **F2-01~F2-07 + Q5 一次做完**（它们互为因果，拆开做会中间态不可用）：<br>① **控件**：`MainWindow.xaml` 的 `IntervalBox`（`ComboBox`）**原地替换为 `NumberBox`**，**保留 `x:Name="IntervalBox"`**（PRD §4.4 明确，减少 `--ui-test` 引用改动面），`Minimum=4` `Maximum=120` `SmallChange=1` `SpinButtonPlacementMode=Compact`；新增 `IntervalUnitText`（"秒"）、`IntervalQuick4/8/15/30` 四个快捷按钮、`IntervalHint`。<br>② **代码**：`MainWindow.xaml.cs` 三处同步 —— `LoadSettingsToUi`（删掉 `Items.Clear()` + `Array.IndexOf` + `SelectedIndex = idx>=0?idx:1`，改为 `IntervalBox.Value = s.CheckIntervalSeconds`）、`WireEvents`（`SelectionChanged` → `ValueChanged`，仍走 `ScheduleSave()`）、`PersistToStore`（**删掉索引反写**，改为 `s.CheckIntervalSeconds = (int)Math.Clamp(IntervalBox.Value, 4, 120)`，`NaN` 时保留上次合法值）。<br>③ **下限对齐**（Q5）：`LoginCoordinator.NextDelay` 的 `Math.Max(5, …)` → `Math.Max(4, …)`，使「存储范围 4–120」与「在线态生效范围」一致（F2-08）。<br>④ **自检同步**：`MainWindow.UiTest.cs` 与 `MainWindow.Dev.cs` 中所有 `IntervalBox` 引用**必须同步**（`Dev.cs` 里 `sel={IntervalBox.SelectedIndex}` 会**编译失败**，`UiTest.cs` 里 `RectOf(IntervalBox)` 可保留但需补数值输出）。 |
+| **选定** | **F2-01~F2-07 + Q5 一次做完**（它们互为因果，拆开做会中间态不可用）：<br>① **控件**：`Windows/MainWindow/MainWindow.xaml` 的 `IntervalBox`（`ComboBox`）**原地替换为 `NumberBox`**，**保留 `x:Name="IntervalBox"`**（PRD §4.4 明确，减少 `--ui-test` 引用改动面），`Minimum=4` `Maximum=120` `SmallChange=1` `SpinButtonPlacementMode=Compact`；新增 `IntervalUnitText`（"秒"）、`IntervalQuick4/8/15/30` 四个快捷按钮、`IntervalHint`。<br>② **代码**：`Windows/MainWindow/MainWindow.xaml.cs` 三处同步 —— `LoadSettingsToUi`（删掉 `Items.Clear()` + `Array.IndexOf` + `SelectedIndex = idx>=0?idx:1`，改为 `IntervalBox.Value = s.CheckIntervalSeconds`）、`WireEvents`（`SelectionChanged` → `ValueChanged`，仍走 `ScheduleSave()`）、`PersistToStore`（**删掉索引反写**，改为 `s.CheckIntervalSeconds = (int)Math.Clamp(IntervalBox.Value, 4, 120)`，`NaN` 时保留上次合法值）。<br>③ **下限对齐**（Q5）：`LoginCoordinator.NextDelay` 的 `Math.Max(5, …)` → `Math.Max(4, …)`，使「存储范围 4–120」与「在线态生效范围」一致（F2-08）。<br>④ **自检同步**：`Windows/MainWindow/MainWindow.UiTest.cs` 与 `Windows/MainWindow/MainWindow.Dev.cs` 中所有 `IntervalBox` 引用**必须同步**（`Dev.cs` 里 `sel={IntervalBox.SelectedIndex}` 会**编译失败**，`UiTest.cs` 里 `RectOf(IntervalBox)` 可保留但需补数值输出）。 |
 | **备选 A** | 保留 `ComboBox` + 加一个"自定义"项再配 `TextBox` —— PRD §4.4 已给出结论：WinUI 3 的可编辑 `ComboBox` 双向绑定不可靠，`NumberBox` 原生带 `Minimum/Maximum` 钳制。 |
-| **理由** | ① B4 的根因是「下拉索引 ↔ 设置值」的双向反写；换成 `NumberBox` 后**设置值本身就是唯一真值**，索引反写这一类 bug 从结构上消失（F2-06）。② F2-03 要求「非法输入不得写入设置」⇒ 写入前必须 `Clamp` + `NaN` 兜底。③ Q5 的一行常量改动让界面文案与实际节奏一致（F2-08）。④ `MainWindow.Dev.cs` 也引用了 `IntervalBox`（PRD B13 只提了 `UiTest.cs`，实测 `Dev.cs:437` 同样会编译失败）—— **必须一并改，否则 `--snapshot` 自检构建不过**。 |
+| **理由** | ① B4 的根因是「下拉索引 ↔ 设置值」的双向反写；换成 `NumberBox` 后**设置值本身就是唯一真值**，索引反写这一类 bug 从结构上消失（F2-06）。② F2-03 要求「非法输入不得写入设置」⇒ 写入前必须 `Clamp` + `NaN` 兜底。③ Q5 的一行常量改动让界面文案与实际节奏一致（F2-08）。④ `Windows/MainWindow/MainWindow.Dev.cs` 也引用了 `IntervalBox`（PRD B13 只提了 `UiTest.cs`，实测 `Dev.cs:437` 同样会编译失败）—— **必须一并改，否则 `--snapshot` 自检构建不过**。 |
 
 ---
 
@@ -190,11 +190,11 @@ graph TD
 
 | 相对路径 | 动作 | 职责 | 预估行数 |
 | --- | --- | --- | --- |
-| `Services/ConnectionRules.cs` | 新增 | `ConnectionMatchType` 枚举（`Wired`/`WirelessAny`/`WirelessSsid`）、`ConnectionRule` 实体（`Id`/`MatchType`/`Ssid`/`Account`/`Port`/`Enabled`/`PasswordRef`）、规则集校验（PRD R1–R7：整体非法只丢单条）、排序（匹配方式 → SSID 字典序） | ~150 |
-| `Services/NetworkAccessService.cs` | 新增 | 接入方式判定 + SSID 读取。含 `NetworkAccessKind` 枚举、`NetworkAccessInfo` 记录、`INetworkAccessService` 接口、`NetworkAccessService` 实现（候选过滤 / 路由择优 / WLAN P/Invoke / SSID 解析与降级 / 短 TTL 缓存 / `Invalidate()`） | ~380 |
-| `Services/ConnectionProfileResolver.cs` | 新增 | 规则匹配 → 生效档案。含 `EffectiveProfile` 记录、`IConnectionProfileResolver` 接口、`ConnectionProfileResolver` 实现（优先级 `WirelessSsid > WirelessAny > Wired`、未命中回落全局默认、SSID 不可用时只匹配 `WirelessAny`） | ~170 |
-| `Services/NetworkProbeService.cs` | 新增 | 独立外网探测。含 `ProbeTransport` 枚举、`ProbeResult` 记录、`INetworkProbe` 接口、`NetworkProbeService` 实现（ICMP / HTTP 双模式、总超时预算、后台线程安全） | ~220 |
-| `Services/DeviceGuardService.cs` | 新增 | 守卫状态机。含 `DeviceGuardState` 枚举、`DeviceGuardStatus` 记录、`DeviceGuardService` 实现（60 秒循环、设备数获取、阈值判定、探测、断开→重登、冷却、连续失败上限、`ProbeNowAsync`/`DisposeNowAsync` 手动入口、`Changed`/`Log` 事件） | ~330 |
+| `Windows/Services/ConnectionRules.cs` | 新增 | `ConnectionMatchType` 枚举（`Wired`/`WirelessAny`/`WirelessSsid`）、`ConnectionRule` 实体（`Id`/`MatchType`/`Ssid`/`Account`/`Port`/`Enabled`/`PasswordRef`）、规则集校验（PRD R1–R7：整体非法只丢单条）、排序（匹配方式 → SSID 字典序） | ~150 |
+| `Windows/Services/NetworkAccessService.cs` | 新增 | 接入方式判定 + SSID 读取。含 `NetworkAccessKind` 枚举、`NetworkAccessInfo` 记录、`INetworkAccessService` 接口、`NetworkAccessService` 实现（候选过滤 / 路由择优 / WLAN P/Invoke / SSID 解析与降级 / 短 TTL 缓存 / `Invalidate()`） | ~380 |
+| `Windows/Services/ConnectionProfileResolver.cs` | 新增 | 规则匹配 → 生效档案。含 `EffectiveProfile` 记录、`IConnectionProfileResolver` 接口、`ConnectionProfileResolver` 实现（优先级 `WirelessSsid > WirelessAny > Wired`、未命中回落全局默认、SSID 不可用时只匹配 `WirelessAny`） | ~170 |
+| `Windows/Services/NetworkProbeService.cs` | 新增 | 独立外网探测。含 `ProbeTransport` 枚举、`ProbeResult` 记录、`INetworkProbe` 接口、`NetworkProbeService` 实现（ICMP / HTTP 双模式、总超时预算、后台线程安全） | ~220 |
+| `Windows/Services/DeviceGuardService.cs` | 新增 | 守卫状态机。含 `DeviceGuardState` 枚举、`DeviceGuardStatus` 记录、`DeviceGuardService` 实现（60 秒循环、设备数获取、阈值判定、探测、断开→重登、冷却、连续失败上限、`ProbeNowAsync`/`DisposeNowAsync` 手动入口、`Changed`/`Log` 事件） | ~330 |
 | `tests/GuardTests/GuardTests.csproj` | 新增 | 守卫/规则/探测纯逻辑测试工程（沿用 `tests/` 现有 `.csproj` 写法，`net8.0-windows`，独立 `.csproj`，控制台断言） | ~20 |
 | `tests/GuardTests/Program.cs` | 新增 | 断言：规则优先级、唯一性校验 R1–R4、端口回落、探测目标回落、守卫状态机各分支（触发/不触发/冷却/上限/刷新失败跳过） | ~280 |
 | `tests/GuardTests/Fakes.cs` | 新增 | 测试替身：`FakeNetworkAccess`、`FakeNetworkProbe`、`FakePortal`（按端口记录调用），风格对齐 `tests/DeviceListTests/Fakes.cs` | ~120 |
@@ -203,19 +203,19 @@ graph TD
 
 | 相对路径 | 动作 | 改哪几处 | 预估行数变化 |
 | --- | --- | --- | --- |
-| `Services/CredentialStore.cs` | 修改 | ① `AppSettings` 新增 6 个字段（`DeviceGuardEnabled`/`DeviceGuardThreshold`/`DeviceGuardProbeTarget`/`DeviceGuardProbeTimeoutSeconds`/`DefaultPort`/`ConnectionRules`）；② 新增 `secrets.json` 的读写与 `MigrateSecrets()`；③ 全局密码**双写** `secret.bin` + `secrets.json`；④ 新增规则密码 API（`LoadRulePassword`/`SaveRulePassword`/`DeleteRulePassword`/`HasRulePassword`）；⑤ `_pwdCache` 单份 → 按 key 缓存（全局一份 + 规则字典）；⑥ `Load()` 增「两阶段解析」：`JsonDocument` 先剥离 `ConnectionRules` 属性再反序列化 `AppSettings`，规则**逐条**解析，非法条只丢该条（R7），其余设置不受影响；⑦ 新字段越界**重置为默认值**（沿用 B3 既有风格，不钳制） | +190 / −20 |
-| `Services/PortalClient.cs` | 修改 | ① `Root` 常量 → `RootFor(port)` 参与全部请求；② 新增 `ConcurrentDictionary<int, Lazy<HttpClient>> _clients`，**每端口独立 `CookieContainer`**（E5）；③ `GetStatusAsync`/`LoginAsync`×2/`FetchCaptchaAsync`/`IsPortalReachableAsync` 全部加 `int port` **首参**；④ `GetOnlineDevicesAsync(port)`/`DisconnectAsync(port)`/`ForceOfflineAsync` 签名不变（`IOnlineDevicePortal` 零改动）；⑤ `Dispose()` 释放全部按端口创建的 `HttpClient` | +70 / −25 |
-| `Services/LoginCoordinator.cs` | 修改 | ① 构造注入 `IConnectionProfileResolver`（保留原 3 参重载以兼容 `tests/StartupTests`）；② `TickAsync`/`ManualConnectAsync`/`SubmitCaptchaAsync` 每轮先 `Resolve()` 取生效账号/密码/端口，再按端口调 `PortalClient`；③ 新增 `RequestReauthenticate()`（无锁唤醒 + `_forceRelogin` 标志，下一轮**跳过「已在线」快捷路径**直接登录）；④ `NextDelay` 的 `Math.Max(5, …)` → `Math.Max(4, …)`（Q5） | +70 / −30 |
-| `AppRuntime.cs` | 修改 | ① **单实例** `PortalClient`（同时给 `LoginCoordinator` 与 `DeviceManager`，消除现有两个实例的重复 HTTP 客户端）；② 装配 `NetworkAccessService`/`ConnectionProfileResolver`/`NetworkProbeService`/`DeviceGuardService`；③ `NetworkWatch` 回调里追加 `NetworkAccessService.Invalidate()` + 守卫即时评估；④ `Start()` 启动守卫后台循环，`Dispose()` 停守卫 | +60 / −15 |
-| `MainWindow.xaml` | 修改 | ① 卡片顺序调整为「在线设备 → 同时在线设备监测 → 连接规则 → 默认账号与出口 → 自动化 → 关于」（PRD §4.0）；② 新增 `DeviceGuardCard`（`DeviceGuardSwitch`/`DeviceGuardThresholdBox`/`DeviceGuardProbeTargetBox`/`DeviceGuardTimeoutBox`/`DeviceGuardStateText`/`DeviceGuardLastText`/`DeviceGuardProbeNowBtn`）；③ 新增 `RulesCard`（`RulesCurrentLinkText`/`RulesActiveText`/`RulesList`/`RulesAddBtn`/`RulesFallbackHint`）+ 添加/编辑规则 `ContentDialog`（含端口 `ComboBox` 数据源 `PortalClient.KnownPorts`）；④ `AccountCard` 更名「默认账号与出口」，字段名改「默认学号/默认密码/默认网络出口」，新增 `DefaultPortBox`；⑤ `IntervalBox` 由 `ComboBox` 换 `NumberBox` + `IntervalUnitText` + `IntervalQuick4/8/15/30` + `IntervalHint` | +400 / −30 |
-| `MainWindow.xaml.cs` | 修改 | ① `LoadSettingsToUi`/`PersistToStore` 增守卫 4 项 + `DefaultPort` + 规则集合读写；② 巡检时长三处改法（见 §2.7）；③ 事件接线：`DeviceGuardSwitch.Toggled`（联动三项置灰）、`DeviceGuardProbeNowBtn.Click`、阈值/目标/超时 `ValueChanged`/`TextChanged`；④ `DeviceGuardService.Changed` → 刷新守卫卡片两行状态；⑤ 规则卡片：当前接入/生效规则两行刷新、增删改对话框、唯一性校验提示、删除二次确认；⑥ 处置进行中禁用「断开连接」「立即登录」（F1-13） | +430 / −40 |
-| `MainWindow.Dev.cs` | 修改 | `interval = {RectOf(IntervalBox)} sel={IntervalBox.SelectedIndex}` → 改为 `val={IntervalBox.Value}`（`NumberBox` 无 `SelectedIndex`，不改则**编译失败**） | ±3 |
-| `MainWindow.UiTest.cs` | 修改 | `ivBox` 行补 `val={IntervalBox.Value}`；新增守卫卡片与规则卡片的 `RectOf` 输出（PRD B13 要求自检同步） | +10 / −2 |
+| `Windows/Services/CredentialStore.cs` | 修改 | ① `AppSettings` 新增 6 个字段（`DeviceGuardEnabled`/`DeviceGuardThreshold`/`DeviceGuardProbeTarget`/`DeviceGuardProbeTimeoutSeconds`/`DefaultPort`/`ConnectionRules`）；② 新增 `secrets.json` 的读写与 `MigrateSecrets()`；③ 全局密码**双写** `secret.bin` + `secrets.json`；④ 新增规则密码 API（`LoadRulePassword`/`SaveRulePassword`/`DeleteRulePassword`/`HasRulePassword`）；⑤ `_pwdCache` 单份 → 按 key 缓存（全局一份 + 规则字典）；⑥ `Load()` 增「两阶段解析」：`JsonDocument` 先剥离 `ConnectionRules` 属性再反序列化 `AppSettings`，规则**逐条**解析，非法条只丢该条（R7），其余设置不受影响；⑦ 新字段越界**重置为默认值**（沿用 B3 既有风格，不钳制） | +190 / −20 |
+| `Windows/Services/PortalClient.cs` | 修改 | ① `Root` 常量 → `RootFor(port)` 参与全部请求；② 新增 `ConcurrentDictionary<int, Lazy<HttpClient>> _clients`，**每端口独立 `CookieContainer`**（E5）；③ `GetStatusAsync`/`LoginAsync`×2/`FetchCaptchaAsync`/`IsPortalReachableAsync` 全部加 `int port` **首参**；④ `GetOnlineDevicesAsync(port)`/`DisconnectAsync(port)`/`ForceOfflineAsync` 签名不变（`IOnlineDevicePortal` 零改动）；⑤ `Dispose()` 释放全部按端口创建的 `HttpClient` | +70 / −25 |
+| `Windows/Services/LoginCoordinator.cs` | 修改 | ① 构造注入 `IConnectionProfileResolver`（保留原 3 参重载以兼容 `tests/StartupTests`）；② `TickAsync`/`ManualConnectAsync`/`SubmitCaptchaAsync` 每轮先 `Resolve()` 取生效账号/密码/端口，再按端口调 `PortalClient`；③ 新增 `RequestReauthenticate()`（无锁唤醒 + `_forceRelogin` 标志，下一轮**跳过「已在线」快捷路径**直接登录）；④ `NextDelay` 的 `Math.Max(5, …)` → `Math.Max(4, …)`（Q5） | +70 / −30 |
+| `Windows/AppRuntime.cs` | 修改 | ① **单实例** `PortalClient`（同时给 `LoginCoordinator` 与 `DeviceManager`，消除现有两个实例的重复 HTTP 客户端）；② 装配 `NetworkAccessService`/`ConnectionProfileResolver`/`NetworkProbeService`/`DeviceGuardService`；③ `NetworkWatch` 回调里追加 `NetworkAccessService.Invalidate()` + 守卫即时评估；④ `Start()` 启动守卫后台循环，`Dispose()` 停守卫 | +60 / −15 |
+| `Windows/MainWindow/MainWindow.xaml` | 修改 | ① 卡片顺序调整为「在线设备 → 同时在线设备监测 → 连接规则 → 默认账号与出口 → 自动化 → 关于」（PRD §4.0）；② 新增 `DeviceGuardCard`（`DeviceGuardSwitch`/`DeviceGuardThresholdBox`/`DeviceGuardProbeTargetBox`/`DeviceGuardTimeoutBox`/`DeviceGuardStateText`/`DeviceGuardLastText`/`DeviceGuardProbeNowBtn`）；③ 新增 `RulesCard`（`RulesCurrentLinkText`/`RulesActiveText`/`RulesList`/`RulesAddBtn`/`RulesFallbackHint`）+ 添加/编辑规则 `ContentDialog`（含端口 `ComboBox` 数据源 `PortalClient.KnownPorts`）；④ `AccountCard` 更名「默认账号与出口」，字段名改「默认学号/默认密码/默认网络出口」，新增 `DefaultPortBox`；⑤ `IntervalBox` 由 `ComboBox` 换 `NumberBox` + `IntervalUnitText` + `IntervalQuick4/8/15/30` + `IntervalHint` | +400 / −30 |
+| `Windows/MainWindow/MainWindow.xaml.cs` | 修改 | ① `LoadSettingsToUi`/`PersistToStore` 增守卫 4 项 + `DefaultPort` + 规则集合读写；② 巡检时长三处改法（见 §2.7）；③ 事件接线：`DeviceGuardSwitch.Toggled`（联动三项置灰）、`DeviceGuardProbeNowBtn.Click`、阈值/目标/超时 `ValueChanged`/`TextChanged`；④ `DeviceGuardService.Changed` → 刷新守卫卡片两行状态；⑤ 规则卡片：当前接入/生效规则两行刷新、增删改对话框、唯一性校验提示、删除二次确认；⑥ 处置进行中禁用「断开连接」「立即登录」（F1-13） | +430 / −40 |
+| `Windows/MainWindow/MainWindow.Dev.cs` | 修改 | `interval = {RectOf(IntervalBox)} sel={IntervalBox.SelectedIndex}` → 改为 `val={IntervalBox.Value}`（`NumberBox` 无 `SelectedIndex`，不改则**编译失败**） | ±3 |
+| `Windows/MainWindow/MainWindow.UiTest.cs` | 修改 | `ivBox` 行补 `val={IntervalBox.Value}`；新增守卫卡片与规则卡片的 `RectOf` 输出（PRD B13 要求自检同步） | +10 / −2 |
 | `tests/StartupTests/Fakes.cs` | 修改 | `PortalClient` 假替身补齐新签名：`GetStatusAsync(int port, ct)`、`LoginAsync(int port, …)`×2、`FetchCaptchaAsync(int port, ct)`；`CredentialStore` 假替身补 `Settings` 新字段与 `LoadRulePassword` 等 | +25 / −5 |
 | `tests/CredentialTests/Program.cs` | 修改 | 新增断言：`secrets.json` 生成与幂等（连跑 5 次内容不变）、`secret.bin` 保留、迁移失败回退、规则密码互不影响、删规则连带删凭据、新字段越界回落 | +110 / −2 |
 | `README.md` | 修改 | 特性补三条；「使用」补「连接规则」「同时在线设备监测」；**「隐私与数据」补探测对外流量说明**（PRD §8 明确要求）；更新记录新增小节 | +60 |
 | `docs/porting-guide.md` | 修改 | 补「换学校时怎么改规则 / 守卫 / 探测目标」一节 | +40 |
-| `SNNUAutoLogin.csproj` | 修改 | `<Version>`/`<FileVersion>`/`<AssemblyVersion>` 同步（X-03） | ±3 |
+| `Windows/SNNUAutoLogin.csproj` | 修改 | `<Version>`/`<FileVersion>`/`<AssemblyVersion>` 同步（X-03） | ±3 |
 | `installer/SNNUAutoLogin.iss` | 修改 | `#define AppVer` 同步（X-03） | ±1 |
 | `.github/workflows/portable.yml` | 修改 | 增加 `tests/GuardTests` 的回归步骤（X-02） | +3 |
 
@@ -228,7 +228,7 @@ graph TD
 ### 4.1 新增类型
 
 ```csharp
-// Services/ConnectionRules.cs
+// Windows/Services/ConnectionRules.cs
 namespace SNNUAutoLogin.Services;
 
 /// <summary>连接规则的匹配方式。</summary>
@@ -266,7 +266,7 @@ public static class ConnectionRuleSet
 ```
 
 ```csharp
-// Services/NetworkAccessService.cs
+// Windows/Services/NetworkAccessService.cs
 namespace SNNUAutoLogin.Services;
 
 /// <summary>当前接入方式。</summary>
@@ -306,7 +306,7 @@ public interface INetworkAccessService
 ```
 
 ```csharp
-// Services/ConnectionProfileResolver.cs
+// Windows/Services/ConnectionProfileResolver.cs
 namespace SNNUAutoLogin.Services;
 
 /// <summary>当前生效的登录档案。</summary>
@@ -342,7 +342,7 @@ public interface IConnectionProfileResolver
 ```
 
 ```csharp
-// Services/NetworkProbeService.cs
+// Windows/Services/NetworkProbeService.cs
 namespace SNNUAutoLogin.Services;
 
 /// <summary>探测使用的传输方式（由目标地址形态决定，UI 不暴露）。</summary>
@@ -372,7 +372,7 @@ public interface INetworkProbe
 ```
 
 ```csharp
-// Services/DeviceGuardService.cs
+// Windows/Services/DeviceGuardService.cs
 namespace SNNUAutoLogin.Services;
 
 /// <summary>同时在线设备监测的状态。</summary>
@@ -451,7 +451,7 @@ public sealed class DeviceGuardService : IDisposable
 ### 4.2 关键改动类的新增签名
 
 ```csharp
-// Services/CredentialStore.cs —— 多凭据
+// Windows/Services/CredentialStore.cs —— 多凭据
 namespace SNNUAutoLogin.Services;
 
 public sealed class CredentialStore
@@ -476,7 +476,7 @@ public sealed class CredentialStore
 ```
 
 ```csharp
-// Services/PortalClient.cs —— 端口参数化
+// Windows/Services/PortalClient.cs —— 端口参数化
 namespace SNNUAutoLogin.Services;
 
 public sealed class PortalClient : IDisposable, IOnlineDevicePortal
@@ -502,7 +502,7 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
 ```
 
 ```csharp
-// Services/LoginCoordinator.cs —— 生效档案 + 强制重登
+// Windows/Services/LoginCoordinator.cs —— 生效档案 + 强制重登
 namespace SNNUAutoLogin.Services;
 
 public sealed class LoginCoordinator : IDisposable
@@ -526,7 +526,7 @@ public sealed class LoginCoordinator : IDisposable
 ```
 
 ```csharp
-// Services/AppSettings —— 新增字段（写在 Services/CredentialStore.cs 内）
+// Windows/Services/AppSettings —— 新增字段（写在 Windows/Services/CredentialStore.cs 内）
 public sealed class AppSettings
 {
     // 既有：Account、Operator、AutoStart、AutoReconnect、MinimizeToTray、KeepAliveOnLock、CheckIntervalSeconds
@@ -882,7 +882,7 @@ sequenceDiagram
 
 ### T01 — 规则实体 + 设置字段 + 多份凭据与迁移
 
-- **改哪些文件**：`Services/ConnectionRules.cs`（新增）、`Services/CredentialStore.cs`（改）、`tests/CredentialTests/Program.cs`（改）。
+- **改哪些文件**：`Windows/Services/ConnectionRules.cs`（新增）、`Windows/Services/CredentialStore.cs`（改）、`tests/CredentialTests/Program.cs`（改）。
 - **做什么**：
   1. `ConnectionRules.cs`：落 `ConnectionMatchType` / `ConnectionRule` / `ConnectionRuleSet.Validate`（R1–R4 唯一性：有线 ≤1、无线任意 ≤1、SSID 不重复且忽略大小写；R4 账号非空；R5 端口 ∈ `KnownPorts`；R6 总数 ≤20；R7 单条非法只丢该条）+ `Sorted`（匹配方式 → SSID 字典序）。
   2. `CredentialStore`：`AppSettings` 加 6 个字段；新增 `secrets.json` 的 `SecretsFile` 模型（`SchemaVersion`/`Global`/`Rules`）；`Load()` 末尾调 `MigrateSecrets()`（M1–M7）；全局密码**双写** `secret.bin` + `secrets.json.Global`；新增 4 个规则密码 API；缓存改按 key。
@@ -895,7 +895,7 @@ sequenceDiagram
 
 ### T02 — 网卡识别与 SSID 读取服务
 
-- **改哪些文件**：`Services/NetworkAccessService.cs`（新增）、`tests/GuardTests/GuardTests.csproj` + `tests/GuardTests/Fakes.cs` + `tests/GuardTests/Program.cs`（新增）。
+- **改哪些文件**：`Windows/Services/NetworkAccessService.cs`（新增）、`tests/GuardTests/GuardTests.csproj` + `tests/GuardTests/Fakes.cs` + `tests/GuardTests/Program.cs`（新增）。
 - **做什么**：
   1. 落 `NetworkAccessKind` / `NetworkAccessInfo` / `INetworkAccessService` / `NetworkAccessService`。
   2. 实现 §2.1 的候选过滤（`NetworkInterfaceType` + `Description` 关键字 + `Up` + 非链路本地 IPv4 + 默认网关）与 §2.1 的多候选择优（`GetBestInterfaceEx` 用 **16 字节 `sockaddr_in`**，E3）。
@@ -909,7 +909,7 @@ sequenceDiagram
 
 ### T03 — 生效档案解析（规则 → 账号/密码/端口）
 
-- **改哪些文件**：`Services/ConnectionProfileResolver.cs`（新增）、`tests/GuardTests/Program.cs`（改）。
+- **改哪些文件**：`Windows/Services/ConnectionProfileResolver.cs`（新增）、`tests/GuardTests/Program.cs`（改）。
 - **做什么**：
   1. 落 `EffectiveProfile` / `IConnectionProfileResolver` / `ConnectionProfileResolver`。
   2. `Match()` 为**纯函数**（无 IO），优先级严格按 PRD F3-06：`WirelessSsid`（SSID 相等，忽略大小写）> `WirelessAny` > `Wired`；**SSID 不可靠时不得命中 `WirelessSsid`**（降级为只匹配 `WirelessAny`）；`Unknown` 不命中任何规则。
@@ -922,7 +922,7 @@ sequenceDiagram
 
 ### T04 — 门户端口参数化 + 登录链路接入生效档案
 
-- **改哪些文件**：`Services/PortalClient.cs`（改）、`Services/LoginCoordinator.cs`（改）、`tests/StartupTests/Fakes.cs`（改）、`tests/StartupTests/Program.cs`（改，如需要）。
+- **改哪些文件**：`Windows/Services/PortalClient.cs`（改）、`Windows/Services/LoginCoordinator.cs`（改）、`tests/StartupTests/Fakes.cs`（改）、`tests/StartupTests/Program.cs`（改，如需要）。
 - **做什么**：
   1. `PortalClient`：`Root` → 按端口取值；**`ConcurrentDictionary<int, Lazy<HttpClient>>` 每端口独立 `CookieContainer`**（E5，务必 `Lazy` 防重复建池）；登录相关 5 个方法加 `int port` 首参；`IOnlineDevicePortal` 三个方法**签名不变**；`Dispose()` 释放全部 `HttpClient`。
   2. `LoginCoordinator`：注入 `IConnectionProfileResolver`；`TickAsync` / `ManualConnectAsync` / `SubmitCaptchaAsync` 每轮先 `Resolve()`，再按生效端口调 `PortalClient`（C1：登录 / 状态查询 / 验证码 / 断开连接**四条路径全部带端口**，PRD Q3 结论）；新增 `RequestReauthenticate()`（**无锁**：置 `_forceRelogin` + 唤醒等待循环）。
@@ -936,7 +936,7 @@ sequenceDiagram
 
 ### T05 — 守卫服务 + 独立外网探测
 
-- **改哪些文件**：`Services/NetworkProbeService.cs`（新增）、`Services/DeviceGuardService.cs`（新增）、`tests/GuardTests/Program.cs`（改）。
+- **改哪些文件**：`Windows/Services/NetworkProbeService.cs`（新增）、`Windows/Services/DeviceGuardService.cs`（新增）、`tests/GuardTests/Program.cs`（改）。
 - **做什么**：
   1. `NetworkProbeService`：按目标形态选 ICMP / HTTP（§2.3）；**总超时预算**用配置秒数；ICMP 因 .NET 8 无 CT 重载（E10）必须 `Task.WhenAny` + CTS 兜底；HTTP **不跟随重定向**且仅 2xx 通过；任何异常吞掉转 `ProbeResult{Success=false}`；**全程不在 UI 线程**。
   2. `DeviceGuardService`：60 秒后台循环 + 状态机（`Disabled/Idle/Probing/Disposing/Reauthenticating/Cooldown/Stopped`）；设备数从 `PortalClient.GetOnlineDevicesAsync(effectivePort)` 取（**含本机**）；**刷新失败 ⇒ 本轮跳过**（F1-11）；`count > 阈值` 才探测；探测失败 ⇒ `DisconnectAsync(effectivePort)`（C2）⇒ `RequestReauthenticate()`（F1-08 断开失败也走）；冷却 10 分钟（Q6）；**连续处置失败 3 次 ⇒ `Stopped`**（Q6）；`ProbeNowAsync`（只探测不处置，PRD §4.1）/ `DisposeNowAsync`（完整处置）；`Changed` / `Log` 事件；`NotifyNetworkChanged()`。
@@ -949,32 +949,32 @@ sequenceDiagram
 
 ### T06 — 界面：守卫卡片 + 连接规则卡片 + 巡检时长改造
 
-- **改哪些文件**：`MainWindow.xaml`（改）、`MainWindow.xaml.cs`（改）、`MainWindow.Dev.cs`（改）、`MainWindow.UiTest.cs`（改）。
+- **改哪些文件**：`Windows/MainWindow/MainWindow.xaml`（改）、`Windows/MainWindow/MainWindow.xaml.cs`（改）、`Windows/MainWindow/MainWindow.Dev.cs`（改）、`Windows/MainWindow/MainWindow.UiTest.cs`（改）。
 - **做什么**：
-  1. `MainWindow.xaml`：按 PRD §4.0 调整卡片顺序；新增「同时在线设备监测」卡片（PRD §4.1 控件清单，名称照用：`DeviceGuardCard`/`DeviceGuardSwitch`/`DeviceGuardThresholdBox`/`DeviceGuardProbeTargetBox`/`DeviceGuardTimeoutBox`/`DeviceGuardStateText`/`DeviceGuardLastText`/`DeviceGuardProbeNowBtn`）；新增「连接规则」卡片（PRD §4.2：`RulesCard`/`RulesCurrentLinkText`/`RulesActiveText`/`RulesList`/`RulesAddBtn`/`RulesFallbackHint`）+ 添加/编辑规则 `ContentDialog`（端口 `ComboBox` 数据源 `PortalClient.KnownPorts`）；「账号与出口」→「**默认账号与出口**」（字段名改「默认学号/默认密码/默认网络出口」+ 新增 `DefaultPortBox` + 说明行）；`IntervalBox` 换 `NumberBox` + `IntervalUnitText` + `IntervalQuick4/8/15/30` + `IntervalHint`。
-  2. `MainWindow.xaml.cs`：巡检时长三处（`LoadSettingsToUi` / `WireEvents` / `PersistToStore`，见 §2.7，`PersistToStore` **不再做索引反写**，`NaN` 保留上次合法值）；守卫 4 项 + `DefaultPort` + 规则集合的读写；`DeviceGuardSwitch` 关闭时三项置灰但**保留已填的值**；`DeviceGuardProbeNowBtn` 点击置灰显示「检测中…」；订阅 `DeviceGuardService.Changed` 刷新守卫卡片两行；规则增删改 + 唯一性校验提示 + 删除二次确认；**处置进行中禁用「断开连接」「立即登录」**（F1-13）。
-  3. `MainWindow.Dev.cs`：`IntervalBox.SelectedIndex` → `IntervalBox.Value`（**不改则编译失败**）。
-  4. `MainWindow.UiTest.cs`：同步 `IntervalBox` 引用 + 增守卫/规则卡片 `RectOf` 输出（PRD B13）。
+  1. `Windows/MainWindow/MainWindow.xaml`：按 PRD §4.0 调整卡片顺序；新增「同时在线设备监测」卡片（PRD §4.1 控件清单，名称照用：`DeviceGuardCard`/`DeviceGuardSwitch`/`DeviceGuardThresholdBox`/`DeviceGuardProbeTargetBox`/`DeviceGuardTimeoutBox`/`DeviceGuardStateText`/`DeviceGuardLastText`/`DeviceGuardProbeNowBtn`）；新增「连接规则」卡片（PRD §4.2：`RulesCard`/`RulesCurrentLinkText`/`RulesActiveText`/`RulesList`/`RulesAddBtn`/`RulesFallbackHint`）+ 添加/编辑规则 `ContentDialog`（端口 `ComboBox` 数据源 `PortalClient.KnownPorts`）；「账号与出口」→「**默认账号与出口**」（字段名改「默认学号/默认密码/默认网络出口」+ 新增 `DefaultPortBox` + 说明行）；`IntervalBox` 换 `NumberBox` + `IntervalUnitText` + `IntervalQuick4/8/15/30` + `IntervalHint`。
+  2. `Windows/MainWindow/MainWindow.xaml.cs`：巡检时长三处（`LoadSettingsToUi` / `WireEvents` / `PersistToStore`，见 §2.7，`PersistToStore` **不再做索引反写**，`NaN` 保留上次合法值）；守卫 4 项 + `DefaultPort` + 规则集合的读写；`DeviceGuardSwitch` 关闭时三项置灰但**保留已填的值**；`DeviceGuardProbeNowBtn` 点击置灰显示「检测中…」；订阅 `DeviceGuardService.Changed` 刷新守卫卡片两行；规则增删改 + 唯一性校验提示 + 删除二次确认；**处置进行中禁用「断开连接」「立即登录」**（F1-13）。
+  3. `Windows/MainWindow/MainWindow.Dev.cs`：`IntervalBox.SelectedIndex` → `IntervalBox.Value`（**不改则编译失败**）。
+  4. `Windows/MainWindow/MainWindow.UiTest.cs`：同步 `IntervalBox` 引用 + 增守卫/规则卡片 `RectOf` 输出（PRD B13）。
   5. 卡片入场动效沿用 `Fx.FallIn` 现有节奏（300 ms / 30 ms 错落，X-05），**不引入新动效体系**。
 - **依赖**：#T05（守卫服务接口）、#T03（生效档案，用于「生效规则」行）。
 - **验收**：
-  - `dotnet build SNNUAutoLogin.csproj -c Release -p:Platform=x64` → **0 警告 0 错误**（约 80 秒）。
-  - `dotnet run --project SNNUAutoLogin.csproj -c Release -- --ui-test` 能跑完并产出 `snnu_uitest.txt`（F2-07、A14）。
+  - `dotnet build Windows/SNNUAutoLogin.csproj -c Release -p:Platform=x64` → **0 警告 0 错误**（约 80 秒）。
+  - `dotnet run --project Windows/SNNUAutoLogin.csproj -c Release -- --ui-test` 能跑完并产出 `snnu_uitest.txt`（F2-07、A14）。
   - 手工：填 20 秒 → 关窗重开仍是 20（A4）；填 `abc`/`999` → 界面提示且**设置里仍是合法值**（F2-03）；守卫开关关闭时阈值/目标/超时三项灰显但值保留。
   - 代码走查确认：`PersistToStore` 中**不存在**任何 `Intervals` 索引反写。
 
 ### T07 — 装配、文档与版本
 
-- **改哪些文件**：`AppRuntime.cs`（改）、`README.md`（改）、`docs/porting-guide.md`（改）、`SNNUAutoLogin.csproj`（改）、`installer/SNNUAutoLogin.iss`（改）、`.github/workflows/portable.yml`（改）。
+- **改哪些文件**：`Windows/AppRuntime.cs`（改）、`README.md`（改）、`docs/porting-guide.md`（改）、`Windows/SNNUAutoLogin.csproj`（改）、`installer/SNNUAutoLogin.iss`（改）、`.github/workflows/portable.yml`（改）。
 - **做什么**：
-  1. `AppRuntime.cs`：**单实例** `PortalClient` 同时注入 `LoginCoordinator` 与 `DeviceManager`（消除现有的两个实例 ⇒ 不重复建 HTTP 客户端）；装配 `NetworkAccessService` / `ConnectionProfileResolver` / `NetworkProbeService` / `DeviceGuardService`；`NetworkWatch` 回调里追加 `Invalidate()` + `NotifyNetworkChanged()`；`Start()`/`Dispose()` 管理守卫循环生命周期。
+  1. `Windows/AppRuntime.cs`：**单实例** `PortalClient` 同时注入 `LoginCoordinator` 与 `DeviceManager`（消除现有的两个实例 ⇒ 不重复建 HTTP 客户端）；装配 `NetworkAccessService` / `ConnectionProfileResolver` / `NetworkProbeService` / `DeviceGuardService`；`NetworkWatch` 回调里追加 `Invalidate()` + `NotifyNetworkChanged()`；`Start()`/`Dispose()` 管理守卫循环生命周期。
   2. `README.md`：特性补三条；「使用」补「连接规则」「同时在线设备监测」；**「隐私与数据」必须补一句：外网探测会向用户配置的探测目标地址发一次 ICMP 或 HTTP 请求**（PRD §8 明确要求）；更新记录新增小节。
   3. `docs/porting-guide.md`：补「换学校时怎么改规则 / 守卫 / 探测目标」。
   4. 版本号三处同步（`csproj` 的 `Version`/`FileVersion`/`AssemblyVersion` + `.iss` 的 `AppVer`，X-03）。
   5. `.github/workflows/portable.yml` 增加 `dotnet run --project tests/GuardTests -c Release` 步骤（X-02）。
 - **依赖**：#T06。
 - **验收**：
-  - `dotnet build SNNUAutoLogin.csproj -c Release -p:Platform=x64` → 0 警告 0 错误。
+  - `dotnet build Windows/SNNUAutoLogin.csproj -c Release -p:Platform=x64` → 0 警告 0 错误。
   - 三套既有测试 + 新套件全绿：
     ```
     dotnet run --project tests/CredentialTests -c Release
@@ -1076,11 +1076,11 @@ graph TD
 | 路由/网卡判定 | `System.Net.NetworkInformation`（BCL） + `iphlpapi.dll`（系统自带） | 否 |
 | SSID 读取 | `wlanapi.dll`（系统自带） | 否 |
 | 独立外网探测 | `System.Net.NetworkInformation.Ping`（BCL） + `System.Net.Http.HttpClient`（BCL） | 否 |
-| 多份凭据加密 | `System.Security.Cryptography.ProtectedData` —— **项目已在引用**（`SNNUAutoLogin.csproj` 已有 `8.0.0`），无需改动 | 否 |
+| 多份凭据加密 | `System.Security.Cryptography.ProtectedData` —— **项目已在引用**（`Windows/SNNUAutoLogin.csproj` 已有 `8.0.0`），无需改动 | 否 |
 | 设置/凭据序列化 | `System.Text.Json`（BCL 内置，`CredentialStore` 已在用） | 否 |
 | 界面控件 | `Microsoft.UI.Xaml.Controls.NumberBox` —— **WindowsAppSDK 1.8 自带**（已验证 `Microsoft.WinUI.dll` 含 `NumberBox` / `SpinButtonPlacementMode` / `SmallChange` / `ValueChanged`） | 否 |
 
-> 结论：**`SNNUAutoLogin.csproj` 的 `PackageReference` 一行都不用改**。
+> 结论：**`Windows/SNNUAutoLogin.csproj` 的 `PackageReference` 一行都不用改**。
 
 ---
 
