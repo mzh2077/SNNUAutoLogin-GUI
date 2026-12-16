@@ -27,8 +27,12 @@
     <Compile Include="../../Shared/Platform.cs" Link="Platform.cs" />
     <Compile Include="../../Shared/AppSettings.cs" Link="AppSettings.cs" />
     <Compile Include="../../Shared/NetworkAccess.cs" Link="NetworkAccess.cs" />
+    <Compile Include="../../Shared/PhysicalNetworkSelector.cs" Link="PhysicalNetworkSelector.cs" />
+    <Compile Include="../../Shared/WifiAutoConnectPlanner.cs" Link="WifiAutoConnectPlanner.cs" />
+    <Compile Include="../../Shared/ConnectionRuleSync.cs" Link="ConnectionRuleSync.cs" />
     <Compile Include="../../Windows/Services/ConnectionRules.cs" Link="ConnectionRules.cs" />
     <Compile Include="../../Windows/Services/NetworkAccessService.cs" Link="NetworkAccessService.cs" />
+    <Compile Include="../../Windows/Services/PortalPortDiscovery.cs" Link="PortalPortDiscovery.cs" />
     <Compile Include="../../Windows/Services/ConnectionProfileResolver.cs" Link="ConnectionProfileResolver.cs" />
     <Compile Include="../../Windows/Services/NetworkProbeService.cs" Link="NetworkProbeService.cs" />
     <Compile Include="../../Windows/Services/DeviceGuardService.cs" Link="DeviceGuardService.cs" />

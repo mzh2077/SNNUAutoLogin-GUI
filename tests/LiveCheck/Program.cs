@@ -227,8 +227,8 @@ internal static class Program
                 if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up)
                     continue;
 
-                var (ssid, ok) = NetworkAccessService.ReadSsid(ni.Id);
-                if (ok && ssid.Length > 0) return ssid;
+                var (ssid, reliable, _) = NetworkAccessService.ReadSsid(ni.Id);
+                if (reliable && ssid.Length > 0) return ssid;
             }
         }
         catch { }
