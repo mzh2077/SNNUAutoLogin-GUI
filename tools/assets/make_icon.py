@@ -1,4 +1,4 @@
-"""从 Assets/icon-main.svg、icon-small.svg、icon-tiny.svg 生成全部图标资源。
+"""从 docs/branding/icon-main.svg、icon-small.svg、icon-tiny.svg 生成 Windows/Assets 下的全部图标资源。
 
 只依赖 Pillow + 本机 Edge（headless 渲染 SVG）。每个尺寸都从一张 2048px 的母版
 LANCZOS 降采样，避免小尺寸各画一遍导致笔画粗细不一致。
@@ -9,11 +9,11 @@ LANCZOS 降采样，避免小尺寸各画一遍导致笔画粗细不一致。
   icon-tiny.svg   两层弧，无学士帽  → 16/20/24（标题栏、托盘）
 
 产出：
-  Assets/app.ico                          16/20/24 tiny、32 small、40/48/64/256 main
-  Assets/app_16.png (tiny) app_32.png (small) app_64/256.png (main)
-  Assets/titlebar/icon.scale-{100,125,150,200}.png   16/20/24/32，标题栏按 DPI 挑
-  Assets/Square44x44.png 等 MSIX 磁贴                main，居中，四周 15% 边距
-  Assets/tray/tray_{connected,disconnected,error}_{dark,light}.ico   单色，16/20/24
+  Windows/Assets/app.ico                          16/20/24 tiny、32 small、40/48/64/256 main
+  Windows/Assets/app_16.png (tiny) app_32.png (small) app_64/256.png (main)
+  Windows/Assets/titlebar/icon.scale-{100,125,150,200}.png   16/20/24/32，标题栏按 DPI 挑
+  Windows/Assets/Square44x44.png 等 MSIX 磁贴                main，居中，四周 15% 边距
+  Windows/Assets/tray/tray_{connected,disconnected,error}_{dark,light}.ico   单色，16/20/24
 
 说明：源 SVG 的画布是 1024，图形本身只占左下约 66%。这里按「墨迹外框」等比裁切并
 四周留 5% 空隙再缩放，图形的形状、比例、颜色都不动——不裁的话 16px 下会挤在角落里
@@ -30,6 +30,7 @@ from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 ASSETS = HERE.parent.parent / "Windows" / "Assets"
+BRANDING = HERE.parent.parent / "docs" / "branding"
 TRAY = ASSETS / "tray"
 TITLEBAR = ASSETS / "titlebar"
 
@@ -240,9 +241,9 @@ def main():
     TITLEBAR.mkdir(exist_ok=True)
 
     print("渲染母版…")
-    big = master(read_svg(ASSETS / "icon-main.svg"))
-    small = master(read_svg(ASSETS / "icon-small.svg"))
-    tiny = master(read_svg(ASSETS / "icon-tiny.svg"))
+    big = master(read_svg(BRANDING / "icon-main.svg"))
+    small = master(read_svg(BRANDING / "icon-small.svg"))
+    tiny = master(read_svg(BRANDING / "icon-tiny.svg"))
 
     # app.ico：小两档用没帽的 tiny，32 用 small，40 以上用 main
     entries = ([(s, scale(tiny, s)) for s in ICO_TINY]
