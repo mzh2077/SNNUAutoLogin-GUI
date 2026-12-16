@@ -8,11 +8,15 @@
     <ApplicationVersion>20009</ApplicationVersion>
     <SupportedOSPlatformVersion>23</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <RunAOTCompilation>false</RunAOTCompilation>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Xamarin.Google.Android.Material" Version="1.12.0.5" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Shared/SNNUAutoLogin.Core.csproj" />
   </ItemGroup>

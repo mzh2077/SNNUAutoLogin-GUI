@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">SNNU 校园网助手</string>
+    <string name="nav_home">主页</string>
+    <string name="nav_settings">设置</string>
+    <string name="nav_advanced">高级设置</string>
+    <string name="nav_about">关于</string>
+    <string name="channel_monitor">后台连接状态</string>
+    <string name="channel_monitor_desc">显示校园网认证状态与后台巡检</string>
+</resources>

@@ -1,8 +1,8 @@
 name: Attach beta packages to release
 
-# 把 Linux 桌面/命令行与 macOS 客户端标成 beta 的包，附到同一个 GitHub Release 上。
+# 把 Linux 桌面/命令行、macOS 与 Android 客户端标成 beta 的包，附到同一个 GitHub Release 上。
 # 发版时 release_publish.py 建好 release 后会自动触发这里；如果 CI 还没跑完，
-# 会等对应版本的 Linux / macOS 构建成功后再上传。
+# 会等对应版本的 Linux / macOS / Android 构建成功后再上传。
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +17,9 @@ on:
         required: false
       macos_run_id:
         description: 指定 macOS workflow run ID，留空自动找最近一次成功构建
+        required: false
+      android_run_id:
+        description: 指定 Android workflow run ID，留空自动找最近一次成功构建
         required: false
   release:
     types: [published]
@@ -42,6 +45,7 @@ jobs:
           VERSION_INPUT: ${{ inputs.version }}
           LINUX_RUN_INPUT: ${{ inputs.linux_run_id }}
           MACOS_RUN_INPUT: ${{ inputs.macos_run_id }}
+          ANDROID_RUN_INPUT: ${{ inputs.android_run_id }}
           WAIT_SECONDS: "2400"
         shell: bash
         run: |
@@ -100,7 +104,13 @@ jobs:
             MACOS_RUN="$(resolve_run macos.yml "SNNUAutoLogin-macOS-$VERSION")" \
               || { echo "找不到包含 $VERSION 产物的 macOS 成功构建" >&2; exit 1; }
           fi
-          echo "Linux run=$LINUX_RUN，macOS run=$MACOS_RUN"
+          if [[ -n "${ANDROID_RUN_INPUT:-}" ]]; then
+            ANDROID_RUN="$ANDROID_RUN_INPUT"
+          else
+            ANDROID_RUN="$(resolve_run android.yml "SNNUAutoLogin-Android-$VERSION")" \
+              || { echo "找不到包含 $VERSION 产物的 Android 成功构建" >&2; exit 1; }
+          fi
+          echo "Linux run=$LINUX_RUN，macOS run=$MACOS_RUN，Android run=$ANDROID_RUN"
 
           rm -rf staging out
           mkdir -p staging out
@@ -110,6 +120,8 @@ jobs:
             -n SNNUAutoLogin-linux-x64-debian-13 -D staging/debian
           gh run download "$MACOS_RUN" -R "$REPO" \
             -n "SNNUAutoLogin-macOS-$VERSION" -D staging/macos
+          gh run download "$ANDROID_RUN" -R "$REPO" \
+            -n "SNNUAutoLogin-Android-$VERSION" -D staging/android
 
           # Linux 便携包与 AppImage 用 Ubuntu 24.04 的构建：glibc 更旧，两个发行版都能跑
           appimage="$(find staging/ubuntu -maxdepth 2 -name 'SNNUAutoLogin-*-x86_64.AppImage' | head -1)"
@@ -129,6 +141,10 @@ jobs:
           maczip="$(find staging/macos -maxdepth 2 -name "SNNUAutoLogin-$VERSION-macOS-*.zip" | head -1)"
           [[ -s "$maczip" ]] || { echo "macOS 产物不完整" >&2; exit 1; }
           cp "$maczip" "out/$(basename "$maczip" .zip)-beta.zip"
+
+          apk="$(find staging/android -maxdepth 2 -name "SNNUAutoLogin-$VERSION-android-beta.apk" | head -1)"
+          [[ -s "$apk" ]] || { echo "Android 产物不完整" >&2; exit 1; }
+          cp "$apk" "out/SNNUAutoLogin-$VERSION-android-beta.apk"
 
           (cd out && sha256sum * | sort -k2 > SHA256SUMS-beta.txt)
           ls -lh out
