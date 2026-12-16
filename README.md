@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/mzh2077/SNNUAutoLogin-GUI/main/Assets/app_256.png" width="72" alt="应用图标">
+<img src="https://raw.githubusercontent.com/mzh2077/SNNUAutoLogin-GUI/main/Windows/Assets/app_256.png" width="72" alt="应用图标">
 
 # SNNUAutoLogin-GUI
 
@@ -94,7 +94,7 @@ Linux 与 macOS 客户端仍在测试中，包名带 `-beta`，与 Windows 包�
 ```powershell
 git clone https://github.com/mzh2077/SNNUAutoLogin-GUI.git
 cd SNNUAutoLogin-GUI
-dotnet build SNNUAutoLogin.csproj -c Release -p:Platform=x64
+dotnet build Windows/SNNUAutoLogin.csproj -c Release -p:Platform=x64
 dotnet run --project tests/StartupTests -c Release
 dotnet run --project tests/CredentialTests -c Release
 dotnet run --project tests/DeviceListTests -c Release

@@ -5,20 +5,20 @@ on:
     paths:
       - 'Android/**'
       - 'Shared/**'
-      - 'Services/**'
-      - 'SNNUAutoLogin.csproj'
+      - 'Windows/Services/**'
+      - 'Windows/SNNUAutoLogin.csproj'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
       - 'Android/**'
       - 'Shared/**'
-      - 'Services/**'
-      - 'SNNUAutoLogin.csproj'
+      - 'Windows/Services/**'
+      - 'Windows/SNNUAutoLogin.csproj'
       - '.github/workflows/android.yml'
   workflow_dispatch:
     inputs:
       version:
-        description: 覆盖版本号（例如 2.0.2），留空则读取 SNNUAutoLogin.csproj
+        description: 覆盖版本号（例如 2.0.2），留空则读取 Windows/SNNUAutoLogin.csproj
         required: false
         default: ''
       configuration:
@@ -58,7 +58,7 @@ jobs:
         run: |
           version="${{ inputs.version }}"
           if [[ -z "$version" ]]; then
-            version="$(grep -oP '(?<=<Version>)[^<]+' SNNUAutoLogin.csproj | head -n 1)"
+            version="$(grep -oP '(?<=<Version>)[^<]+' Windows/SNNUAutoLogin.csproj | head -n 1)"
           fi
           if [[ -z "$version" ]]; then
             echo "Unable to resolve version" >&2

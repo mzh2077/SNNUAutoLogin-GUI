@@ -7,9 +7,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Shared/Platform.cs" Link="Platform.cs" />
-    <Compile Include="../../Services/ReleaseUpdateCheck.cs" Link="ReleaseUpdateCheck.cs" />
-    <Compile Include="../../Services/StartupManager.cs" Link="StartupManager.cs" />
-    <Compile Include="../../Services/LoginCoordinator.cs" Link="LoginCoordinator.cs" />
-    <Compile Include="../../Services/OperationLifetime.cs" Link="OperationLifetime.cs" />
+    <Compile Include="../../Windows/Services/ReleaseUpdateCheck.cs" Link="ReleaseUpdateCheck.cs" />
+    <Compile Include="../../Windows/Services/StartupManager.cs" Link="StartupManager.cs" />
+    <Compile Include="../../Windows/Services/LoginCoordinator.cs" Link="LoginCoordinator.cs" />
+    <Compile Include="../../Windows/Services/OperationLifetime.cs" Link="OperationLifetime.cs" />
   </ItemGroup>
 </Project>

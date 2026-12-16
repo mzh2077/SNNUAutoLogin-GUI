@@ -4,13 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/portable.yml'
-      - '*.cs'
-      - '*.xaml'
-      - '*.csproj'
-      - 'app.manifest'
-      - 'runtimeconfig.template.json'
-      - 'Assets/**'
-      - 'Services/**'
+      - 'Windows/**'
       - 'Shared/**'
       - 'installer/**'
       - 'tools/**'
@@ -23,13 +17,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/portable.yml'
-      - '*.cs'
-      - '*.xaml'
-      - '*.csproj'
-      - 'app.manifest'
-      - 'runtimeconfig.template.json'
-      - 'Assets/**'
-      - 'Services/**'
+      - 'Windows/**'
       - 'Shared/**'
       - 'installer/**'
       - 'tools/**'

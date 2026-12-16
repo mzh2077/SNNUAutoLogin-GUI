@@ -8,7 +8,7 @@
     [string]$AssemblySuffix = ''
 )
 $ErrorActionPreference = 'Stop'
-$project = Join-Path $PSScriptRoot '..\..\SNNUAutoLogin.csproj'
+$project = Join-Path $PSScriptRoot '..\..\Windows\SNNUAutoLogin.csproj'
 [xml]$projectXml = Get-Content -LiteralPath $project -Encoding UTF8 -Raw
 $version = $projectXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 $assembly = 'SNNUAutoLogin'

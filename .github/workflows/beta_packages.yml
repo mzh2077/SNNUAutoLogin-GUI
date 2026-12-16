@@ -10,7 +10,7 @@ on:
         description: 目标 release tag（例如 2.0.9）
         required: true
       version:
-        description: 版本号，留空则从该 tag 的 SNNUAutoLogin.csproj 读取
+        description: 版本号，留空则从该 tag 的 Windows/SNNUAutoLogin.csproj 读取
         required: false
       linux_run_id:
         description: 指定 Linux workflow run ID，留空自动找最近一次成功构建
@@ -52,7 +52,7 @@ jobs:
 
           if [[ -z "${VERSION_INPUT:-}" ]]; then
             VERSION="$(gh api -H "Accept: application/vnd.github.raw" \
-              "repos/$REPO/contents/SNNUAutoLogin.csproj?ref=$version" \
+              "repos/$REPO/contents/Windows/SNNUAutoLogin.csproj?ref=$version" \
               | grep -oP '(?<=<Version>)[^<]+' | head -1)"
           else
             VERSION="$VERSION_INPUT"
@@ -68,7 +68,7 @@ jobs:
                 [[ -n "$id" ]] || continue
                 local v
                 v="$(gh api -H "Accept: application/vnd.github.raw" \
-                  "repos/$REPO/contents/SNNUAutoLogin.csproj?ref=$sha" 2>/dev/null \
+                  "repos/$REPO/contents/Windows/SNNUAutoLogin.csproj?ref=$sha" 2>/dev/null \
                   | grep -oP '(?<=<Version>)[^<]+' | head -1 || true)"
                 [[ "$v" == "$VERSION" ]] || continue
                 local ok=1 name

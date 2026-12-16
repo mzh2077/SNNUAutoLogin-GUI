@@ -53,7 +53,7 @@ LAUNCHER
 chmod 0755 "$desktop_pkg/usr/bin/snnuautologin-desktop"
 install -Dm644 "$root/Linux/packaging/snnuautologin.service" "$cli_pkg/usr/lib/systemd/user/snnuautologin.service"
 install -Dm644 "$root/Linux/packaging/snnuautologin.desktop" "$desktop_pkg/usr/share/applications/snnuautologin.desktop"
-install -Dm644 "$root/Assets/app_256.png" "$desktop_pkg/usr/share/icons/hicolor/256x256/apps/snnuautologin.png"
+install -Dm644 "$root/Windows/Assets/app_256.png" "$desktop_pkg/usr/share/icons/hicolor/256x256/apps/snnuautologin.png"
 cat > "$cli_pkg/DEBIAN/control" <<EOF
 Package: snnuautologin
 Version: $version
@@ -100,7 +100,7 @@ tar -C "$stage" -czf "$output/$archive" "$portable"
 # 没有 appimagetool 的机器上这一步会自己跳过，deb 和 tar.gz 照样出。
 appimage="SNNUAutoLogin-${informational_version}-x86_64.AppImage"
 bash "$root/Linux/packaging/build_appimage.sh" "$version" "$stage/$portable/cli" "$desktop_src" \
-    "$root/Assets/app_256.png" "$output/$appimage"
+    "$root/Windows/Assets/app_256.png" "$output/$appimage"
 
 files=("$cli" "$desktop" "$archive")
 if [[ -s "$output/$appimage" ]]; then

@@ -59,21 +59,21 @@
 
 ### 4.1 门户地址和端口发现
 
-主要文件：`Services/PortalClient.cs`、`Services/PortalPortDiscovery.cs`。
+主要文件：`Windows/Services/PortalClient.cs`、`Windows/Services/PortalPortDiscovery.cs`。
 
 检查 `PortalHost`、`RootFor`、`DiscoveryUrl`、`KnownPorts` 和 `DiscoverAssignedPortAsync`。固定端口门户应调整发现流程；HTTPS 门户应同步修改地址协议。
 
 项目多处使用 `8603` 作为默认或回退值，包括设置、配置解析、登录协调和设备管理。应逐一检查，避免新端口被旧配置校验替换。可从以下搜索开始，不要不分用途地全局替换：
 
 ```powershell
-rg -n '202\.117\.144\.205|8603|snnuportal' Services Shared Linux tests
+rg -n '202\.117\.144\.205|8603|snnuportal' Windows/Services Shared Linux tests
 ```
 
 当前按端口隔离 HttpClient 和 Cookie 容器，防止同主机不同端口串用会话。目标门户的会话边界不同，应按实测调整。
 
 ### 4.2 登录请求与账号规则
 
-修改 `Services/PortalClient.cs` 中的 `LoadLoginPageAsync`、`ParseLoginPage`、`LoginInternalAsync`、`BuildFormBody` 和 `ExtractError`。
+修改 `Windows/Services/PortalClient.cs` 中的 `LoadLoginPageAsync`、`ParseLoginPage`、`LoginInternalAsync`、`BuildFormBody` 和 `ExtractError`。
 
 当前固定提交 `account`、`password` 和可选的 `yys`，还会识别并剥离账号中的部分运营商后缀。字段变化时，应同时修改表单赋值、隐藏字段排除规则和相关解析，避免重复提交旧字段。
 
@@ -99,18 +99,18 @@ rg -n '202\.117\.144\.205|8603|snnuportal' Services Shared Linux tests
 
 | 文件 | 检查内容 |
 | --- | --- |
-| `Services/NetworkAccessService.cs` | `RouteProbeHost` 仍为原学校地址 |
+| `Windows/Services/NetworkAccessService.cs` | `RouteProbeHost` 仍为原学校地址 |
 | `Linux/Agent/LinuxNetworkAccess.cs` | 路由查询目标同样写有原学校地址 |
-| `Services/NetworkProbeService.cs` | 默认校内目标 `www.snnu.edu.cn` 及外网目标 |
-| `Services/ConnectionProfileResolver.cs` | 连接规则和端口回退 |
+| `Windows/Services/NetworkProbeService.cs` | 默认校内目标 `www.snnu.edu.cn` 及外网目标 |
+| `Windows/Services/ConnectionProfileResolver.cs` | 连接规则和端口回退 |
 | `Shared/AppSettings.cs` | 默认端口和探测设置 |
-| `Services/CredentialStore.cs` | 已保存配置的校验、回退和迁移 |
+| `Windows/Services/CredentialStore.cs` | 已保存配置的校验、回退和迁移 |
 
 只改认证地址会遗漏路由与探测，可能选错网络或误判状态。应区分“门户可达”“校内资源可达”和“能够访问外网”，不要把单个探测目标失败直接等同于账号掉线。
 
 ### 4.6 设备管理与同时在线设备监测
 
-主要文件：`Services/DeviceListParser.cs`、`Services/PortalClient.cs`、`Services/DeviceManager.cs`、`Services/IOnlineDevicePortal.cs` 和 `Services/DeviceGuardService.cs`。
+主要文件：`Windows/Services/DeviceListParser.cs`、`Windows/Services/PortalClient.cs`、`Windows/Services/DeviceManager.cs`、`Windows/Services/IOnlineDevicePortal.cs` 和 `Windows/Services/DeviceGuardService.cs`。
 
 当前依赖特定 iframe、表格列顺序和 `dm(...)` 会话标识；强制下线还保留页面查询串中的会话参数。需要分别确认：
 
@@ -126,7 +126,7 @@ rg -n '202\.117\.144\.205|8603|snnuportal' Services Shared Linux tests
 
 修改学校名称、运营商选项、门户链接、帮助文案、图标和安装包信息。认证请求仍放在服务层，界面通过现有运行时和服务获取结果。
 
-检查 `Services/ReleaseUpdateCheck.cs` 的更新来源，避免改编版引导用户下载原版。同时维护 Windows 和 Linux 时，应核对共享核心、平台网卡识别和打包配置。
+检查 `Windows/Services/ReleaseUpdateCheck.cs` 的更新来源，避免改编版引导用户下载原版。同时维护 Windows 和 Linux 时，应核对共享核心、平台网卡识别和打包配置。
 
 ## 5. 推荐实施顺序
 
@@ -149,7 +149,7 @@ dotnet run --project tests/DeviceListTests -c Release
 dotnet run --project tests/StartupTests -c Release
 dotnet run --project tests/CredentialTests -c Release
 dotnet run --project tests/GuardTests -c Release
-dotnet build SNNUAutoLogin.csproj -c Release
+dotnet build Windows/SNNUAutoLogin.csproj -c Release
 ```
 
 涉及共享核心或 Linux 时，再运行 `tests/LinuxCoreTests`，并按 `Linux/README.md` 检查 SDK 和构建要求。环境要求以当前工程文件和平台说明为准。

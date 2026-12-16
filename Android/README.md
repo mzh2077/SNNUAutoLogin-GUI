@@ -25,7 +25,7 @@ dotnet build SnnuAndroid.csproj -c Debug -p:AndroidPackageFormats=apk -p:EmbedAs
 
 [`.github/workflows/android.yml`](../.github/workflows/android.yml) 定义了 **Android APK** 自动构建工作流：
 
-- **自动触发**：当 `Android/**`、`Shared/**`、`Services/**`、`SNNUAutoLogin.csproj` 或 `.github/workflows/android.yml` 发生 `push` 或 `pull_request` 时自动运行；也支持在 GitHub Actions 页面通过 **Run workflow**（`workflow_dispatch`）手动触发，并可指定 `version` 和 `configuration`（`Release` / `Debug`）。
+- **自动触发**：当 `Android/**`、`Shared/**`、`Windows/Services/**`、`Windows/SNNUAutoLogin.csproj` 或 `.github/workflows/android.yml` 发生 `push` 或 `pull_request` 时自动运行；也支持在 GitHub Actions 页面通过 **Run workflow**（`workflow_dispatch`）手动触发，并可指定 `version` 和 `configuration`（`Release` / `Debug`）。
 - **构建与校验**：先运行共享核心测试 `tests/PortalDiagnosticsTests`，再使用 `dotnet publish` 生成自包含 APK，并通过 `apksigner` 和 `aapt2` 校验签名、包名及 `INTERNET` 权限。
 - **签名配置**：默认使用 Android 调试证书签名；如果在仓库 Secrets 中配置了 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`，Release 构建会自动使用正式签名证书。
 - **产物下载**：构建完成后，在运行记录的 **Artifacts** 中下载 `SNNUAutoLogin-Android-<version>`，解压后包含 `SNNUAutoLogin-<version>-android.apk`（Debug 配置为 `-android-debug.apk`）及用于校验的 `SHA256SUMS.txt`。真机安装和校园网认证仍需实际验证。

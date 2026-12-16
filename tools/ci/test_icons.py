@@ -63,7 +63,7 @@ def check(path, size, background):
     print(f"PASS {path.name} {size}px on {background}")
 
 
-root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
+root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2] / "Windows"
 for size in [16, 20, 24, 32, 40, 48, 64, 256]:
     for bg in [32, 245]:
         check(root / "Assets/app.ico", size, bg)
