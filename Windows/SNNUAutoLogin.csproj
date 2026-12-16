@@ -153,7 +153,7 @@
        SDK 默认不把 Assets 下的图片/ico 带进 publish，必须显式声明 CopyToOutput。
        之前正式版没有 Assets 目录就是漏了这条，装上后图标全是回退值。 -->
   <ItemGroup>
-    <Content Include="Assets\**\*.png;Assets\**\*.ico;Assets\**\*.svg">
+    <Content Include="Assets\**\*.png;Assets\**\*.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <TargetPath>Assets\%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
     </Content>
