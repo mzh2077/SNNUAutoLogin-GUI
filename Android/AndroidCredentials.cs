@@ -188,7 +188,7 @@ public sealed class AndroidCredentials : ICredentialSource
         }
     }
 
-    private static ISecretKey EnsureKey()
+    private static IKey EnsureKey()
     {
         var keyStore = KeyStore.GetInstance("AndroidKeyStore")!;
         keyStore.Load(null);
@@ -203,7 +203,7 @@ public sealed class AndroidCredentials : ICredentialSource
             generator.Init(spec);
             generator.GenerateKey();
         }
-        return (ISecretKey)keyStore.GetKey(KeyAlias, null)!;
+        return keyStore.GetKey(KeyAlias, null)!;
     }
 
     private static string? Protect(string plain)
@@ -216,8 +216,9 @@ public sealed class AndroidCredentials : ICredentialSource
             byte[] iv = cipher.GetIV()!;
             return Convert.ToBase64String(iv) + "." + Convert.ToBase64String(encrypted);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            Android.Util.Log.Warn("SNNUAutoLogin", "凭据加密失败: " + ex);
             return null;
         }
     }
@@ -234,8 +235,9 @@ public sealed class AndroidCredentials : ICredentialSource
             cipher.Init(CipherMode.DecryptMode, EnsureKey(), new GCMParameterSpec(128, iv));
             return Encoding.UTF8.GetString(cipher.DoFinal(data)!);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            Android.Util.Log.Warn("SNNUAutoLogin", "凭据解密失败: " + ex);
             return null;
         }
     }
