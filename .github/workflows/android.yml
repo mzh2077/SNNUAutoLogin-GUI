@@ -3,14 +3,14 @@ name: Android APK
 on:
   push:
     paths:
-      - 'android/**'
+      - 'Android/**'
       - 'Shared/**'
       - 'Services/**'
       - 'SNNUAutoLogin.csproj'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
-      - 'android/**'
+      - 'Android/**'
       - 'Shared/**'
       - 'Services/**'
       - 'SNNUAutoLogin.csproj'
@@ -122,7 +122,7 @@ jobs:
           trap cleanup EXIT
 
           publish_args=(
-            android/SnnuAndroid.csproj
+            Android/SnnuAndroid.csproj
             -c "$CONFIGURATION"
             -p:AndroidPackageFormats=apk
             -p:EmbedAssembliesIntoApk=true
@@ -159,8 +159,8 @@ jobs:
           SIGNING="${{ steps.build.outputs.signing }}"
 
           packages=()
-          publish_dir="android/bin/${CONFIGURATION}/net8.0-android/publish"
-          fallback_dir="android/bin/${CONFIGURATION}/net8.0-android"
+          publish_dir="Android/bin/${CONFIGURATION}/net8.0-android/publish"
+          fallback_dir="Android/bin/${CONFIGURATION}/net8.0-android"
 
           if [[ -d "$publish_dir" ]]; then
             mapfile -t packages < <(find "$publish_dir" -maxdepth 1 -name '*-Signed.apk' -type f)

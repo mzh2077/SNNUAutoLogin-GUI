@@ -26,7 +26,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Windows publish failed' }
 $repo = Join-Path $PSScriptRoot '..\..'
 Copy-Item -LiteralPath (Join-Path $repo 'README.md') -Destination $publish
 # README 里的相对链接在便携包内也要能用：附上许可、截图和平台说明。
-foreach ($rel in @('LICENSE', 'NOTICE', 'NOTICE.md', 'Linux\README.md', 'Mac\README.md')) {
+foreach ($rel in @('LICENSE', 'NOTICE', 'Linux\README.md', 'Mac\README.md')) {
     $target = Join-Path $publish $rel
     New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo $rel) -Destination $target

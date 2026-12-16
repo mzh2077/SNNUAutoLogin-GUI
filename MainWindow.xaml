@@ -2044,7 +2044,7 @@
                                                 <TextBlock
                                                     Style="{StaticResource RowTitleStyle}"
                                                     Text="开源许可" />
-                                                <!-- 图标里的学士帽字形来自 Fluent System Icons，MIT 许可，见仓库根目录 NOTICE.md -->
+                                                <!-- 图标里的学士帽字形来自 Fluent System Icons，MIT 许可，见仓库根目录 NOTICE -->
                                                 <TextBlock
                                                     FontSize="11"
                                                     Foreground="{ThemeResource TextFillColorTertiaryBrush}"

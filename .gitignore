@@ -3,7 +3,7 @@
 .swiftpm/
 [Bb]in/
 [Oo]bj/
-release/
+/release/
 artifacts/
 artifacts-*/
 installer/Output/
