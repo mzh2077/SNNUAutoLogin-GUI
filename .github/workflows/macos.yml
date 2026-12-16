@@ -6,20 +6,20 @@ on:
     paths:
       - 'Mac/**'
       - 'Shared/**'
-      - 'Services/**'
+      - 'Windows/Services/**'
       - 'tests/LinuxCoreTests/**'
       - '.github/workflows/macos.yml'
   pull_request:
     paths:
       - 'Mac/**'
       - 'Shared/**'
-      - 'Services/**'
+      - 'Windows/Services/**'
       - 'tests/LinuxCoreTests/**'
       - '.github/workflows/macos.yml'
   workflow_dispatch:
     inputs:
       version:
-        description: 覆盖版本号（默认读取 SNNUAutoLogin.csproj）
+        description: 覆盖版本号（默认读取 Windows/SNNUAutoLogin.csproj）
         required: false
 
 permissions:
@@ -44,7 +44,7 @@ jobs:
         run: |
           version="${{ inputs.version }}"
           if [[ -z "$version" ]]; then
-            version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' SNNUAutoLogin.csproj | head -1)"
+            version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Windows/SNNUAutoLogin.csproj | head -1)"
           fi
           printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
           echo "版本 $version"

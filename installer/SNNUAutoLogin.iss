@@ -19,7 +19,7 @@
   #define AppExe       "SNNUAutoLogin.exe"
 #endif
 #define AppPublisher   "SNNU"
-#define ShellIconFile "app-" + GetSHA256OfFile(SourcePath + "\..\Assets\app.ico") + ".ico"
+#define ShellIconFile "app-" + GetSHA256OfFile(SourcePath + "\..\Windows\Assets\app.ico") + ".ico"
 #define AppURL         "https://www.snnu.edu.cn"
 #ifndef SrcDir
   #define SrcDir       "..\release"
@@ -68,7 +68,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 
 OutputDir=Output
 OutputBaseFilename={#AppNameEn}-Setup-{#AppVer}
-SetupIconFile=..\Assets\app.ico
+SetupIconFile=..\Windows\Assets\app.ico
 UninstallDisplayIcon={app}\Assets\{#ShellIconFile}
 UninstallDisplayName={#AppName}
 Compression=lzma2/ultra64
@@ -93,7 +93,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; A content-specific path bypasses stale EXE icon cache entries after an icon update.
-Source: "..\Assets\app.ico"; DestDir: "{app}\Assets"; DestName: "{#ShellIconFile}"; Flags: ignoreversion
+Source: "..\Windows\Assets\app.ico"; DestDir: "{app}\Assets"; DestName: "{#ShellIconFile}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\Assets\{#ShellIconFile}"; Check: CanCreateStartMenuIcon

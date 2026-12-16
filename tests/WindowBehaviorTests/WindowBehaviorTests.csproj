@@ -6,10 +6,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Services/EdgeDockGeometry.cs" Link="EdgeDockGeometry.cs" />
-    <Compile Include="../../Services/WindowCornerGeometry.cs" Link="WindowCornerGeometry.cs" />
-    <Compile Include="../../Services/TimedDeviceAction.cs" Link="TimedDeviceAction.cs" />
-    <Compile Include="../../Services/SessionGuard.cs" Link="SessionGuard.cs" />
-    <Compile Include="../../Services/StayAwake.cs" Link="StayAwake.cs" />
+    <Compile Include="../../Windows/Services/EdgeDockGeometry.cs" Link="EdgeDockGeometry.cs" />
+    <Compile Include="../../Windows/Services/WindowCornerGeometry.cs" Link="WindowCornerGeometry.cs" />
+    <Compile Include="../../Windows/Services/TimedDeviceAction.cs" Link="TimedDeviceAction.cs" />
+    <Compile Include="../../Windows/Services/SessionGuard.cs" Link="SessionGuard.cs" />
+    <Compile Include="../../Windows/Services/StayAwake.cs" Link="StayAwake.cs" />
   </ItemGroup>
 </Project>

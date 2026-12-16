@@ -5,13 +5,13 @@
 #     Contents/Resources/agent/snnuautologin .NET 自包含后台（复用 Shared 核心）
 #
 # 用法：bash Mac/packaging/build_app.sh [VERSION] [OUTPUT_DIR]
-# 未指定 VERSION 时读取 SNNUAutoLogin.csproj 里的 <Version>。
+# 未指定 VERSION 时读取 Windows/SNNUAutoLogin.csproj 里的 <Version>。
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 version="${1:-}"
 if [[ -z "$version" ]]; then
-    version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/SNNUAutoLogin.csproj" | head -1)"
+    version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/Windows/SNNUAutoLogin.csproj" | head -1)"
 fi
 [[ -n "$version" ]] || { echo "无法确定版本号" >&2; exit 2; }
 
@@ -46,7 +46,7 @@ chmod 0755 "$app/Contents/Resources/agent/snnuautologin"
 sed "s/__VERSION__/$version/g" "$root/Mac/packaging/Info.plist" > "$app/Contents/Info.plist"
 
 # 图标：用现有的 256px PNG 生成 iconset（没有 iconutil 就跳过，不影响运行）
-if [[ -f "$root/Assets/app_256.png" ]] && command -v iconutil >/dev/null 2>&1; then
+if [[ -f "$root/Windows/Assets/app_256.png" ]] && command -v iconutil >/dev/null 2>&1; then
     iconset="$stage/AppIcon.iconset"
     mkdir -p "$iconset"
     for spec in "16:16x16" "32:16x16@2x" "32:32x32" "64:32x32@2x" \
@@ -54,7 +54,7 @@ if [[ -f "$root/Assets/app_256.png" ]] && command -v iconutil >/dev/null 2>&1; t
                 "512:512x512" "1024:512x512@2x"; do
         size="${spec%%:*}"
         name="${spec#*:}"
-        sips -z "$size" "$size" "$root/Assets/app_256.png" \
+        sips -z "$size" "$size" "$root/Windows/Assets/app_256.png" \
             --out "$iconset/icon_${name}.png" >/dev/null
     done
     iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
