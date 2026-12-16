@@ -29,6 +29,7 @@ public sealed partial class MainActivity : AppCompatActivity
     private View[] _pages = null!;
     private int _currentPage = PageHome;
     private bool _syncing;
+    private bool _navigating;
     private bool _clockPosted;
     private bool _uiReady;
 
@@ -155,6 +156,9 @@ public sealed partial class MainActivity : AppCompatActivity
 
     private void OnNavItemSelected(int itemId)
     {
+        // 选中底部导航项会同步回调这里；期间再设置 SelectedItemId 会再次触发回调，
+        // 递归下去会栈溢出闪退，所以统一用 _navigating 拦住重入。
+        if (_navigating) return;
         int page = itemId switch
         {
             Resource.Id.nav_settings => PageSettings,
@@ -162,7 +166,9 @@ public sealed partial class MainActivity : AppCompatActivity
             Resource.Id.nav_about => PageAbout,
             _ => PageHome
         };
-        ShowPage(page);
+        _navigating = true;
+        try { ShowPage(page); }
+        finally { _navigating = false; }
     }
 
     private void SetNavSelection(int page)
@@ -174,7 +180,10 @@ public sealed partial class MainActivity : AppCompatActivity
             PageAbout => Resource.Id.nav_about,
             _ => Resource.Id.nav_home
         };
-        if (_nav.SelectedItemId != id) _nav.SelectedItemId = id;
+        if (_nav.SelectedItemId == id) return;
+        _navigating = true;
+        try { _nav.SelectedItemId = id; }
+        finally { _navigating = false; }
     }
 
     private void ShowPage(int page)
@@ -183,7 +192,7 @@ public sealed partial class MainActivity : AppCompatActivity
         _currentPage = page;
         for (int i = 0; i < _pages.Length; i++)
             _pages[i].Visibility = i == page ? ViewStates.Visible : ViewStates.Gone;
-        SetNavSelection(page);
+        if (!_navigating) SetNavSelection(page);
 
         if (page == PageSettings) LoadSettingsPage();
         if (page == PageAdvanced)
