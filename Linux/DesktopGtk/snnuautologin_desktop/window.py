@@ -1,10 +1,12 @@
 """主窗口。
 
-界面按 GNOME 的习惯组织：顶部是 Adw.HeaderBar + ViewSwitcher，下面四个
-Adw.PreferencesPage（连接 / 规则 / 设备 / 设置），所有可保存的内容都在
-boxed list 里成组出现，操作按钮挂在行尾。
+界面按 GNOME HIG / libadwaita 组织：`Adw.ApplicationWindow` +
+`Adw.ToolbarView` + `Adw.HeaderBar`，标题栏右侧是主菜单；内容收在
+`Adw.Clamp` 的一列里：状态头 → 信息行 → 主操作 + 更多操作 → 验证码卡片
+→ 快捷设置 → 在线设备（折叠）→ 最近事件（折叠）。
 
-后端状态每 3 秒轮询一次，所有网络调用都在 Worker 的工作线程里跑。
+后端状态每 3 秒轮询一次，所有网络调用都在 Worker 的工作线程里跑；
+`--demo` 模式用内置假后台（`demo.DemoAgent`），不建 socket、不读写磁盘。
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ from __future__ import annotations
 import base64
 import copy
 import subprocess
-import uuid
+import time
 from typing import Any, Callable
 
 import gi
@@ -23,624 +25,586 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import __version__, client
-from .worker import Worker
-
-OPERATORS = ("Campus", "Mobile", "Unicom", "Telecom")
-OPERATOR_LABELS = {"Campus": "校园网", "Mobile": "移动", "Unicom": "联通", "Telecom": "电信"}
-
-MATCH_TYPES = ("Wired", "WirelessAny", "WirelessSsid")
-MATCH_LABELS = {"Wired": "有线", "WirelessAny": "无线（任意）", "WirelessSsid": "无线（指定名称）"}
-
-STATE_LABELS = {
-    "Idle": "待命",
-    "Checking": "正在检查",
-    "Online": "已连接",
-    "Offline": "未连接",
-    "Connecting": "正在登录",
-    "Failed": "登录失败",
-    "CaptchaRequired": "等待验证码",
-}
-STATE_STYLE = {
-    "Online": "success",
-    "Offline": "error",
-    "Failed": "error",
-    "Checking": "warning",
-    "Connecting": "warning",
-    "CaptchaRequired": "warning",
-}
-KIND_LABELS = {"Wired": "有线", "Wireless": "无线", "Unknown": "接入方式未知"}
+from . import dialogs, icons, notify, prefs  # noqa: E402
+from . import strings as S  # noqa: E402
+from .about import present_about  # noqa: E402
+from .demo import DemoAgent  # noqa: E402
+from .presentation import (  # noqa: E402
+    ACTION_CONNECT,
+    ACTION_RECHECK,
+    ACTION_RELOGIN,
+    KIND_AUTHENTICATING,
+    KIND_CHECKING,
+    KIND_FAILED,
+    KIND_IDLE,
+    KIND_OFFLINE,
+    KIND_ONLINE,
+    KIND_PORTAL_DOWN,
+    describe_status,
+    effective_rule_label,
+    is_rule_effective,
+    network_summary,
+    tone_class,
+)
+from .worker import Worker  # noqa: E402
 
 POLL_SECONDS = 3
-
-# 标签页图标。各发行版的 adwaita-icon-theme 裁掉的东西不一样：Ubuntu 24.04
-# 上 network-wireless-signal-good-symbolic 和 computer-symbolic 都取不到，
-# 标签前面会掉成一个「图标缺失」的方框。所以每个标签给一串候选，用主题里
-# 真有的那个；一个都没有就不配图标，只显示文字，总比方框好看。
-PAGE_ICONS = {
-    "connection": (
-        "network-wireless-signal-good-symbolic",
-        "network-wireless-symbolic",
-        "network-workgroup-symbolic",
-        "network-transmit-receive-symbolic",
-        "view-grid-symbolic",
-    ),
-    "rules": ("view-list-symbolic", "view-list-bullet-symbolic", "view-grid-symbolic"),
-    "devices": (
-        "computer-symbolic",
-        "video-display-symbolic",
-        "device-desktop-symbolic",
-        "smartphone-symbolic",
-        "view-grid-symbolic",
-    ),
-    "settings": ("emblem-system-symbolic", "preferences-system-symbolic", "view-grid-symbolic"),
-}
-
-# libadwaita 的 Adw.EntryRow 会在行尾画一个小铅笔，图标名写死成 edit-symbolic；
-# 有的 adwaita-icon-theme 把它改名叫 document-edit-symbolic 了，行尾就剩一个
-# 方框。这里按双向别名兜一下，两个都没有的话直接藏起来。
-ICON_ALIASES = {
-    "edit-symbolic": ("document-edit-symbolic",),
-    "document-edit-symbolic": ("edit-symbolic",),
-}
-
-
-def _label(mapping: dict[str, str], key: str | None) -> str:
-    if not key:
-        return "—"
-    return mapping.get(key, key)
+TONE_CLASSES = ("success", "accent", "warning", "error", "dim-label")
+MAX_EVENTS = 50
 
 
 class MainWindow(Adw.ApplicationWindow):
     def __init__(
         self,
-        page: str = "connection",
-        width: int = 900,
-        height: int = 780,
+        *,
+        application: Any = None,
+        transport: Callable[[dict], dict] | None = None,
+        demo: bool = False,
+        demo_state: str = "connected",
+        width: int = 480,
+        height: int = 640,
+        ui_prefs: dict | None = None,
+        poll: bool | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(
-            title="SNNU 校园网助手",
+            application=application,
+            title=S.App.name,
             default_width=width,
             default_height=height,
             **kwargs,
         )
-        self.set_size_request(560, 520)
+        self.set_size_request(360, 480)
 
         self._worker = Worker()
+        self._demo = bool(demo)
+        self._demo_state = demo_state
+        if demo:
+            self._demo_agent: DemoAgent | None = DemoAgent(demo_state)
+            self._transport: Callable[[dict], dict] | None = self._demo_agent.dispatch
+        else:
+            self._demo_agent = None
+            self._transport = transport
+
         self._settings: dict | None = None
         self._settings_version = ""
+        self._status: dict | None = None
+        self._had_first_status = False
+        self._presentation = describe_status(None, None)
         self._network_version: int | None = None
-        self._rule_index: int | None = None
-        self._captcha_texture = None
-        self._captcha_asked = False
-        self._device_rows: list[Gtk.Widget] = []
-        self._devices_dirty = True
-        self._rule_rows: list[Gtk.Widget] = []
+        self._syncing = False
         self._timer = 0
         self._banner_is_transport = False
+        self._allow_close = False
+        self._held = False
+        self._settings_window: Any = None
+        self._settings_listeners: list[Callable[[], None]] = []
 
-        self._banner = Adw.Banner()
-        self._banner.set_button_label("关闭")
-        self._banner.connect("button-clicked", lambda *_: self._dismiss_banner())
-        self._toasts = Adw.ToastOverlay()
-        self._stack = Adw.ViewStack()
+        self._devices: list = []
+        self._devices_loaded = False
+        self._devices_loading = False
+        self._devices_error: str | None = None
+        self._devices_dirty = True
+        self._device_rows: list[Gtk.Widget] = []
 
-        self._page_icons: dict[str, str | None] = {}
-        self._page_widgets: dict[str, Gtk.Widget] = {}
+        self._events: list[dict] = []
+        self._event_rows: list[Gtk.Widget] = []
+        self._last_event_kind: str | None = None
+        self._last_event_detail = ""
+
+        self._captcha_texture: Any = None
+        self._captcha_asked = False
+        self._captcha_loading = False
+
+        if ui_prefs is not None:
+            self._ui_prefs = dict(ui_prefs)
+        elif self._demo:
+            self._ui_prefs = dict(prefs.DEFAULT_PREFS)
+        else:
+            self._ui_prefs = prefs.load_prefs()
+        self._ui_prefs.setdefault("notifications", False)
+
         self._build_actions()
-        # 每个页面都带一个图标：Adw.ViewSwitcher 会去取它，不给的话标签前面
-        # 会少一块，四个标签的宽度看着参差不齐。
-        for name, title, widget in (
-            ("connection", "连接", self._build_connection_page()),
-            ("rules", "规则", self._build_rules_page()),
-            ("devices", "设备", self._build_devices_page()),
-            ("settings", "设置", self._build_settings_page()),
-        ):
-            icon = self._pick_icon(PAGE_ICONS.get(name, ()))
-            self._page_icons[name] = icon
-            self._page_widgets[name] = widget
-            if icon is not None and hasattr(self._stack, "add_titled_with_icon"):
-                self._stack.add_titled_with_icon(widget, name, title, icon)
-            else:
-                self._stack.add_titled(widget, name, title)
-            self._fix_missing_icons(widget)
-        self._stack.connect("notify::visible-child", self._on_page_changed)
+        self._build_ui()
+        self._render_status(self._presentation)
+        self._render_devices()
+        self._render_events()
 
-        self._toasts.set_child(self._stack)
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        body.append(self._banner)
-        body.append(self._toasts)
-
-        view = Adw.ToolbarView()
-        self._header = self._build_header()
-        view.add_top_bar(self._header)
-        view.set_content(body)
-        self.set_content(view)
-
-        if page in {"connection", "rules", "devices", "settings"}:
-            self._stack.set_visible_child_name(page)
-
-        # 窗口建的时候图标主题的索引还没铺开，这时候取图标偶尔会取到空，
-        # 之后一直画成「图标缺失」的方框。等窗口真显示出来再让标签取一次。
-        self.connect("map", self._on_map)
-        self.connect("close-request", self._on_close)
-        self._timer = GLib.timeout_add_seconds(POLL_SECONDS, self._poll)
+        self.connect("close-request", self._on_close_request)
+        if poll is None:
+            poll = not self._demo
+        if poll:
+            self._timer = GLib.timeout_add_seconds(POLL_SECONDS, self._poll)
         GLib.idle_add(self._bootstrap)
 
     # ---------------------------------------------------------------- 骨架
 
     def _build_actions(self) -> None:
-        for name, callback in (
-            ("reload", lambda *_: self._reload_settings(announce=True)),
-            ("refresh", lambda *_: self._poll(force=True)),
-            ("quit", lambda *_: self.get_application().quit()),
-            ("about", lambda *_: self._show_about()),
-        ):
+        handlers = (
+            ("settings", lambda *_: self.open_settings("account")),
+            ("about", lambda *_: self.show_about()),
+            ("quit", lambda *_: self.quit_app()),
+            ("refresh", lambda *_: self.refresh_status(announce=True)),
+            ("primary", lambda *_: self.activate_primary()),
+            ("disconnect", lambda *_: self.request_disconnect()),
+            ("switch-outlet", lambda *_: self.open_settings("account")),
+        )
+        for name, callback in handlers:
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
 
         app = self.get_application()
-        if app is not None:
-            app.set_accels_for_action("win.reload", ["<Control>r"])
+        if app is not None and hasattr(app, "set_accels_for_action"):
+            app.set_accels_for_action("win.settings", ["<Control>comma"])
             app.set_accels_for_action("win.quit", ["<Control>q"])
+            app.set_accels_for_action("win.primary", ["<Control>r"])
 
-    def _build_header(self) -> Gtk.Widget:
-        header = Adw.HeaderBar()
-        header.set_title_widget(
-            Adw.ViewSwitcher(stack=self._stack, policy=Adw.ViewSwitcherPolicy.WIDE)
+    def _build_ui(self) -> None:
+        self._banner = Adw.Banner()
+        self._banner.set_button_label(S.Common.close)
+        self._banner.connect("button-clicked", lambda *_: self._dismiss_banner())
+
+        self._toast_overlay = Adw.ToastOverlay()
+        self._toasts = self._toast_overlay
+
+        column = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=18,
+            margin_top=18,
+            margin_bottom=24,
+            margin_start=18,
+            margin_end=18,
         )
+        column.append(self._build_status_header())
+        column.append(self._build_info_group())
+        column.append(self._build_primary_row())
+        column.append(self._build_captcha_box())
+        column.append(self._build_quick_group())
+        column.append(self._build_devices_expander())
+        column.append(self._build_events_expander())
 
+        clamp = Adw.Clamp(maximum_size=600, tightening_threshold=400)
+        clamp.set_child(column)
+
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_vexpand(True)
+        scrolled.set_child(clamp)
+        self._toast_overlay.set_child(scrolled)
+        self._toast_overlay.set_vexpand(True)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        body.append(self._banner)
+        body.append(self._toast_overlay)
+
+        self._header = Adw.HeaderBar()
+        self._header.set_title_widget(Adw.WindowTitle(title=S.App.name))
         menu = Gio.Menu()
-        menu.append("重新加载设置", "win.reload")
-        menu.append("关于", "win.about")
-        menu.append("退出", "win.quit")
-        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="菜单"))
+        menu.append(S.Main.menu_settings, "win.settings")
+        menu.append(S.Main.menu_about, "win.about")
+        menu.append(S.Main.menu_quit, "win.quit")
+        self._menu_button = Gtk.MenuButton(
+            icon_name="open-menu-symbolic",
+            menu_model=menu,
+            tooltip_text=S.Main.menu_title,
+        )
+        icons.set_accessible_label(self._menu_button, S.Main.menu_title)
+        self._header.pack_end(self._menu_button)
 
-        refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="刷新状态")
-        refresh.add_css_class("flat")
-        refresh.connect("clicked", lambda *_: self._poll(force=True))
-        header.pack_end(refresh)
-        return header
+        view = Adw.ToolbarView()
+        view.add_top_bar(self._header)
+        view.set_content(body)
+        self.set_content(view)
+        if hasattr(self, "set_default_widget"):
+            self.set_default_widget(self._primary_button)
 
-    def _theme(self):
-        """当前显示器的图标主题；拿不到就返回 None，调用方按「都没图标」处理。"""
-        try:
-            display = self.get_display()
-            if display is None:
-                return None
-            return Gtk.IconTheme.get_for_display(display)
-        except Exception:
-            return None
+    def _build_status_header(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        self._status_icon = Gtk.Image()
+        self._status_icon.set_pixel_size(44)
+        self._status_icon.set_valign(Gtk.Align.CENTER)
+        box.append(self._status_icon)
 
-    def _pick_icon(self, names: tuple[str, ...]) -> str | None:
-        theme = self._theme()
-        if theme is None:
-            return names[0] if names else None
-        for name in names:
-            try:
-                if theme.has_icon(name):
-                    return name
-            except Exception:
-                return None
-        return None
+        texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        texts.set_hexpand(True)
+        self._title_label = Gtk.Label()
+        self._title_label.set_xalign(0.0)
+        self._title_label.set_halign(Gtk.Align.START)
+        self._title_label.set_wrap(True)
+        self._title_label.add_css_class("title-1")
+        self._detail_label = Gtk.Label()
+        self._detail_label.set_xalign(0.0)
+        self._detail_label.set_halign(Gtk.Align.START)
+        self._detail_label.set_wrap(True)
+        self._detail_label.add_css_class("dim-label")
+        texts.append(self._title_label)
+        texts.append(self._detail_label)
+        box.append(texts)
+        self._status_header = box
+        return box
 
-    def _fix_missing_icons(self, widget: Any) -> None:
-        """把控件树里名称在主题里不存在的图标换掉或者藏掉。
-
-        只有行尾那个小铅笔会走到这里，别的图标本来就是挑过存在的。
-        """
-        theme = self._theme()
-        child = widget.get_first_child() if hasattr(widget, "get_first_child") else None
-        while child is not None:
-            if isinstance(child, Gtk.Image):
-                name = child.get_icon_name() if hasattr(child, "get_icon_name") else None
-                if name and theme is not None and not self._has_icon(theme, name):
-                    for other in ICON_ALIASES.get(name, ()):
-                        if self._has_icon(theme, other):
-                            # 只换名字不动可见性：行有没有焦点是 libadwaita 管的，
-                            # 这里插一手的话，正在编辑的行也会冒出一个铅笔。
-                            child.set_from_icon_name(other)
-                            break
-                    else:
-                        child.set_visible(False)
-            else:
-                self._fix_missing_icons(child)
-            child = child.get_next_sibling() if hasattr(child, "get_next_sibling") else None
-
-    @staticmethod
-    def _has_icon(theme: Any, name: str) -> bool:
-        try:
-            return bool(theme.has_icon(name))
-        except Exception:
-            return True
-
-    def icon_report(self) -> str:
-        """哪个标签用了哪个图标——截图时打到日志里，省得靠肉眼猜为什么少了块。"""
-        theme = self._theme()
-        if theme is None:
-            return "图标主题读不到"
-        parts = [f"{name}={self._pick_icon(icons) or '文字'}" for name, icons in PAGE_ICONS.items()]
-        parts += [
-            f"{name}={int(self._has_icon(theme, name))}"
-            for name in ("edit-symbolic", "document-edit-symbolic")
+    def _build_info_group(self) -> Gtk.Widget:
+        self._info_group = Adw.PreferencesGroup()
+        self._row_account = Adw.ActionRow(title=S.Main.current_account)
+        self._row_outlet = Adw.ActionRow(title=S.Main.current_outlet)
+        self._row_ip = Adw.ActionRow(title=S.Main.ip_address)
+        self._row_duration = Adw.ActionRow(title=S.Main.connected_duration)
+        self._info_rows = [
+            self._row_account,
+            self._row_outlet,
+            self._row_ip,
+            self._row_duration,
         ]
-        return " ".join(parts)
+        for row in self._info_rows:
+            row.set_visible(False)
+            self._info_group.add(row)
+        self._info_group.set_visible(False)
+        return self._info_group
 
-    def dump_tree(
-        self,
-        root: Any = None,
-        max_depth: int = 24,
-        max_lines: int = 6000,
-    ) -> list[str]:
-        """把控件树按缩进打出来，排查「明明设了图标却是个方框」这类问题用。"""
-        lines: list[str] = []
+    def _build_primary_row(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self._primary_button = Gtk.Button(label=S.Status.action_connect)
+        self._primary_button.add_css_class("suggested-action")
+        self._primary_button.set_hexpand(True)
+        self._primary_button.set_size_request(-1, 44)
+        self._primary_button.connect("clicked", lambda *_: self.activate_primary())
+        box.append(self._primary_button)
 
-        def walk(widget: Any, depth: int) -> None:
-            if depth > max_depth or len(lines) >= max_lines:
-                return
-            info = type(widget).__name__
-            if isinstance(widget, Gtk.Image):
-                icon_name = widget.get_icon_name() if hasattr(widget, "get_icon_name") else None
-                storage = widget.get_storage_type() if hasattr(widget, "get_storage_type") else "?"
-                paintable = widget.get_paintable() is not None if hasattr(widget, "get_paintable") else "?"
-                info += f"[icon={icon_name} storage={storage} paintable={paintable}]"
-            else:
-                title = widget.get_title() if hasattr(widget, "get_title") else None
-                if isinstance(title, str) and title:
-                    info += f"[{title}]"
-            info += "" if widget.get_visible() else "(隐藏)"
-            lines.append("  " * depth + info)
-            child = widget.get_first_child() if hasattr(widget, "get_first_child") else None
-            while child is not None:
-                walk(child, depth + 1)
-                child = child.get_next_sibling() if hasattr(child, "get_next_sibling") else None
+        more = Gio.Menu()
+        more.append(S.Main.refresh_status, "win.refresh")
+        more.append(S.Main.switch_outlet, "win.switch-outlet")
+        more.append(S.Main.disconnect, "win.disconnect")
+        self._more_button = Gtk.MenuButton(
+            icon_name="open-menu-symbolic",
+            menu_model=more,
+            tooltip_text=S.Main.more_actions,
+        )
+        self._more_button.add_css_class("flat")
+        self._more_button.set_valign(Gtk.Align.CENTER)
+        icons.set_accessible_label(self._more_button, S.Main.more_actions)
+        box.append(self._more_button)
+        return box
 
-        walk(self if root is None else root, 0)
-        return lines
+    def _build_captcha_box(self) -> Gtk.Widget:
+        box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=8,
+            margin_top=12,
+            margin_bottom=12,
+            margin_start=12,
+            margin_end=12,
+        )
+        box.add_css_class("card")
 
-    def _build_connection_page(self) -> Gtk.Widget:
-        page = Adw.PreferencesPage()
+        title = Gtk.Label()
+        title.set_label(S.Captcha.title)
+        title.set_xalign(0.0)
+        title.set_halign(Gtk.Align.START)
+        title.add_css_class("heading")
+        box.append(title)
 
-        group = Adw.PreferencesGroup(title="当前状态")
-        self._dot = Gtk.Image(icon_name="media-record-symbolic")
-        self._dot.set_valign(Gtk.Align.CENTER)
-
-        self._row_state = Adw.ActionRow(title="正在连接后台…", subtitle="—")
-        self._row_state.add_prefix(self._dot)
-        group.add(self._row_state)
-
-        self._row_network = Adw.ActionRow(title="接入方式", subtitle="—")
-        group.add(self._row_network)
-        self._row_rule = Adw.ActionRow(title="生效规则", subtitle="—")
-        group.add(self._row_rule)
-        self._row_credential = Adw.ActionRow(title="凭据", subtitle="—")
-        group.add(self._row_credential)
-        page.add(group)
-
-        actions = Adw.PreferencesGroup(title="操作")
-        self._login_button = Gtk.Button(label="登录")
-        self._login_button.add_css_class("suggested-action")
-        self._login_button.set_valign(Gtk.Align.CENTER)
-        self._login_button.connect("clicked", lambda *_: self._login())
-        row = Adw.ActionRow(title="立即登录", subtitle="用「设置」里的账号与出口重新认证一次")
-        row.add_suffix(self._login_button)
-        actions.add(row)
-
-        disconnect = Gtk.Button(label="断开")
-        disconnect.set_valign(Gtk.Align.CENTER)
-        disconnect.connect("clicked", lambda *_: self._command("disconnect", "已断开本机"))
-        row = Adw.ActionRow(title="断开本机", subtitle="断开后是否重连取决于「断线自动重连」")
-        row.add_suffix(disconnect)
-        actions.add(row)
-
-        probe = Gtk.Button(label="检测")
-        probe.set_valign(Gtk.Align.CENTER)
-        probe.connect("clicked", lambda *_: self._command("probe", "探测完成"))
-        row = Adw.ActionRow(title="探测一次", subtitle="立刻测试校内与校外探测地址是否可达")
-        row.add_suffix(probe)
-        actions.add(row)
-
-        unlock = Gtk.Button(label="重试")
-        unlock.set_valign(Gtk.Align.CENTER)
-        unlock.connect("clicked", lambda *_: self._command("unlock", "已重新读取密钥环"))
-        row = Adw.ActionRow(title="重新读取密钥环", subtitle="密钥环解锁后用它把保存的密码读进来")
-        row.add_suffix(unlock)
-        actions.add(row)
-        page.add(actions)
-
-        self._captcha_group = Adw.PreferencesGroup(title="验证码")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._captcha_picture = Gtk.Picture()
-        self._captcha_picture.set_size_request(132, 44)
+        self._captcha_picture.set_size_request(120, 40)
         self._captcha_picture.set_content_fit(Gtk.ContentFit.CONTAIN)
+        row.append(self._captcha_picture)
 
-        row = Adw.ActionRow(title="图形验证码")
-        row.add_prefix(self._captcha_picture)
-        self._captcha_entry = Gtk.Entry(placeholder_text="输入验证码", width_chars=10)
-        self._captcha_entry.set_valign(Gtk.Align.CENTER)
-        self._captcha_entry.connect("activate", lambda *_: self._submit_captcha())
-        row.add_suffix(self._captcha_entry)
-        submit = Gtk.Button(label="提交")
+        self._captcha_entry = Gtk.Entry(
+            placeholder_text=S.Captcha.placeholder,
+            max_length=8,
+            width_chars=10,
+        )
+        self._captcha_entry.set_hexpand(True)
+        self._captcha_entry.connect("activate", lambda *_: self.submit_captcha())
+        row.append(self._captcha_entry)
+
+        submit = Gtk.Button(label=S.Captcha.submit)
         submit.add_css_class("suggested-action")
         submit.set_valign(Gtk.Align.CENTER)
-        submit.connect("clicked", lambda *_: self._submit_captcha())
-        row.add_suffix(submit)
-        self._captcha_group.add(row)
+        submit.connect("clicked", lambda *_: self.submit_captcha())
+        row.append(submit)
+        box.append(row)
 
-        refresh = Gtk.Button(label="换一张")
+        hint_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        hint = Gtk.Label()
+        hint.set_label(S.Captcha.hint)
+        hint.set_xalign(0.0)
+        hint.set_halign(Gtk.Align.START)
+        hint.set_hexpand(True)
+        hint.add_css_class("dim-label")
+        hint_row.append(hint)
+        refresh = Gtk.Button(label=S.Captcha.refresh)
+        refresh.add_css_class("flat")
         refresh.set_valign(Gtk.Align.CENTER)
         refresh.connect("clicked", lambda *_: self._load_captcha(refresh=True))
-        row = Adw.ActionRow(title="看不清？", subtitle="换一张会把旧图作废，需要重新输入")
-        row.add_suffix(refresh)
-        self._captcha_group.add(row)
-        self._captcha_group.set_visible(False)
-        page.add(self._captcha_group)
-        return page
+        hint_row.append(refresh)
+        box.append(hint_row)
 
-    def _build_rules_page(self) -> Gtk.Widget:
-        page = Adw.PreferencesPage()
+        box.set_visible(False)
+        self._captcha_group = box
+        return box
 
-        group = Adw.PreferencesGroup(title="连接规则")
-        hint = Adw.ActionRow(
-            title="按接入方式选账号",
-            subtitle="命中规则就用规则里的账号与出口；都没命中时走「设置」里的默认账号。",
+    def _build_quick_group(self) -> Gtk.Widget:
+        group = Adw.PreferencesGroup(title=S.Main.quick_settings)
+
+        self._row_q_account = Adw.ActionRow(
+            title=S.Main.account, subtitle=S.Main.no_account
         )
-        group.add(hint)
-        self._rule_group = group
-        new = Gtk.Button(label="新建")
-        new.set_valign(Gtk.Align.CENTER)
-        new.connect("clicked", lambda *_: self._new_rule())
-        group.set_header_suffix(new)
-        page.add(group)
-
-        edit = Adw.PreferencesGroup(title="编辑规则")
-        self._rule_type = Adw.ComboRow(
-            title="匹配方式",
-            model=Gtk.StringList.new([MATCH_LABELS[name] for name in MATCH_TYPES]),
-        )
-        self._rule_type.connect("notify::selected", lambda *_: self._sync_rule_form())
-        edit.add(self._rule_type)
-
-        self._rule_ssid = Adw.EntryRow(title="Wi-Fi 名称")
-        edit.add(self._rule_ssid)
-        self._rule_account = Adw.EntryRow(title="账号")
-        edit.add(self._rule_account)
-
-        self._rule_operator = Adw.ComboRow(
-            title="运营商出口",
-            model=Gtk.StringList.new([OPERATOR_LABELS[name] for name in OPERATORS]),
-        )
-        edit.add(self._rule_operator)
-
-        self._rule_password = Adw.PasswordEntryRow(title="密码（留空表示不改）")
-        edit.add(self._rule_password)
-
-        self._rule_enabled = Adw.SwitchRow(title="启用这条规则", active=True)
-        edit.add(self._rule_enabled)
-
-        save = Gtk.Button(label="保存")
-        save.add_css_class("suggested-action")
-        save.set_valign(Gtk.Align.CENTER)
-        save.connect("clicked", lambda *_: self._save_rule())
-        delete = Gtk.Button(label="删除")
-        delete.add_css_class("destructive-action")
-        delete.set_valign(Gtk.Align.CENTER)
-        delete.connect("clicked", lambda *_: self._delete_rule())
-        row = Adw.ActionRow(title="保存这条规则", subtitle="规则密码会按「保存到系统密钥环」的开关处理")
-        row.add_suffix(save)
-        row.add_suffix(delete)
-        edit.add(row)
-        page.add(edit)
-
-        self._sync_rule_form()
-        return page
-
-    def _build_devices_page(self) -> Gtk.Widget:
-        page = Adw.PreferencesPage()
-
-        self._device_group = Adw.PreferencesGroup(title="在线设备")
-        refresh = Gtk.Button(label="刷新")
-        refresh.set_valign(Gtk.Align.CENTER)
-        refresh.connect("clicked", lambda *_: self._refresh_devices())
-        self._device_group.set_header_suffix(refresh)
-        page.add(self._device_group)
-        self._clear_devices()
-
-        guard = Adw.PreferencesGroup(title="设备数守卫")
-        self._row_guard = Adw.ActionRow(title="状态", subtitle="未启用")
-        guard.add(self._row_guard)
-        self._row_guard_count = Adw.ActionRow(title="在线设备数", subtitle="—")
-        guard.add(self._row_guard_count)
-
-        reconnect = Gtk.Button(label="重新认证")
-        reconnect.set_valign(Gtk.Align.CENTER)
-        reconnect.connect("clicked", lambda *_: self._command("guard-reconnect", "已重新认证"))
-        row = Adw.ActionRow(title="立即按守卫处置", subtitle="设备数超阈值时主动踢掉多余在线设备")
-        row.add_suffix(reconnect)
-        guard.add(row)
-
-        disconnect = Gtk.Button(label="断开本机")
-        disconnect.set_valign(Gtk.Align.CENTER)
-        disconnect.connect("clicked", lambda *_: self._command("disconnect", "已断开本机"))
-        row = Adw.ActionRow(title="断开本机", subtitle="把当前这台机器从在线列表里摘掉")
-        row.add_suffix(disconnect)
-        guard.add(row)
-        page.add(guard)
-        return page
-
-    def _build_settings_page(self) -> Gtk.Widget:
-        page = Adw.PreferencesPage()
-
-        account = Adw.PreferencesGroup(title="默认账号")
-        self._entry_account = Adw.EntryRow(title="学号")
-        account.add(self._entry_account)
+        edit = Gtk.Button(label=S.Main.edit)
+        edit.add_css_class("flat")
+        edit.set_valign(Gtk.Align.CENTER)
+        edit.connect("clicked", lambda *_: self.open_settings("account"))
+        self._row_q_account.add_suffix(edit)
+        self._row_q_account.set_activatable(True)
+        self._row_q_account.connect("activated", lambda *_: self.open_settings("account"))
+        group.add(self._row_q_account)
 
         self._combo_operator = Adw.ComboRow(
-            title="运营商出口",
-            model=Gtk.StringList.new([OPERATOR_LABELS[name] for name in OPERATORS]),
+            title=S.Main.operator_label,
+            model=Gtk.StringList.new(
+                [S.Options.operator_name(name) for name in S.Options.operators]
+            ),
         )
-        account.add(self._combo_operator)
+        self._combo_operator.connect("notify::selected", self._on_operator_changed)
+        group.add(self._combo_operator)
 
-        self._entry_password = Adw.PasswordEntryRow(title="密码（留空表示不改）")
-        account.add(self._entry_password)
+        self._switch_autostart = Adw.SwitchRow(title=S.Main.auto_start)
+        self._switch_autostart.connect("notify::active", self._on_autostart_changed)
+        group.add(self._switch_autostart)
 
-        self._switch_save_secret = Adw.SwitchRow(
-            title="保存到系统密钥环",
-            subtitle="关掉时密码只留在后台进程内存里，重启后要重新输入",
+        self._switch_reconnect = Adw.SwitchRow(title=S.Main.auto_reconnect)
+        self._switch_reconnect.connect("notify::active", self._on_reconnect_changed)
+        group.add(self._switch_reconnect)
+        return group
+
+    def _build_devices_expander(self) -> Gtk.Widget:
+        self._devices_expander = Adw.ExpanderRow(
+            title=S.Devices.title, subtitle=S.Devices.summary_idle
         )
-        account.add(self._switch_save_secret)
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text=S.Devices.refresh)
+        refresh.add_css_class("flat")
+        refresh.set_valign(Gtk.Align.CENTER)
+        icons.set_accessible_label(refresh, S.Devices.refresh)
+        refresh.connect("clicked", lambda *_: self._on_refresh_devices())
+        self._add_expander_action(self._devices_expander, refresh)
+        self._devices_expander.connect("notify::expanded", self._on_devices_expanded)
+        self._devices_expander.set_expanded(False)
+        return self._devices_expander
 
-        save = Gtk.Button(label="保存")
-        save.add_css_class("suggested-action")
-        save.set_valign(Gtk.Align.CENTER)
-        save.connect("clicked", lambda *_: self._save_account())
-        row = Adw.ActionRow(title="保存账号设置")
-        row.add_suffix(save)
-        account.add(row)
-        page.add(account)
-
-        automation = Adw.PreferencesGroup(title="自动化")
-        self._switch_autostart = Adw.SwitchRow(
-            title="用户登录后自动启动", subtitle="会调用 systemctl --user enable / disable"
+    def _build_events_expander(self) -> Gtk.Widget:
+        self._events_expander = Adw.ExpanderRow(
+            title=S.Events.title, subtitle=S.Events.count(0)
         )
-        automation.add(self._switch_autostart)
-        self._switch_reconnect = Adw.SwitchRow(title="断线自动重连")
-        automation.add(self._switch_reconnect)
-        self._spin_interval = Adw.SpinRow.new_with_range(4, 120, 1)
-        self._spin_interval.set_title("巡检间隔（秒）")
-        automation.add(self._spin_interval)
+        copy = Gtk.Button(label=S.Events.copy)
+        copy.add_css_class("flat")
+        copy.set_valign(Gtk.Align.CENTER)
+        copy.connect("clicked", lambda *_: self._copy_events())
+        clear = Gtk.Button(label=S.Events.clear)
+        clear.add_css_class("flat")
+        clear.set_valign(Gtk.Align.CENTER)
+        clear.connect("clicked", lambda *_: self._clear_events())
+        self._add_expander_action(self._events_expander, copy)
+        self._add_expander_action(self._events_expander, clear)
+        self._events_expander.set_expanded(False)
+        return self._events_expander
 
-        save = Gtk.Button(label="保存")
-        save.add_css_class("suggested-action")
-        save.set_valign(Gtk.Align.CENTER)
-        save.connect("clicked", lambda *_: self._save_automation())
-        row = Adw.ActionRow(title="保存自动化设置")
-        row.add_suffix(save)
-        automation.add(row)
-        page.add(automation)
+    @staticmethod
+    def _add_expander_action(expander: Any, widget: Gtk.Widget) -> None:
+        try:
+            expander.add_action(widget)
+            return
+        except (AttributeError, TypeError):
+            pass
+        try:
+            expander.add_suffix(widget)
+        except (AttributeError, TypeError):
+            pass
 
-        guard = Adw.PreferencesGroup(title="设备数守卫")
-        self._switch_guard = Adw.SwitchRow(
-            title="启用设备数守卫", subtitle="在线设备超过阈值时自动处置"
+    # ------------------------------------------------------------ 关闭/后台
+
+    def _on_close_request(self, *_args: Any) -> bool:
+        if self._allow_close:
+            self._cleanup()
+            return False
+        minimize = bool((self._settings or {}).get("minimizeToTray", True))
+        if not minimize:
+            self._allow_close = True
+            self._cleanup()
+            return False
+        self.enter_background()
+        return True
+
+    def enter_background(self) -> None:
+        try:
+            self.set_visible(False)
+        except Exception:
+            pass
+        try:
+            self.hide()
+        except Exception:
+            pass
+        app = self.get_application()
+        if app is not None:
+            hold = getattr(app, "hold_in_background", None)
+            if hold is not None:
+                hold()
+            elif hasattr(app, "hold"):
+                app.hold()
+        self._held = True
+        notify.send_notification(
+            app, S.Notifications.background_title, S.Notifications.background_body
         )
-        guard.add(self._switch_guard)
 
-        self._spin_threshold = Adw.SpinRow.new_with_range(1, 50, 1)
-        self._spin_threshold.set_title("在线设备数阈值")
-        guard.add(self._spin_threshold)
+    def show_main(self) -> None:
+        if self._held:
+            app = self.get_application()
+            release = getattr(app, "release_background", None)
+            if release is not None:
+                release()
+            self._held = False
+        self.present()
 
-        self._entry_target = Adw.EntryRow(title="校内探测地址")
-        guard.add(self._entry_target)
-        self._entry_external = Adw.EntryRow(title="校外探测地址")
-        guard.add(self._entry_external)
+    def quit_app(self) -> None:
+        self._allow_close = True
+        if self._settings_window is not None:
+            try:
+                self._settings_window.close()
+            except Exception:
+                pass
+            self._settings_window = None
+        self._cleanup()
+        app = self.get_application()
+        if app is not None:
+            quit_app = getattr(app, "quit_app", None)
+            if quit_app is not None:
+                quit_app()
+            else:
+                app.quit()
+        else:
+            try:
+                self.close()
+            except Exception:
+                pass
 
-        self._spin_timeout = Adw.SpinRow.new_with_range(1, 30, 1)
-        self._spin_timeout.set_title("探测超时（秒）")
-        guard.add(self._spin_timeout)
-
-        save = Gtk.Button(label="保存")
-        save.add_css_class("suggested-action")
-        save.set_valign(Gtk.Align.CENTER)
-        save.connect("clicked", lambda *_: self._save_guard())
-        row = Adw.ActionRow(title="保存守卫设置")
-        row.add_suffix(save)
-        guard.add(row)
-        page.add(guard)
-        return page
-
-    # ------------------------------------------------------------ 后台交互
-
-    def _on_close(self, *_args: Any) -> bool:
+    def _cleanup(self) -> None:
         if self._timer:
-            GLib.source_remove(self._timer)
+            try:
+                GLib.source_remove(self._timer)
+            except Exception:
+                pass
             self._timer = 0
-        return False
 
-    def _bootstrap(self) -> bool:
-        self._reload_settings(announce=False)
-        return False
+    # ------------------------------------------------------------ 通信
+
+    def _send_sync(self, request: dict) -> dict:
+        if self._transport is not None:
+            return self._transport(request)
+        from . import client
+
+        return client.send(request)
 
     def _task_settings(self) -> dict:
         try:
-            return client.send({"command": "settings"})
-        except client.AgentUnavailable:
-            _start_service()
-            return client.send({"command": "settings"})
+            return self._send_sync({"command": "settings"})
+        except Exception as exc:
+            from . import client
+
+            if isinstance(exc, client.AgentUnavailable) and not self._demo:
+                _start_service()
+                return self._send_sync({"command": "settings"})
+            raise
+
+    def _bootstrap(self) -> bool:
+        if self._settings is None:
+            self._reload_settings(announce=False)
+        return False
+
+    def reload_settings(self, *, announce: bool = False) -> None:
+        self._reload_settings(announce=announce)
 
     def _reload_settings(self, *, announce: bool = False) -> None:
-        self._worker.submit(self._task_settings, lambda reply: self._on_settings(reply, announce), self._on_error)
+        self._worker.submit(
+            self._task_settings,
+            lambda reply: self._on_settings(reply, announce),
+            self._on_error,
+        )
 
     def _on_settings(self, reply: dict, announce: bool = False) -> None:
         settings = reply.get("settings")
         if not isinstance(settings, dict):
-            self._on_error(client.AgentError(reply.get("message") or "后台没有返回设置。"))
+            from . import client
+
+            self._on_error(client.AgentError(reply.get("message") or S.Errors.no_settings))
             return
         self._settings = settings
         self._settings_version = reply.get("settingsVersion") or ""
-        self._fill_settings(settings)
-        self._apply_status(reply.get("status"))
+        self._adopt_settings(settings, notify=True)
+        if isinstance(reply.get("status"), dict):
+            self._apply_status(reply.get("status"))
+        elif not self._had_first_status:
+            self.refresh_status(announce=False)
         if self._banner_is_transport:
             self._dismiss_banner()
         if announce:
-            self._toast("设置已重新加载")
+            self._toast(S.Main.settings_reloaded)
 
-    def _fill_settings(self, settings: dict) -> None:
-        self._entry_account.set_text(settings.get("account") or "")
-        operator = settings.get("operator") or "Campus"
-        self._combo_operator.set_selected(list(OPERATORS).index(operator) if operator in OPERATORS else 0)
-        self._switch_autostart.set_active(bool(settings.get("autoStart")))
-        self._switch_reconnect.set_active(bool(settings.get("autoReconnect")))
-        self._spin_interval.set_value(_int(settings.get("checkIntervalSeconds"), 8))
-        self._switch_guard.set_active(bool(settings.get("deviceGuardEnabled")))
-        self._spin_threshold.set_value(_int(settings.get("deviceGuardThreshold"), 2))
-        self._entry_target.set_text(settings.get("deviceGuardProbeTarget") or "")
-        self._entry_external.set_text(settings.get("deviceGuardExternalProbeTarget") or "")
-        self._spin_timeout.set_value(_int(settings.get("deviceGuardProbeTimeoutSeconds"), 3))
-        self._render_rules(settings.get("connectionRules") or [])
-
-    def _on_map(self, *_args: Any) -> None:
-        GLib.timeout_add(400, self._polish_icons)
-        GLib.timeout_add(1200, self._polish_icons)
-        return False
-
-    def _polish_icons(self) -> bool:
-        """重新取一遍图标。
-
-        图标名先清空再写回去，AdwViewSwitcherButton 才会重新查一次主题；
-        行尾那个小铅笔也要等行真画出来才有，所以顺手再扫一遍控件树。
-        """
-        for name, icon in self._page_icons.items():
-            widget = self._page_widgets.get(name)
-            if not icon or widget is None or not hasattr(self._stack, "get_page"):
-                continue
-            page = self._stack.get_page(widget)
-            if page is None:
-                continue
-            page.set_icon_name("")
-            page.set_icon_name(icon)
-        child = self._stack.get_visible_child() if hasattr(self._stack, "get_visible_child") else None
-        if child is not None:
-            self._fix_missing_icons(child)
-        return False
-
-    def _on_page_changed(self, *_args: Any) -> None:
-        # 行尾那个小铅笔有可能要等行第一次显示才建出来，进页面时再扫一遍。
-        child = self._stack.get_visible_child() if hasattr(self._stack, "get_visible_child") else None
-        if child is not None:
-            self._fix_missing_icons(child)
-        # 设备列表只有点进这一页才去取，第一次进来顺便自动取一次，
-        # 免得看到一个空分组还得自己点刷新。
-        if self._stack.get_visible_child_name() != "devices":
+    def _adopt_settings(self, settings: dict, *, notify: bool = True) -> None:
+        if not isinstance(settings, dict):
             return
-        if self._devices_dirty and not self._worker.active:
-            self._refresh_devices()
+        self._syncing = True
+        try:
+            account = str(settings.get("account") or "").strip()
+            self._row_q_account.set_subtitle(account or S.Main.no_account)
+            operator = settings.get("operator") or "Campus"
+            index = (
+                S.Options.operators.index(operator)
+                if operator in S.Options.operators
+                else 0
+            )
+            self._combo_operator.set_selected(index)
+            self._switch_autostart.set_active(bool(settings.get("autoStart")))
+            self._switch_reconnect.set_active(bool(settings.get("autoReconnect")))
+        finally:
+            self._syncing = False
+        if isinstance(self._status, dict):
+            self._presentation = describe_status(self._status, settings)
+            self._render_status(self._presentation)
+        self._update_info_rows(self._status)
+        if notify:
+            self._notify_settings_listeners()
 
-    def _poll(self, *, force: bool = False) -> bool:
-        if not force and self._worker.active:
-            return True
-        self._worker.submit(lambda: client.send({"command": "status"}), self._on_poll, self._on_error)
+    def _notify_settings_listeners(self) -> None:
+        for listener in list(self._settings_listeners):
+            try:
+                listener()
+            except Exception:
+                pass
+
+    def _poll(self) -> bool:
+        if self._worker.active == 0:
+            self.refresh_status(announce=False)
         return True
+
+    def refresh_status(self, *, announce: bool = False) -> None:
+        self._worker.submit(
+            lambda: self._send_sync({"command": "status"}),
+            lambda reply: self._on_status_reply(reply, announce),
+            self._on_error,
+        )
+
+    def _on_status_reply(self, reply: dict, announce: bool = False) -> None:
+        if self._banner_is_transport:
+            self._dismiss_banner()
+        self._apply_status(reply.get("status"))
+        if self._settings is None:
+            self._reload_settings()
+        if announce:
+            self._toast(S.Status.rechecked)
+
+    def _on_error(self, exc: BaseException) -> None:
+        message = str(exc) or type(exc).__name__
+        self._show_banner(message, transport=True)
 
     def _show_banner(self, message: str, *, transport: bool = False) -> None:
         self._banner_is_transport = transport
@@ -651,148 +615,273 @@ class MainWindow(Adw.ApplicationWindow):
         self._banner_is_transport = False
         self._banner.set_revealed(False)
 
-    def _on_poll(self, reply: dict) -> None:
-        if self._banner_is_transport:
-            self._dismiss_banner()
-        self._apply_status(reply.get("status"))
-        if self._settings is None:
-            self._reload_settings()
-
-    def _on_error(self, exc: BaseException) -> None:
-        message = str(exc) or type(exc).__name__
-        self._show_banner(message, transport=True)
-
     def _toast(self, message: str) -> None:
         if message:
-            self._toasts.add_toast(Adw.Toast(title=message, timeout=4))
-
-    def _command(self, command: str, done: str) -> None:
-        def task() -> dict:
-            return client.send({"command": command})
-
-        def finished(reply: dict) -> None:
-            self._apply_status(reply.get("status"))
-            if reply.get("success"):
-                self._dismiss_banner()
-                self._toast(reply.get("message") or done)
-            else:
-                self._show_banner(reply.get("message") or "操作失败")
-
-        self._worker.submit(task, finished, self._on_error)
-
-    def _post_settings(
-        self,
-        mutate: Callable[[dict], None],
-        done: str,
-        extra: Callable[[dict], dict] | None = None,
-        after: Callable[[], None] | None = None,
-    ) -> None:
-        """改一份设置副本发过去；extra 用来在保存成功后再补一条命令（比如存密码）。"""
-
-        if self._settings is None:
-            self._toast("还没连上后台，先等状态刷新出来")
-            return
-
-        settings = copy.deepcopy(self._settings)
-        mutate(settings)
-        version = self._settings_version
-
-        def task() -> tuple[bool, dict]:
-            reply = client.send(
-                {"command": "save-settings", "settings": settings, "settingsVersion": version}
-            )
-            settings_saved = bool(reply.get("success"))
-            if settings_saved and extra is not None:
-                follow = extra(settings)
-                if follow:
-                    reply = client.send(follow)
-            return settings_saved, reply
-
-        def finished(outcome: tuple[bool, dict]) -> None:
-            settings_saved, reply = outcome
-            if not reply.get("success"):
-                message = reply.get("message") or "保存失败"
-                self._show_banner(message)
-                if settings_saved or "重新加载" in message:
-                    self._reload_settings()
-                return
-            self._dismiss_banner()
-            if after is not None:
-                after()
-            self._toast(reply.get("message") or done)
-            self._reload_settings()
-
-        self._worker.submit(task, finished, self._on_error)
+            self._toast_overlay.add_toast(Adw.Toast(title=message, timeout=4))
 
     # ------------------------------------------------------------ 状态渲染
 
     def _apply_status(self, status: dict | None) -> None:
         if not isinstance(status, dict):
             return
+        first = not self._had_first_status
+        self._had_first_status = True
+        self._status = status
+        self._presentation = describe_status(status, self._settings)
+        self._render_status(self._presentation)
+        self._update_info_rows(status)
 
-        state = status.get("state") or "Idle"
-        self._row_state.set_title(_label(STATE_LABELS, state))
-        self._row_state.set_subtitle(status.get("detail") or "—")
-        for name in ("success", "warning", "error", "dim-label"):
-            self._dot.remove_css_class(name)
-        self._dot.add_css_class(STATE_STYLE.get(state, "dim-label"))
-
-        network = status.get("network") or {}
-        kind = network.get("kind") or "Unknown"
-        parts = [_label(KIND_LABELS, kind)]
-        ssid = network.get("ssid") or ""
-        if ssid:
-            parts.append(ssid)
-        elif kind == "Wireless":
-            parts.append("SSID 未取到")
-        if network.get("interfaceDescription"):
-            parts.append(network["interfaceDescription"])
-        self._row_network.set_subtitle(" · ".join(parts))
-
-        rule = status.get("effectiveRule") or "默认账号"
-        port = status.get("port")
-        self._row_rule.set_subtitle(f"{rule} · 端口 {port}" if port else rule)
-        self._row_credential.set_subtitle(status.get("credentialStatus") or "—")
-
-        guard = status.get("guard") or {}
-        self._row_guard.set_subtitle(guard.get("lastMessage") or "未启用")
-        count = _int(guard.get("deviceCount"), 0)
-        threshold = _int(guard.get("threshold"), 0)
-        self._row_guard_count.set_subtitle(f"{count} 台（阈值 {threshold}）")
-
-        self._login_button.set_sensitive(bool(status.get("canAuthenticate", True)))
+        version = status.get("networkVersion")
+        if version is not None:
+            if self._network_version is None:
+                self._network_version = version
+            elif version != self._network_version:
+                self._network_version = version
+                self._devices_dirty = True
+                self._devices = []
+                self._devices_loaded = False
+                if self._devices_expander.get_expanded():
+                    self._refresh_devices()
+                else:
+                    self._render_devices()
+                self._captcha_asked = False
+                self._set_captcha(None)
 
         awaiting = bool(status.get("awaitingCaptcha"))
         self._captcha_group.set_visible(awaiting)
         if awaiting:
-            # 只在刚进入等待状态时取一次图，否则后台一直不给图就会变成每 3 秒
-            # 一次额外请求，正好是这次要避免的那种事。
-            if self._captcha_texture is None and not self._captcha_asked:
+            if (
+                self._captcha_texture is None
+                and not self._captcha_asked
+                and not self._captcha_loading
+            ):
                 self._captcha_asked = True
-                self._load_captcha()
+                self._load_captcha(refresh=False)
         else:
             self._captcha_asked = False
-            self._set_captcha(None)
+            if self._captcha_texture is not None:
+                self._set_captcha(None)
             self._captcha_entry.set_text("")
 
-        version = status.get("networkVersion")
-        if version is not None and version != self._network_version:
-            changed = self._network_version is not None
-            self._network_version = version
+        kind = self._presentation.kind
+        detail = self._presentation.detail
+        if not first:
+            changed = kind != self._last_event_kind or (
+                kind == KIND_FAILED and detail != self._last_event_detail
+            )
             if changed:
-                self._devices_dirty = True
-                self._clear_devices()
-                self._captcha_asked = False
-                self._set_captcha(None)
+                self._record_event(self._event_text(self._last_event_kind, kind, detail))
+                self._maybe_notify(self._last_event_kind, kind)
+        self._last_event_kind = kind
+        self._last_event_detail = detail
+        self._notify_settings_listeners()
+
+    def _render_status(self, presentation: Any) -> None:
+        self._title_label.set_label(presentation.title)
+        self._detail_label.set_label(presentation.detail)
+        for name in TONE_CLASSES:
+            self._status_icon.remove_css_class(name)
+        self._status_icon.add_css_class(tone_class(presentation.tone))
+        icons.apply_icon(self, self._status_icon, presentation.icon)
+        icons.set_accessible_label(self._status_icon, presentation.title)
+        self._primary_button.set_label(presentation.action_label)
+        self._primary_button.set_sensitive(bool(presentation.enabled))
+        icons.set_accessible_label(
+            self._primary_button,
+            S.Main.primary_button_accessible(presentation.action_label),
+        )
+
+    def _update_info_rows(self, status: dict | None) -> None:
+        current = status if isinstance(status, dict) else {}
+        settings = self._settings or {}
+
+        account = str(settings.get("account") or "").strip() or str(
+            current.get("account") or ""
+        ).strip()
+        outlet = ""
+        if settings.get("operator"):
+            outlet = S.Options.operator_name(settings.get("operator"))
+        elif effective_rule_label(current):
+            outlet = effective_rule_label(current)
+
+        ip = str(current.get("ip") or "").strip()
+        duration = str(
+            current.get("connectedDuration") or current.get("duration") or ""
+        ).strip()
+
+        for row, value in (
+            (self._row_account, account),
+            (self._row_outlet, outlet),
+            (self._row_ip, ip),
+            (self._row_duration, duration),
+        ):
+            if value:
+                row.set_subtitle(value)
+                row.set_visible(True)
+            else:
+                row.set_subtitle("")
+                row.set_visible(False)
+        self._info_group.set_visible(any(row.get_visible() for row in self._info_rows))
+
+    def activate_primary(self) -> None:
+        action = self._presentation.action
+        if action == ACTION_RECHECK:
+            self.refresh_status(announce=True)
+        elif action in (ACTION_CONNECT, ACTION_RELOGIN):
+            self.login()
+
+    def login(self) -> None:
+        if self._settings is None:
+            self._toast(S.Errors.backend_not_ready)
+            return
+        if not str(self._settings.get("account") or "").strip():
+            self._toast(S.Main.invalid_account)
+            return
+        self.run_command({"command": "login"}, self._on_login_done)
+
+    def _on_login_done(self, reply: dict) -> None:
+        status = reply.get("status")
+        self._apply_status(status)
+        if reply.get("success"):
+            self._dismiss_banner()
+            self._toast(reply.get("message") or S.Main.logged_in)
+        elif isinstance(status, dict) and status.get("awaitingCaptcha"):
+            self._dismiss_banner()
+        else:
+            self._show_banner(reply.get("message") or S.Errors.login_failed)
+
+    # ------------------------------------------------------------ 设置保存
+
+    def submit_settings(
+        self,
+        mutate: Callable[[dict], None],
+        done: str,
+        extra: Callable[[dict], Any] | None = None,
+        after: Callable[[], None] | None = None,
+    ) -> bool:
+        if self._settings is None:
+            self._toast(S.Errors.backend_not_ready)
+            return False
+        settings = copy.deepcopy(self._settings)
+        mutate(settings)
+        version = self._settings_version
+
+        def task() -> tuple[bool, dict]:
+            reply = self._send_sync(
+                {"command": "save-settings", "settings": settings, "settingsVersion": version}
+            )
+            saved = bool(reply.get("success"))
+            if saved and extra is not None:
+                follow = extra(settings)
+                if isinstance(follow, list):
+                    for request in follow:
+                        reply = self._send_sync(request)
+                elif follow:
+                    reply = self._send_sync(follow)
+            return saved, reply
+
+        def finished(outcome: tuple[bool, dict]) -> None:
+            saved, reply = outcome
+            if not reply.get("success"):
+                message = reply.get("message") or S.Errors.save_failed
+                self._show_banner(message)
+                if saved or S.Protocol.settings_conflict_marker in message:
+                    self._reload_settings()
+                else:
+                    self._adopt_settings(self._settings or {}, notify=False)
+                return
+            self._dismiss_banner()
+            if isinstance(reply.get("status"), dict):
+                self._apply_status(reply.get("status"))
+            if after is not None:
+                after()
+            self._toast(reply.get("message") or done)
+            self._reload_settings()
+
+        self._worker.submit(task, finished, self._on_error)
+        return True
+
+    def _on_operator_changed(self, *_args: Any) -> None:
+        if self._syncing or self._settings is None:
+            return
+        index = self._combo_operator.get_selected()
+        if index < 0 or index >= len(S.Options.operators):
+            return
+        self.change_operator(S.Options.operators[index])
+
+    def change_operator(self, operator: str) -> None:
+        if self._settings is None:
+            return
+        current = self._settings.get("operator") or "Campus"
+        if operator == current:
+            return
+        name = S.Options.operator_name(operator)
+        online = bool(
+            isinstance(self._status, dict) and self._status.get("state") == "Online"
+        )
+        if online:
+            dialogs.confirm(
+                self,
+                S.Main.switch_operator_title.format(name=name),
+                S.Main.switch_operator_message,
+                S.Main.reconnect_now,
+                S.Main.later,
+                lambda: self._save_operator(operator, reconnect=True),
+                on_cancel=lambda: self._save_operator(operator, reconnect=False),
+            )
+        else:
+            self._save_operator(operator, reconnect=False)
+
+    def _save_operator(self, operator: str, *, reconnect: bool = False) -> None:
+        def mutate(settings: dict) -> None:
+            settings["operator"] = operator
+
+        def extra(_settings: dict) -> Any:
+            if reconnect:
+                return [{"command": "disconnect"}, {"command": "login"}]
+            return None
+
+        self.submit_settings(mutate, S.Main.operator_saved, extra)
+
+    def _on_autostart_changed(self, *_args: Any) -> None:
+        if self._syncing or self._settings is None:
+            return
+        active = bool(self._switch_autostart.get_active())
+        if active == bool(self._settings.get("autoStart")):
+            return
+
+        def mutate(settings: dict) -> None:
+            settings["autoStart"] = active
+
+        self.submit_settings(mutate, S.Main.settings_saved)
+
+    def _on_reconnect_changed(self, *_args: Any) -> None:
+        if self._syncing or self._settings is None:
+            return
+        active = bool(self._switch_reconnect.get_active())
+        if active == bool(self._settings.get("autoReconnect")):
+            return
+
+        def mutate(settings: dict) -> None:
+            settings["autoReconnect"] = active
+
+        self.submit_settings(mutate, S.Main.settings_saved)
+
+    # ------------------------------------------------------------ 验证码
 
     def _load_captcha(self, *, refresh: bool = False) -> None:
+        if self._captcha_loading:
+            return
+        self._captcha_loading = True
         command = "captcha-refresh" if refresh else "captcha"
 
         def task() -> dict:
-            return client.send({"command": command})
+            return self._send_sync({"command": command})
 
         def finished(reply: dict) -> None:
-            self._apply_status(reply.get("status"))
+            self._captcha_loading = False
+            if isinstance(reply.get("status"), dict):
+                self._apply_status(reply.get("status"))
             data = reply.get("captcha")
             if isinstance(data, str) and data:
                 try:
@@ -800,335 +889,417 @@ class MainWindow(Adw.ApplicationWindow):
                 except (ValueError, TypeError):
                     self._set_captcha(None)
             elif not reply.get("success"):
-                self._toast(reply.get("message") or "没有可用的验证码")
+                self._toast(reply.get("message") or S.Errors.captcha_load_failed)
             if refresh:
                 self._captcha_entry.set_text("")
 
-        self._worker.submit(task, finished, self._on_error)
+        def failed(exc: BaseException) -> None:
+            self._captcha_loading = False
+            self._on_error(exc)
+
+        self._worker.submit(task, finished, failed)
 
     def _set_captcha(self, data: bytes | None) -> None:
         if not data:
             self._captcha_texture = None
-            self._captcha_picture.set_paintable(None)
+            try:
+                self._captcha_picture.set_paintable(None)
+            except Exception:
+                pass
             return
         try:
             texture = Gdk.Texture.new_from_bytes(GLib.Bytes.new(data))
-        except GLib.Error:
+        except Exception:
             self._set_captcha(None)
             return
         self._captcha_texture = texture
-        self._captcha_picture.set_paintable(texture)
+        try:
+            self._captcha_picture.set_paintable(texture)
+        except Exception:
+            pass
 
-    def _submit_captcha(self) -> None:
+    def submit_captcha(self) -> None:
         code = self._captcha_entry.get_text().strip()
         if not code:
-            self._toast("先输入验证码")
+            self._toast(S.Captcha.empty_code)
             return
-
-        def task() -> dict:
-            return client.send({"command": "captcha-submit", "code": code})
-
-        def finished(reply: dict) -> None:
-            self._apply_status(reply.get("status"))
-            self._toast(reply.get("message") or ("验证码已提交" if reply.get("success") else "验证码不正确"))
-            self._captcha_entry.set_text("")
-            if self._captcha_group.get_visible():
-                self._load_captcha(refresh=False)
-
-        self._worker.submit(task, finished, self._on_error)
-
-    # ------------------------------------------------------------ 账号动作
-
-    def _account_dirty(self) -> bool:
-        if self._settings is None:
-            return False
-        operator = OPERATORS[self._combo_operator.get_selected()] if self._combo_operator.get_selected() >= 0 else "Campus"
-        return (
-            self._entry_account.get_text().strip() != (self._settings.get("account") or "")
-            or operator != (self._settings.get("operator") or "Campus")
-            or bool(self._entry_password.get_text())
-        )
-
-    def _save_account(self, *, after_saved: Callable[[], None] | None = None) -> None:
-        secret = self._entry_password.get_text()
-        save = self._switch_save_secret.get_active()
-        account = self._entry_account.get_text().strip()
-        operator = OPERATORS[max(0, self._combo_operator.get_selected())]
-
-        def mutate(settings: dict) -> None:
-            settings["account"] = account
-            settings["operator"] = operator
-
-        def extra(_settings: dict) -> dict:
-            if not secret:
-                return {}
-            return {"command": "password", "password": secret, "save": save}
-
-        def after() -> None:
-            self._entry_password.set_text("")
-            if after_saved is not None:
-                after_saved()
-
-        self._post_settings(mutate, "账号设置已保存", extra, after=after)
-
-    def _save_automation(self) -> None:
-        autostart = self._switch_autostart.get_active()
-        reconnect = self._switch_reconnect.get_active()
-        interval = int(self._spin_interval.get_value())
-
-        def mutate(settings: dict) -> None:
-            settings["autoStart"] = autostart
-            settings["autoReconnect"] = reconnect
-            settings["checkIntervalSeconds"] = interval
-
-        self._post_settings(mutate, "自动化设置已保存")
-
-    def _save_guard(self) -> None:
-        enabled = self._switch_guard.get_active()
-        threshold = int(self._spin_threshold.get_value())
-        target = self._entry_target.get_text().strip()
-        external = self._entry_external.get_text().strip()
-        timeout = int(self._spin_timeout.get_value())
-
-        def mutate(settings: dict) -> None:
-            settings["deviceGuardEnabled"] = enabled
-            settings["deviceGuardThreshold"] = threshold
-            settings["deviceGuardProbeTarget"] = target
-            settings["deviceGuardExternalProbeTarget"] = external
-            settings["deviceGuardProbeTimeoutSeconds"] = timeout
-
-        self._post_settings(mutate, "守卫设置已保存")
-
-    def _login(self) -> None:
-        def send_login() -> None:
-            def task() -> dict:
-                return client.send({"command": "login"})
-
-            def finished(reply: dict) -> None:
-                status = reply.get("status")
-                self._apply_status(status)
-                if reply.get("success"):
-                    self._dismiss_banner()
-                    self._toast(reply.get("message") or "已登录")
-                elif isinstance(status, dict) and status.get("awaitingCaptcha"):
-                    self._dismiss_banner()
-                    self._toast(reply.get("message") or "请输入验证码")
-                else:
-                    self._show_banner(reply.get("message") or "登录失败")
-
-            self._worker.submit(task, finished, self._on_error)
-
-        if self._account_dirty():
-            self._save_account(after_saved=send_login)
-            return
-
-        send_login()
-
-    # ------------------------------------------------------------ 规则
-
-    def _render_rules(self, rules: list) -> None:
-        for row in self._rule_rows:
-            self._rule_group.remove(row)
-        self._rule_rows.clear()
-
-        if not rules:
-            row = Adw.ActionRow(title="还没有规则", subtitle="没有规则时所有接入方式都走默认账号")
-            self._rule_group.add(row)
-            self._rule_rows.append(row)
-            self._rule_index = None
-            self._fill_rule(None)
-            return
-
-        for index, rule in enumerate(rules):
-            match = _label(MATCH_LABELS, rule.get("matchType"))
-            account = rule.get("account") or "默认账号"
-            parts = [account, _label(OPERATOR_LABELS, rule.get("operator"))]
-            if rule.get("matchType") == "WirelessSsid" and rule.get("ssid"):
-                parts.insert(0, rule["ssid"])
-            if not rule.get("enabled", True):
-                parts.append("已停用")
-            row = Adw.ActionRow(title=match, subtitle=" · ".join(parts))
-            row.set_activatable(True)
-            row.connect("activated", lambda _row, i=index: self._select_rule(i))
-            self._rule_group.add(row)
-            self._rule_rows.append(row)
-
-        if self._rule_index is None or self._rule_index >= len(rules):
-            self._rule_index = None
-            self._fill_rule(None)
-        else:
-            self._fill_rule(rules[self._rule_index])
-
-    def _select_rule(self, index: int) -> None:
-        self._rule_index = index
-        rules = (self._settings or {}).get("connectionRules") or []
-        if 0 <= index < len(rules):
-            self._fill_rule(rules[index])
-
-    def _fill_rule(self, rule: dict | None) -> None:
-        match = (rule or {}).get("matchType") or "Wired"
-        self._rule_type.set_selected(MATCH_TYPES.index(match) if match in MATCH_TYPES else 0)
-        self._rule_ssid.set_text((rule or {}).get("ssid") or "")
-        self._rule_account.set_text((rule or {}).get("account") or "")
-        operator = (rule or {}).get("operator") or "Campus"
-        self._rule_operator.set_selected(OPERATORS.index(operator) if operator in OPERATORS else 0)
-        self._rule_enabled.set_active((rule or {}).get("enabled", True))
-        self._rule_password.set_text("")
-        self._sync_rule_form()
-
-    def _sync_rule_form(self) -> None:
-        self._rule_ssid.set_sensitive(MATCH_TYPES[max(0, self._rule_type.get_selected())] == "WirelessSsid")
-
-    def _new_rule(self) -> None:
-        self._rule_index = None
-        self._fill_rule(None)
-
-    def _save_rule(self) -> None:
-        match = MATCH_TYPES[max(0, self._rule_type.get_selected())]
-        operator = OPERATORS[max(0, self._rule_operator.get_selected())]
-        ssid = self._rule_ssid.get_text().strip()
-        account = self._rule_account.get_text().strip()
-        enabled = self._rule_enabled.get_active()
-        secret = self._rule_password.get_text()
-        save_secret = self._switch_save_secret.get_active()
-        index = self._rule_index
-        rule_id = ""
-
-        if match == "WirelessSsid" and not ssid:
-            self._toast("指定 Wi-Fi 时名称不能为空")
-            return
-
-        def mutate(settings: dict) -> None:
-            nonlocal rule_id
-            rules = settings.setdefault("connectionRules", [])
-            if index is not None and 0 <= index < len(rules):
-                rule = rules[index]
-            else:
-                rule = {"id": str(uuid.uuid4()), "passwordRef": ""}
-                rules.append(rule)
-            rule["matchType"] = match
-            rule["ssid"] = ssid if match == "WirelessSsid" else ""
-            rule["account"] = account
-            rule["operator"] = operator
-            rule["enabled"] = enabled
-            rule_id = rule.get("id") or ""
-
-        def extra(_settings: dict) -> dict:
-            if not secret or not rule_id:
-                return {}
-            return {"command": "password", "ruleId": rule_id, "password": secret, "save": save_secret}
-
-        self._post_settings(
-            mutate, "规则已保存", extra, after=lambda: self._rule_password.set_text("")
-        )
-
-    def _delete_rule(self) -> None:
-        index = self._rule_index
-        if index is None:
-            self._toast("先在上面的列表里选一条规则")
-            return
-
-        def mutate(settings: dict) -> None:
-            rules = settings.setdefault("connectionRules", [])
-            if 0 <= index < len(rules):
-                rules.pop(index)
-
-        self._rule_index = None
-        self._post_settings(mutate, "规则已删除")
-
-    # ------------------------------------------------------------ 设备
-
-    def _clear_devices(self) -> None:
-        for row in self._device_rows:
-            self._device_group.remove(row)
-        self._device_rows.clear()
-        row = Adw.ActionRow(title="点右上角刷新", subtitle="设备列表每次刷新都会重新生成，重新取一次才算最新")
-        self._device_group.add(row)
-        self._device_rows.append(row)
-
-    def _refresh_devices(self) -> None:
-        def task() -> dict:
-            return client.send({"command": "devices"})
-
-        def finished(reply: dict) -> None:
-            self._devices_dirty = False
-            self._apply_status(reply.get("status"))
-            devices = reply.get("devices") or []
-            for row in self._device_rows:
-                self._device_group.remove(row)
-            self._device_rows.clear()
-
-            if not devices:
-                row = Adw.ActionRow(title="没有取到设备", subtitle=reply.get("message") or "稍后再试一次")
-                self._device_group.add(row)
-                self._device_rows.append(row)
-                return
-
-            for device in devices:
-                row = self._device_row(device)
-                self._device_group.add(row)
-                self._device_rows.append(row)
-
-            if not reply.get("success"):
-                self._show_banner(reply.get("message") or "设备列表可能不是最新的")
-
-        self._worker.submit(task, finished, self._on_error)
-
-    def _device_row(self, device: dict) -> Gtk.Widget:
-        parts = [device.get("ip") or "—", device.get("mac") or "—"]
-        if device.get("loginTime"):
-            parts.append(f"登录 {device['loginTime']}")
-        if device.get("status"):
-            parts.append(device["status"])
-        row = Adw.ActionRow(title=device.get("name") or "未知设备", subtitle=" · ".join(parts))
-
-        if device.get("isCurrent"):
-            tag = Gtk.Label(label="本机", valign=Gtk.Align.CENTER)
-            tag.add_css_class("dim-label")
-            row.add_suffix(tag)
-        elif device.get("canForceOffline"):
-            token = device.get("id") or ""
-            button = Gtk.Button(label="下线", valign=Gtk.Align.CENTER)
-            # 别加 flat：flat 只清背景不清字色，destructive-action 的字色是白的，
-            # 叠起来就是白底白字，按钮直接看不见了。
-            button.add_css_class("destructive-action")
-            button.connect("clicked", lambda *_, token=token: self._offline(token))
-            row.add_suffix(button)
-        return row
-
-    def _offline(self, token: str) -> None:
-        def task() -> dict:
-            return client.send({"command": "device-offline", "device": token})
 
         def finished(reply: dict) -> None:
             self._apply_status(reply.get("status"))
             if reply.get("success"):
-                self._dismiss_banner()
-                self._toast("已把该设备下线")
+                self._toast(reply.get("message") or S.Captcha.submitted)
             else:
-                self._show_banner(reply.get("message") or "下线失败，先刷新列表")
+                self._toast(reply.get("message") or S.Captcha.incorrect)
+            self._captcha_entry.set_text("")
+            status = reply.get("status")
+            if isinstance(status, dict) and status.get("awaitingCaptcha"):
+                self._load_captcha(refresh=False)
+
+        self.run_command({"command": "captcha-submit", "code": code}, finished)
+
+    # ------------------------------------------------------------ 设备
+
+    def _on_devices_expanded(self, expander: Any, *_args: Any) -> None:
+        if (
+            expander.get_expanded()
+            and self._devices_dirty
+            and not self._devices_loading
+        ):
             self._refresh_devices()
 
-        self._worker.submit(task, finished, self._on_error)
+    def _on_refresh_devices(self) -> None:
+        self._devices_expander.set_expanded(True)
+        self._refresh_devices()
 
-    # ------------------------------------------------------------ 关于
+    def _refresh_devices(self) -> None:
+        if self._devices_loading:
+            return
+        self._devices_loading = True
+        self._devices_error = None
+        self._render_devices()
 
-    def _show_about(self) -> None:
-        fields = dict(
-            application_name="SNNU 校园网助手",
-            application_icon="snnuautologin",
-            version=__version__,
-            developer_name="SNNUAutoLogin contributors",
-            comments="校园网门户自动认证、连接规则与设备数守卫的桌面客户端。",
-            website="https://github.com/mzh2077/SNNUAutoLogin-GUI",
-            issue_url="https://github.com/mzh2077/SNNUAutoLogin-GUI/issues",
-            license_type=Gtk.License.MIT_X11,
+        def task() -> dict:
+            return self._send_sync({"command": "devices"})
+
+        def finished(reply: dict) -> None:
+            self._devices_loading = False
+            if isinstance(reply.get("status"), dict):
+                self._apply_status(reply.get("status"))
+            devices = reply.get("devices")
+            if reply.get("success") and isinstance(devices, list):
+                self._devices = devices
+                self._devices_loaded = True
+                self._devices_dirty = False
+                self._devices_error = None
+            else:
+                self._devices_loaded = True
+                self._devices_error = reply.get("message") or S.Devices.failed
+            self._render_devices()
+            if not reply.get("success"):
+                self._show_banner(reply.get("message") or S.Devices.failed)
+
+        def failed(exc: BaseException) -> None:
+            self._devices_loading = False
+            self._devices_loaded = True
+            self._devices_error = str(exc) or S.Devices.failed
+            self._render_devices()
+            self._on_error(exc)
+
+        self._worker.submit(task, finished, failed)
+
+    def _remove_devices_rows(self) -> None:
+        for row in self._device_rows:
+            try:
+                self._devices_expander.remove(row)
+            except Exception:
+                pass
+        self._device_rows.clear()
+
+    def _render_devices(self) -> None:
+        self._remove_devices_rows()
+        if self._devices_loading:
+            self._set_devices_summary(S.Devices.summary_loading)
+            self._append_device_row(Adw.ActionRow(title=S.Devices.loading_placeholder))
+            return
+        if self._devices_error:
+            self._set_devices_summary(S.Devices.summary_failed)
+            row = Adw.ActionRow(title=S.Devices.failed, subtitle=self._devices_error)
+            retry = Gtk.Button(label=S.Devices.retry)
+            retry.set_valign(Gtk.Align.CENTER)
+            retry.connect("clicked", lambda *_: self._on_refresh_devices())
+            row.add_suffix(retry)
+            self._append_device_row(row)
+            return
+        if not self._devices_loaded:
+            self._set_devices_summary(S.Devices.summary_idle)
+            self._append_device_row(Adw.ActionRow(title=S.Devices.empty))
+            return
+        self._set_devices_summary(S.Devices.summary_count(len(self._devices)))
+        if not self._devices:
+            self._append_device_row(Adw.ActionRow(title=S.Devices.empty))
+            return
+        for device in self._devices:
+            self._append_device_row(self._make_device_row(device))
+
+    def _append_device_row(self, row: Any) -> None:
+        try:
+            self._devices_expander.add_row(row)
+        except (AttributeError, TypeError):
+            pass
+        self._device_rows.append(row)
+
+    def _set_devices_summary(self, text: str) -> None:
+        try:
+            self._devices_expander.set_subtitle(text)
+        except Exception:
+            pass
+
+    def _make_device_row(self, device: dict) -> Any:
+        name = str(device.get("name") or S.Devices.unknown_device)
+        parts = [str(device.get("ip") or "—"), str(device.get("mac") or "—")]
+        if device.get("loginTime"):
+            parts.append(str(device["loginTime"]))
+        if device.get("status"):
+            parts.append(str(device["status"]))
+        row = Adw.ActionRow(title=name, subtitle=" · ".join(parts))
+        if device.get("isCurrent"):
+            tag = Gtk.Label(label=S.Devices.this_device)
+            tag.add_css_class("dim-label")
+            tag.set_valign(Gtk.Align.CENTER)
+            row.add_suffix(tag)
+        elif device.get("canForceOffline"):
+            token = str(device.get("id") or "")
+            button = Gtk.Button(label=S.Devices.offline)
+            button.add_css_class("destructive-action")
+            button.set_valign(Gtk.Align.CENTER)
+            button.connect(
+                "clicked",
+                lambda *_, t=token, n=name: self._confirm_offline_device(t, n),
+            )
+            row.add_suffix(button)
+        return row
+
+    def _confirm_offline_device(self, token: str, name: str) -> None:
+        dialogs.confirm(
+            self,
+            S.Devices.offline_confirm_title,
+            S.Devices.offline_confirm_message.format(name=name),
+            S.Devices.offline,
+            S.Common.cancel,
+            lambda: self._offline_device(token),
+            destructive=True,
         )
-        # 1.5 起叫 AboutDialog，之前的版本叫 AboutWindow，两个都留着以防发行版太老。
-        if hasattr(Adw, "AboutDialog"):
-            Adw.AboutDialog(**fields).present(self)
+
+    def _offline_device(self, token: str) -> None:
+        def finished(reply: dict) -> None:
+            self._apply_status(reply.get("status"))
+            if reply.get("success"):
+                self._dismiss_banner()
+                self._toast(reply.get("message") or S.Devices.offline_done)
+                devices = reply.get("devices")
+                if isinstance(devices, list):
+                    self._devices = devices
+                    self._devices_loaded = True
+                    self._devices_dirty = False
+                    self._render_devices()
+                else:
+                    self._refresh_devices()
+            else:
+                self._show_banner(reply.get("message") or S.Devices.offline_failed)
+                self._refresh_devices()
+
+        self.run_command({"command": "device-offline", "device": token}, finished)
+
+    # ------------------------------------------------------------ 事件
+
+    def _event_text(self, previous_kind: str | None, kind: str, detail: str) -> str:
+        if kind == KIND_ONLINE:
+            return S.Events.connected
+        if kind == KIND_OFFLINE:
+            return S.Events.offline if previous_kind == KIND_ONLINE else S.Events.disconnected
+        if kind == KIND_PORTAL_DOWN:
+            return S.Events.portal_down
+        if kind == KIND_FAILED:
+            return detail or S.Events.failed
+        if kind == KIND_CHECKING:
+            return S.Events.checking
+        if kind == KIND_AUTHENTICATING:
+            return S.Events.authenticating
+        if kind == KIND_IDLE:
+            return S.Events.idle
+        return S.Events.idle
+
+    def _record_event(self, text: str) -> None:
+        stamp = time.strftime("%H:%M")
+        if self._events and self._events[0].get("text") == text:
+            self._events[0]["count"] = int(self._events[0].get("count", 1)) + 1
+            self._events[0]["time"] = stamp
         else:
-            Adw.AboutWindow(transient_for=self, **fields).present()
+            self._events.insert(0, {"text": text, "time": stamp, "count": 1})
+            del self._events[MAX_EVENTS:]
+        self._render_events()
+
+    def _render_events(self) -> None:
+        for row in self._event_rows:
+            try:
+                self._events_expander.remove(row)
+            except Exception:
+                pass
+        self._event_rows.clear()
+        try:
+            self._events_expander.set_subtitle(S.Events.count(len(self._events)))
+        except Exception:
+            pass
+        if not self._events:
+            row = Adw.ActionRow(title=S.Events.empty)
+            self._append_event_row(row)
+            return
+        for entry in self._events:
+            subtitle = S.Events.occurrence(
+                str(entry.get("time") or ""), int(entry.get("count", 1))
+            )
+            row = Adw.ActionRow(title=str(entry.get("text") or ""), subtitle=subtitle)
+            self._append_event_row(row)
+
+    def _append_event_row(self, row: Any) -> None:
+        try:
+            self._events_expander.add_row(row)
+        except (AttributeError, TypeError):
+            pass
+        self._event_rows.append(row)
+
+    def _copy_events(self) -> None:
+        if not self._events:
+            return
+        text = "\n".join(
+            f"{entry.get('time', '')} {entry.get('text', '')}".strip()
+            for entry in self._events
+        )
+        try:
+            display = Gdk.Display.get_default()
+            display.get_clipboard().set(text)
+        except Exception:
+            pass
+        self._toast(S.Events.copied)
+
+    def _clear_events(self) -> None:
+        self._events.clear()
+        self._render_events()
+        self._toast(S.Events.cleared)
+
+    def _maybe_notify(self, previous_kind: str | None, kind: str) -> None:
+        if not self.notifications_enabled():
+            return
+        app = self.get_application()
+        if kind == KIND_ONLINE and previous_kind != KIND_ONLINE:
+            notify.send_notification(
+                app, S.Notifications.reconnected_title, S.Notifications.reconnected_body
+            )
+        elif kind in (KIND_OFFLINE, KIND_PORTAL_DOWN) and previous_kind not in (
+            KIND_OFFLINE,
+            KIND_PORTAL_DOWN,
+        ):
+            notify.send_notification(
+                app, S.Notifications.offline_title, S.Notifications.offline_body
+            )
+        elif kind == KIND_FAILED and previous_kind != KIND_FAILED:
+            notify.send_notification(
+                app, S.Notifications.failed_title, S.Notifications.failed_body
+            )
+
+    # ------------------------------------------------------------ 断开
+
+    def request_disconnect(self) -> None:
+        dialogs.confirm(
+            self,
+            S.Main.disconnect_confirm_title,
+            S.Main.disconnect_confirm_message,
+            S.Main.disconnect_confirm,
+            S.Common.cancel,
+            self._disconnect,
+            destructive=True,
+        )
+
+    def _disconnect(self) -> None:
+        def finished(reply: dict) -> None:
+            self._apply_status(reply.get("status"))
+            if reply.get("success"):
+                self._dismiss_banner()
+                self._toast(reply.get("message") or S.Main.disconnected)
+            else:
+                self._show_banner(reply.get("message") or S.Errors.operation_failed)
+
+        self.run_command({"command": "disconnect"}, finished)
+
+    # ------------------------------------------------------------ 设置窗口接口
+
+    def add_settings_listener(self, callback: Callable[[], None]) -> None:
+        if callback not in self._settings_listeners:
+            self._settings_listeners.append(callback)
+
+    def remove_settings_listener(self, callback: Callable[[], None]) -> None:
+        if callback in self._settings_listeners:
+            self._settings_listeners.remove(callback)
+
+    def current_settings(self) -> dict | None:
+        return self._settings
+
+    def current_status(self) -> dict | None:
+        return self._status
+
+    def notifications_enabled(self) -> bool:
+        return bool(self._ui_prefs.get("notifications", False))
+
+    def set_notifications(self, enabled: bool) -> None:
+        self._ui_prefs["notifications"] = bool(enabled)
+        if not self._demo:
+            prefs.save_prefs(self._ui_prefs)
+
+    def run_command(
+        self,
+        request: dict,
+        on_done: Callable[[dict], None],
+        on_error: Callable[[BaseException], None] | None = None,
+    ) -> None:
+        self._worker.submit(
+            lambda: self._send_sync(request),
+            on_done,
+            on_error if on_error is not None else self._on_error,
+        )
+
+    def probe(self, callback: Callable[[dict], None] | None = None) -> None:
+        def finished(reply: dict) -> None:
+            if isinstance(reply.get("status"), dict):
+                self._apply_status(reply.get("status"))
+            if reply.get("success"):
+                self._dismiss_banner()
+                self._toast(reply.get("message") or S.Settings.probe_done)
+            else:
+                self._show_banner(reply.get("message") or S.Errors.probe_failed)
+            if callback is not None:
+                callback(reply)
+
+        self.run_command({"command": "probe"}, finished)
+
+    def probe_target_context(self) -> dict:
+        status = self._status if isinstance(self._status, dict) else {}
+        settings = self._settings or {}
+        network = status.get("network") if isinstance(status.get("network"), dict) else {}
+        port = status.get("port") or settings.get("defaultPort")
+        return {
+            "network": network,
+            "network_summary": network_summary(status),
+            "rule": status.get("effectiveRule") or "",
+            "port": port,
+            "effective_rule": effective_rule_label(status),
+            "status": status,
+        }
+
+    def is_rule_effective(self, rule: dict) -> bool:
+        return is_rule_effective(rule, self._status)
+
+    def open_settings(self, tab: str = "account") -> None:
+        from .settings_window import SettingsWindow
+
+        if self._settings_window is not None:
+            try:
+                self._settings_window.present()
+                if hasattr(self._settings_window, "show_tab"):
+                    self._settings_window.show_tab(tab)
+                return
+            except Exception:
+                self._settings_window = None
+        window = SettingsWindow(self, tab=tab)
+        self._settings_window = window
+        window.connect("close-request", self._on_settings_window_closed)
+        window.present()
+
+    def _on_settings_window_closed(self, *_args: Any) -> bool:
+        self._settings_window = None
+        return False
+
+    def show_about(self, *, force_window: bool = False) -> Any:
+        return present_about(self, force_window=force_window)
 
 
 def _int(value: Any, fallback: int) -> int:
