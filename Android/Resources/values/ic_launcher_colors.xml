@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动画面（Android 12 SplashScreen）图标背景色，与图标底板保持一致 -->
+    <color name="ic_launcher_background">#F2F6FC</color>
+</resources>
