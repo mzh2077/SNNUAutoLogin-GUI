@@ -1,11 +1,11 @@
 #!/usr/bin/env python
-"""把 GitHub 仓库的代码、tag、2.0 系列 release 同步到 Gitee。
+"""把 GitHub 仓库的代码、tag、2.x 系列 release 同步到 Gitee。
 
 用法：
     GITEE_TOKEN=xxxx python tools/release/sync_to_gitee.py            # 完整执行
     GITEE_TOKEN=xxxx python tools/release/sync_to_gitee.py --dry-run  # 只打印计划
     GITEE_TOKEN=xxxx python tools/release/sync_to_gitee.py --skip-code # 只同步 release
-    GITEE_TOKEN=xxxx python tools/release/sync_to_gitee.py --only 2.0.9 # 只同步指定版本
+    GITEE_TOKEN=xxxx python tools/release/sync_to_gitee.py --only 2.1.0 # 只同步指定版本
 
 凭据只从环境变量读，不落盘。
 """
@@ -28,8 +28,8 @@ GITEE_REPO = "SNNUAutoLogin-GUI"
 GITEE_API = "https://gitee.com/api/v5"
 GITEE_HTTPS = "https://gitee.com/%s/%s.git" % (GITEE_OWNER, GITEE_REPO)
 
-# 只同步这些 tag 前缀的 release 资产
-TAG_PREFIX = "2.0."
+# 只同步这些 tag 前缀的 release 资产（保留历史 2.0.x，并纳入 2.1.x）
+TAG_PREFIXES = ("2.0.", "2.1.")
 # 资产名白名单：安装包与校验文件；便携包不上传，省容量
 ASSET_KEEP = re.compile(r"(Setup.*\.exe$)|(^SHA256SUMS[^/]*\.txt$)", re.I)
 
@@ -199,7 +199,7 @@ def download(asset, tag=None):
 def sync_releases(dry, only=None):
     log("\n[2/3] 读取 GitHub release")
     rels = gh_api("/repos/%s/releases?per_page=60" % GH_REPO)
-    targets = [r for r in rels if r["tag_name"].startswith(TAG_PREFIX) and not r["draft"]]
+    targets = [r for r in rels if r["tag_name"].startswith(TAG_PREFIXES) and not r["draft"]]
     if only:
         targets = [r for r in targets if r["tag_name"] in only]
     targets.sort(key=lambda r: [int(x) for x in re.findall(r"\d+", r["tag_name"])])
@@ -257,7 +257,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--skip-code", action="store_true")
-    ap.add_argument("--only", default="", help="只同步指定 tag，多个用逗号分隔，例如 2.0.9")
+    ap.add_argument("--only", default="", help="只同步指定 tag，多个用逗号分隔，例如 2.1.0")
     args = ap.parse_args()
     only = {t.strip() for t in args.only.split(",") if t.strip()}
 

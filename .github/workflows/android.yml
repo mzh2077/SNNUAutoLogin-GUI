@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 覆盖版本号（例如 2.0.9），留空则读取 Windows/SNNUAutoLogin.csproj
+        description: 覆盖版本号（例如 2.1.0），留空则读取 Windows/SNNUAutoLogin.csproj
         required: false
         default: ''
       configuration:

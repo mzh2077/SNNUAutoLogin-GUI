@@ -2,9 +2,9 @@
 """给指定 tag 在 GitHub 与 Gitee 建 release 并上传资产。
 
 用法：
-    GH_TOKEN=xx GITEE_TOKEN=yy python tools/release/release_publish.py 2.0.9 --sha <commit> \
-        --exe artifacts/SNNUAutoLogin-Setup-2.0.9.exe \
-        --portable artifacts/SNNUAutoLogin-Portable-2.0.9-win-x64.zip --body-file /tmp/body.md
+    GH_TOKEN=xx GITEE_TOKEN=yy python tools/release/release_publish.py 2.1.0 --sha <commit> \
+        --exe artifacts/SNNUAutoLogin-Setup-2.1.0.exe \
+        --portable artifacts/SNNUAutoLogin-Portable-2.1.0-win-x64.zip --body-file /tmp/body.md
 
 每次发布必须同时带上便携包（--portable），SHA256SUMS.txt 会同时列出安装包和便携包。
 GitHub Release 发布后，.github/workflows/beta_packages.yml 会自动把该版本的 Linux、

@@ -3,4 +3,4 @@
 界面部分依赖 GTK4 与 libadwaita（系统的 python3-gi），协议部分见 client.py。
 """
 
-__version__ = "2.0.9"
+__version__ = "2.1.0"
