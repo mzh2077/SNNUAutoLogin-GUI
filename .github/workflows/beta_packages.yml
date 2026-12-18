@@ -151,3 +151,27 @@ jobs:
 
           gh release upload "$TAG" out/* -R "$REPO" --clobber
           echo "已附加到 https://github.com/$REPO/releases/tag/$TAG"
+
+      # GitHub Release 的代码、tag 和全部资产（安装包、便携包、beta 包）自动同步到 Gitee。
+      # 仓库需配置 Actions secret：GITEE_TOKEN（Gitee 私人令牌，对目标仓库有写权限）。
+      - name: Checkout for Gitee sync
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          fetch-depth: 0
+          path: gitee-src
+
+      - name: Sync code, tags and release to Gitee
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${GITEE_TOKEN:-}" ]; then
+            echo "未配置 GITEE_TOKEN，跳过 Gitee 同步"
+            exit 0
+          fi
+          python3 gitee-src/tools/release/sync_to_gitee.py --only "$TAG"
+          echo "已同步到 https://gitee.com/marike_86/SNNUAutoLogin-GUI/releases/tag/$TAG"

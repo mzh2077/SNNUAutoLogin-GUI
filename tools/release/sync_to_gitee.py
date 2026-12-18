@@ -7,7 +7,9 @@
     GITEE_TOKEN=xxxx python tools/release/sync_to_gitee.py --skip-code # 只同步 release
     GITEE_TOKEN=xxxx python tools/release/sync_to_gitee.py --only 2.1.0 # 只同步指定版本
 
-凭据只从环境变量读，不落盘。
+凭据只从环境变量读，不落盘。GitHub Release 发布后，`.github/workflows/beta_packages.yml`
+在附完 Linux/macOS/Android beta 包后会调用本脚本（读取仓库 secret `GITEE_TOKEN`），
+把 main、tag 和全部 Release 资产同步到 Gitee，无需手动执行。
 """
 
 import argparse
@@ -30,8 +32,9 @@ GITEE_HTTPS = "https://gitee.com/%s/%s.git" % (GITEE_OWNER, GITEE_REPO)
 
 # 只同步这些 tag 前缀的 release 资产（保留历史 2.0.x，并纳入 2.1.x）
 TAG_PREFIXES = ("2.0.", "2.1.")
-# 资产名白名单：安装包与校验文件；便携包不上传，省容量
-ASSET_KEEP = re.compile(r"(Setup.*\.exe$)|(^SHA256SUMS[^/]*\.txt$)", re.I)
+# 同步全部 release 资产（安装包、便携包、Linux/macOS/Android beta 包与校验文件）
+# 不再过滤，Gitee 与 GitHub Release 保持一致
+ASSET_KEEP = re.compile(r".+")
 
 CACHE = os.path.join(tempfile.gettempdir(), "snnu_gitee_cache")
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -126,25 +129,27 @@ def remote_url_with_token():
     )
 
 
-def sync_code(repo, dry):
+def sync_code(repo, dry, only_tags=None, ref="HEAD"):
     log("\n[1/3] 代码与 tag")
     local_tags = set(run_git(["tag", "-l"], repo).split())
+    if only_tags:
+        local_tags &= set(only_tags)
     remote = run_git(["ls-remote", GITEE_HTTPS], repo)
     remote_tags = set()
     for line in remote.splitlines():
-        ref = line.split("\t")[-1]
-        if ref.startswith("refs/tags/"):
-            remote_tags.add(ref[len("refs/tags/"):].rstrip("^{}"))
+        refname = line.split("\t")[-1]
+        if refname.startswith("refs/tags/"):
+            remote_tags.add(refname[len("refs/tags/"):].rstrip("^{}"))
     missing = sorted(local_tags - remote_tags)
     log("  本地 tag %d 个，Gitee 已有 %d 个，缺 %d 个" % (len(local_tags), len(remote_tags), len(missing)))
     log("  缺失: " + (", ".join(missing) if missing else "无"))
 
     if dry:
-        log("  [dry-run] 会推送 main 与 %d 个 tag" % len(missing))
+        log("  [dry-run] 会推送 %s -> main 与 %d 个 tag" % (ref, len(missing)))
         return
 
     url = remote_url_with_token()
-    run_git(["push", url, "HEAD:refs/heads/main"], repo)
+    run_git(["push", url, "%s:refs/heads/main" % ref], repo)
     if missing:
         run_git(["push", url] + ["refs/tags/%s:refs/tags/%s" % (t, t) for t in missing], repo)
     log("  代码与 tag 推送完成")
@@ -182,7 +187,12 @@ def download(asset, tag=None):
     req = urllib.request.Request(asset["browser_download_url"])
     req.add_header("User-Agent", "snnu-sync")
     tok = os.environ.get("GH_TOKEN")
-    if tok and "api.github.com" in asset["browser_download_url"]:
+    if tok and asset.get("id"):
+        # 走 API 资产接口，避免 github.com 下载域名在部分网络被拦
+        req = urllib.request.Request(
+            "https://api.github.com/repos/%s/releases/assets/%s" % (GH_REPO, asset["id"]))
+        req.add_header("User-Agent", "snnu-sync")
+        req.add_header("Accept", "application/octet-stream")
         req.add_header("Authorization", "token " + tok)
     with _opener.open(req, timeout=600) as resp, open(dest, "wb") as fh:
         while True:
@@ -258,6 +268,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--skip-code", action="store_true")
     ap.add_argument("--only", default="", help="只同步指定 tag，多个用逗号分隔，例如 2.1.0")
+    ap.add_argument("--ref", default="HEAD", help="推送到 Gitee main 的本地引用，默认 HEAD")
     args = ap.parse_args()
     only = {t.strip() for t in args.only.split(",") if t.strip()}
 
@@ -267,7 +278,7 @@ def main():
     repo = REPO_DIR
     log("仓库: %s" % repo)
     if not args.skip_code:
-        sync_code(repo, args.dry_run)
+        sync_code(repo, args.dry_run, only or None, args.ref)
     sync_releases(args.dry_run, only)
     log("\n[3/3] 完成")
     return 0

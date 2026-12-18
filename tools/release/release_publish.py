@@ -8,7 +8,9 @@
 
 每次发布必须同时带上便携包（--portable），SHA256SUMS.txt 会同时列出安装包和便携包。
 GitHub Release 发布后，.github/workflows/beta_packages.yml 会自动把该版本的 Linux、
-macOS 与 Android 客户端包（文件名带 -beta）和 SHA256SUMS-beta.txt 附到同一个 Release 上。
+macOS 与 Android 客户端包（文件名带 -beta）和 SHA256SUMS-beta.txt 附到同一个 Release 上，
+随后调用 tools/release/sync_to_gitee.py 把代码、tag 和全部 Release 资产同步到 Gitee
+（使用仓库 Actions secret GITEE_TOKEN；本脚本若检测到同一环境变量也会在发布时先建 Gitee release）。
 """
 
 import argparse
