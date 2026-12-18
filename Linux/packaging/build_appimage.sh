@@ -1,22 +1,32 @@
 #!/usr/bin/env bash
 # 打一个 AppImage：后台自带，双击就能用，不用装任何包。
 #
-# 用法：build_appimage.sh VERSION CLI_DIR PYTHON_SRC ICON OUTPUT
-#   VERSION     2.0.9~preview.1 这种；文件名里会写成 2.0.9-preview.1
+# 用法：build_appimage.sh VERSION CLI_DIR PYTHON_SRC ICON_ROOT OUTPUT
+#   VERSION     2.1.0~preview.1 这种；文件名里会写成 2.1.0-preview.1
 #   CLI_DIR     dotnet publish 出来的自包含后台目录
 #   PYTHON_SRC  Linux/DesktopGtk/snnuautologin_desktop（Python 包本身）
-#   ICON        256x256 的 png
+#   ICON_ROOT   docs/branding/icons-v2/linux/hicolor（含各尺寸 png、scalable、symbolic）
 #   OUTPUT      最终 .AppImage 的完整路径
 #
+# app_id.desktop 与 app_id.metainfo.xml 从本脚本同目录（Linux/packaging）读取。
 # 找不到 appimagetool 时只打印一句提示就退出（退出码 0），产物不生成。
 # 这样在跑不了 AppImage 的机器上 build.sh 仍然能出 deb 和 tar.gz。
 set -euo pipefail
 
-version="${1:?用法：build_appimage.sh VERSION CLI_DIR PYTHON_SRC ICON OUTPUT}"
+version="${1:?用法：build_appimage.sh VERSION CLI_DIR PYTHON_SRC ICON_ROOT OUTPUT}"
 cli="${2:?缺少 CLI_DIR}"
 python_src="${3:?缺少 PYTHON_SRC}"
-icon="${4:?缺少 ICON}"
+icon_root="${4:?缺少 ICON_ROOT}"
 out="${5:?缺少 OUTPUT}"
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+app_id="cn.edu.snnu.SNNUAutoLogin"
+desktop_file="$script_dir/$app_id.desktop"
+metainfo_file="$script_dir/$app_id.metainfo.xml"
+[[ -d "$icon_root" && -f "$desktop_file" && -f "$metainfo_file" ]] || {
+    printf 'AppImage 打包输入不完整（图标目录 / desktop / metainfo）。\n' >&2
+    exit 2
+}
 
 pretty="${version//~/-}"
 arch="x86_64"
@@ -45,7 +55,7 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 appdir="$work/AppDir"
 mkdir -p "$appdir/usr/lib/snnuautologin" "$appdir/usr/share/applications" \
-         "$appdir/usr/share/icons/hicolor/256x256/apps"
+         "$appdir/usr/share/metainfo" "$appdir/usr/share/icons/hicolor"
 
 cp -a "$cli" "$appdir/usr/lib/snnuautologin/agent"
 # 目标要写全名：cp -a 的第二个参数不存在时，它会把源目录里的东西直接铺到那个
@@ -70,29 +80,25 @@ if [[ -e "$appdir/usr/lib/snnuautologin/agent/createdump" ]]; then
 fi
 
 # 桌面文件名必须和 GTK 的 application_id 对得上，否则 GNOME 任务栏抓不到图标。
-desktop_id="cn.edu.snnu.SNNUAutoLogin"
-cat > "$appdir/$desktop_id.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=SNNU Campus Network
-Name[zh_CN]=SNNU 校园网助手
-GenericName=Campus network login
-GenericName[zh_CN]=校园网登录
-Comment=Login to the SNNU campus network automatically
-Comment[zh_CN]=SNNU 校园网助手客户端
-Exec=snnuautologin-desktop
-Icon=$desktop_id
-Terminal=false
-Categories=Network;
-Keywords=snnu;campus;network;校园网;
-StartupWMClass=$desktop_id
-DESKTOP
-cp "$appdir/$desktop_id.desktop" "$appdir/usr/share/applications/"
-install -m644 "$icon" "$appdir/$desktop_id.png"
-install -m644 "$icon" "$appdir/usr/share/icons/hicolor/256x256/apps/$desktop_id.png"
-install -m644 "$icon" "$appdir/usr/share/icons/hicolor/256x256/apps/snnuautologin.png"
+# desktop / metainfo / 图标都直接取仓库里的唯一源文件，和 deb、rpm 保持同一份。
+install -Dm644 "$desktop_file" "$appdir/$app_id.desktop"
+install -Dm644 "$desktop_file" "$appdir/usr/share/applications/$app_id.desktop"
+install -Dm644 "$metainfo_file" "$appdir/usr/share/metainfo/$app_id.metainfo.xml"
+for size in 16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
+    src="$icon_root/$size/apps/$app_id.png"
+    [[ -f "$src" ]] || { printf '缺少图标：%s\n' "$src" >&2; exit 1; }
+    install -Dm644 "$src" "$appdir/usr/share/icons/hicolor/$size/apps/$app_id.png"
+done
+install -Dm644 "$icon_root/scalable/apps/$app_id.svg" \
+    "$appdir/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
+for symbolic in "$app_id-symbolic.svg" "$app_id-offline-symbolic.svg" "$app_id-error-symbolic.svg"; do
+    src="$icon_root/symbolic/apps/$symbolic"
+    [[ -f "$src" ]] || { printf '缺少 symbolic 图标：%s\n' "$src" >&2; exit 1; }
+    install -Dm644 "$src" "$appdir/usr/share/icons/hicolor/symbolic/apps/$symbolic"
+done
+install -m644 "$icon_root/256x256/apps/$app_id.png" "$appdir/$app_id.png"
 # appimagetool 认 AppDir 根目录下这个软链
-ln -s "$desktop_id.png" "$appdir/.DirIcon"
+ln -s "$app_id.png" "$appdir/.DirIcon"
 
 cat > "$appdir/AppRun" <<'APPRUN'
 #!/bin/sh
