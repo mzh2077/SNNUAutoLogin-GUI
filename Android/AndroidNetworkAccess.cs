@@ -7,9 +7,11 @@ using SNNUAutoLogin.Services;
 
 namespace SnnuAndroid;
 
-/// <summary>按当前联网方式判断接入类型，并在有定位权限时读取 Wi-Fi 名称。</summary>
+/// <summary>按当前联网方式判断接入类型，并在权限允许时读取 Wi-Fi 名称。</summary>
 public sealed class AndroidNetworkAccess : INetworkAccessService
 {
+    public const string NearbyWifiDevicesPermission = "android.permission.NEARBY_WIFI_DEVICES";
+
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(1);
 
     private readonly Context _context;
@@ -20,6 +22,13 @@ public sealed class AndroidNetworkAccess : INetworkAccessService
     {
         _context = context.ApplicationContext!;
     }
+
+    public static string RequiredSsidPermission => OperatingSystem.IsAndroidVersionAtLeast(33)
+        ? NearbyWifiDevicesPermission
+        : Manifest.Permission.AccessFineLocation!;
+
+    public static bool HasSsidPermission(Context context) =>
+        context.CheckSelfPermission(RequiredSsidPermission) == Permission.Granted;
 
     public NetworkAccessInfo GetCurrent()
     {
@@ -38,6 +47,26 @@ public sealed class AndroidNetworkAccess : INetworkAccessService
     public void Invalidate()
     {
         lock (_gate) _cached = null;
+    }
+
+    /// <summary>认证请求绑定到当前 Wi-Fi 网络；没有 Wi-Fi 时解除绑定。</summary>
+    public void ApplyProcessNetworkBinding()
+    {
+        try
+        {
+            var connectivity = (ConnectivityManager?)_context.GetSystemService(Context.ConnectivityService);
+            if (connectivity is null) return;
+            var network = connectivity.ActiveNetwork;
+            var capabilities = network is null ? null : connectivity.GetNetworkCapabilities(network);
+            bool useWifi = capabilities is not null
+                && capabilities.HasTransport(TransportType.Wifi)
+                && !capabilities.HasTransport(TransportType.Vpn);
+            connectivity.BindProcessToNetwork(useWifi ? network : null);
+        }
+        catch (Exception)
+        {
+            // 绑定失败时继续使用系统默认网络
+        }
     }
 
     private NetworkAccessInfo Detect()
@@ -71,12 +100,12 @@ public sealed class AndroidNetworkAccess : INetworkAccessService
                 else if (capabilities.HasTransport(TransportType.Ethernet))
                 {
                     kind = NetworkAccessKind.Wired;
-                    description = "以太网";
+                    description = "Ethernet";
                 }
                 else if (capabilities.HasTransport(TransportType.Cellular))
                 {
                     kind = NetworkAccessKind.Unknown;
-                    description = "移动网络";
+                    description = "Cellular";
                 }
             }
         }
@@ -87,7 +116,7 @@ public sealed class AndroidNetworkAccess : INetworkAccessService
 
         if (kind == NetworkAccessKind.Wireless)
         {
-            if (_context.CheckSelfPermission(Manifest.Permission.AccessFineLocation) != Permission.Granted)
+            if (!HasSsidPermission(_context))
             {
                 denied = true;
             }

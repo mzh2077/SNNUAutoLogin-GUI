@@ -1,10 +1,13 @@
+using Android;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using Android.Graphics.Drawables;
 using Android.Net;
 using Android.OS;
-using Android.Runtime;
+using Android.Service.QuickSettings;
+using AndroidX.Core.Content;
+using SNNUAutoLogin.Services;
 
 namespace SnnuAndroid;
 
@@ -13,8 +16,13 @@ namespace SnnuAndroid;
 public sealed class MonitorService : Service
 {
     public const string ActionStop = "org.snnuautologin.action.STOP";
+    public const string ActionReconnect = "org.snnuautologin.action.RECONNECT";
+
     private const string ChannelId = "monitor";
+    private const string ChannelAlertsId = "connection_alerts";
     private const int NotificationId = 1001;
+    private const int AlertNotificationId = 1002;
+    private const int NetworkDebounceMs = 2000;
 
     private SnnuRuntime? _runtime;
     private Handler? _handler;
@@ -22,6 +30,8 @@ public sealed class MonitorService : Service
     private ConnectivityManager? _connectivity;
     private ConnectivityManager.NetworkCallback? _networkCallback;
     private PowerManager.WakeLock? _wakeLock;
+    private Action? _networkDebounce;
+    private ConnState _lastAlertState = ConnState.Idle;
     private bool? _wasInteractive;
     private bool _paused;
 
@@ -31,12 +41,19 @@ public sealed class MonitorService : Service
         _runtime = SnnuRuntime.Get(this);
         _notifications = (NotificationManager?)GetSystemService(NotificationService);
         _handler = new Handler(Looper.MainLooper!);
+        _networkDebounce = () =>
+        {
+            _runtime?.Access.ApplyProcessNetworkBinding();
+            _runtime?.NetworkChanged();
+        };
 
-        CreateChannel();
+        CreateChannels();
         StartForeground(NotificationId, BuildNotification(_runtime.NotificationText()));
+        _runtime.Access.ApplyProcessNetworkBinding();
 
         _runtime.StateChanged += OnStateChanged;
-        _runtime.SettingsChanged += OnStateChanged;
+        _runtime.SettingsChanged += OnSettingsChanged;
+        _lastAlertState = _runtime.Coordinator.State;
         _runtime.Start();
 
         RegisterNetworkWatcher();
@@ -58,6 +75,13 @@ public sealed class MonitorService : Service
             StopSelf();
             return StartCommandResult.NotSticky;
         }
+
+        if (intent?.Action == ActionReconnect)
+        {
+            _runtime?.Access.ApplyProcessNetworkBinding();
+            _runtime?.Coordinator.RequestReauthenticate();
+            _runtime?.AddEvent(GetString(Resource.String.event_reconnect_from_notification)!);
+        }
         return StartCommandResult.Sticky;
     }
 
@@ -75,65 +99,139 @@ public sealed class MonitorService : Service
         if (_runtime is not null)
         {
             _runtime.StateChanged -= OnStateChanged;
-            _runtime.SettingsChanged -= OnStateChanged;
+            _runtime.SettingsChanged -= OnSettingsChanged;
         }
         _handler?.RemoveCallbacksAndMessages(null);
         base.OnDestroy();
     }
 
-    private void CreateChannel()
+    private void CreateChannels()
     {
         if (!OperatingSystem.IsAndroidVersionAtLeast(26) || _notifications is null) return;
-        CreateChannelCore(_notifications);
+        CreateChannelsCore(_notifications);
     }
 
     [System.Runtime.Versioning.SupportedOSPlatform("android26.0")]
-    private void CreateChannelCore(NotificationManager notifications)
+    private void CreateChannelsCore(NotificationManager notifications)
     {
-        var channel = new NotificationChannel(
+        var status = new NotificationChannel(
             ChannelId,
             GetString(Resource.String.channel_monitor)!,
             NotificationImportance.Low)
         {
             Description = GetString(Resource.String.channel_monitor_desc)
         };
-        channel.SetShowBadge(false);
-        notifications.CreateNotificationChannel(channel);
+        status.SetShowBadge(false);
+        notifications.CreateNotificationChannel(status);
+
+        var alerts = new NotificationChannel(
+            ChannelAlertsId,
+            GetString(Resource.String.channel_alerts)!,
+            NotificationImportance.Default)
+        {
+            Description = GetString(Resource.String.channel_alerts_desc)
+        };
+        notifications.CreateNotificationChannel(alerts);
     }
 
     private Notification BuildNotification(string text)
     {
-        var openIntent = new Intent(this, typeof(MainActivity));
-        openIntent.AddFlags(ActivityFlags.SingleTop | ActivityFlags.ClearTop);
-        var openPending = PendingIntent.GetActivity(this, 0, openIntent,
-            PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable)!;
-
         Notification.Builder builder;
         if (OperatingSystem.IsAndroidVersionAtLeast(26))
             builder = new Notification.Builder(this, ChannelId);
         else
             builder = new Notification.Builder(this);
-        builder.SetContentTitle("SNNU 校园网助手")
+
+        builder.SetContentTitle(GetString(Resource.String.notification_title))
             .SetContentText(text)
-            .SetSmallIcon(Resource.Drawable.ic_stat_notify)
+            .SetSmallIcon(Resource.Drawable.ic_stat_snnu)
             .SetOngoing(true)
+            .SetOnlyAlertOnce(true)
             .SetShowWhen(false)
-            .SetContentIntent(openPending);
+            .SetContentIntent(OpenAppPending());
+
+        var actionIcon = Icon.CreateWithResource(this, Resource.Drawable.ic_stat_snnu);
+
+        var reconnectIntent = new Intent(this, typeof(MonitorService));
+        reconnectIntent.SetAction(ActionReconnect);
+        var reconnectPending = PendingIntent.GetService(this, 2, reconnectIntent,
+            PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable)!;
+        builder.AddAction(new Notification.Action.Builder(
+            actionIcon, GetString(Resource.String.notification_action_reconnect), reconnectPending).Build());
 
         var stopIntent = new Intent(this, typeof(MonitorService));
         stopIntent.SetAction(ActionStop);
         var stopPending = PendingIntent.GetService(this, 1, stopIntent,
             PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable)!;
-        var actionIcon = Icon.CreateWithResource(this, Resource.Drawable.ic_stat_notify);
-        builder.AddAction(new Notification.Action.Builder(actionIcon, "退出后台", stopPending).Build());
+        builder.AddAction(new Notification.Action.Builder(
+            actionIcon, GetString(Resource.String.notification_action_exit), stopPending).Build());
 
         return builder.Build()!;
+    }
+
+    private PendingIntent OpenAppPending()
+    {
+        var openIntent = new Intent(this, typeof(MainActivity));
+        openIntent.AddFlags(ActivityFlags.SingleTop | ActivityFlags.ClearTop);
+        return PendingIntent.GetActivity(this, 0, openIntent,
+            PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable)!;
+    }
+
+    private void OnSettingsChanged()
+    {
+        if (_runtime is null) return;
+        try { _notifications?.Notify(NotificationId, BuildNotification(_runtime.NotificationText())); }
+        catch (Exception) { }
     }
 
     private void OnStateChanged()
     {
         if (_runtime is null) return;
         try { _notifications?.Notify(NotificationId, BuildNotification(_runtime.NotificationText())); }
+        catch (Exception) { }
+        RefreshTile();
+        MaybeSendAlert();
+    }
+
+    private void MaybeSendAlert()
+    {
+        if (_runtime is null) return;
+        var state = _runtime.Coordinator.State;
+        var previous = _lastAlertState;
+        _lastAlertState = state;
+        if (!_runtime.Prefs.ConnectionAlerts) return;
+
+        bool dropped = previous == ConnState.Online && state == ConnState.Offline && !_runtime.PortalDown;
+        bool failed = state == ConnState.Failed && previous != ConnState.Failed;
+        if (!dropped && !failed) return;
+        if (OperatingSystem.IsAndroidVersionAtLeast(33)
+            && CheckSelfPermission(Manifest.Permission.PostNotifications) != Permission.Granted)
+            return;
+
+        try
+        {
+            Notification.Builder builder;
+            if (OperatingSystem.IsAndroidVersionAtLeast(26))
+                builder = new Notification.Builder(this, ChannelAlertsId);
+            else
+                builder = new Notification.Builder(this);
+            builder.SetContentTitle(GetString(Resource.String.notification_title))
+                .SetContentText(_runtime.NotificationText())
+                .SetSmallIcon(Resource.Drawable.ic_stat_snnu)
+                .SetAutoCancel(true)
+                .SetContentIntent(OpenAppPending());
+            _notifications?.Notify(AlertNotificationId, builder.Build()!);
+        }
+        catch (Exception) { }
+    }
+
+    private void RefreshTile()
+    {
+        try
+        {
+            if (OperatingSystem.IsAndroidVersionAtLeast(24))
+                TileService.RequestListeningState(this, new ComponentName(this, Java.Lang.Class.FromType(typeof(SnnuTileService))));
+        }
         catch (Exception) { }
     }
 
@@ -143,9 +241,9 @@ public sealed class MonitorService : Service
         {
             _connectivity = (ConnectivityManager?)GetSystemService(ConnectivityService);
             if (_connectivity is null) return;
-            _networkCallback = new NetworkWatcher(() => _runtime?.NetworkChanged());
+            _networkCallback = new NetworkWatcher(ScheduleNetworkCheck);
             var request = new NetworkRequest.Builder()
-                .AddCapability(NetCapability.Internet)!
+                .AddTransportType(TransportType.Wifi)!
                 .Build()!;
             _connectivity.RegisterNetworkCallback(request, _networkCallback);
         }
@@ -153,6 +251,13 @@ public sealed class MonitorService : Service
         {
             // 注册失败不影响手动登录与前台巡检
         }
+    }
+
+    private void ScheduleNetworkCheck()
+    {
+        if (_handler is null || _networkDebounce is null) return;
+        _handler.RemoveCallbacks(_networkDebounce);
+        _handler.PostDelayed(_networkDebounce, NetworkDebounceMs);
     }
 
     private void PollPowerState()
@@ -242,22 +347,11 @@ public sealed class MonitorService : Service
     private sealed class NetworkWatcher : ConnectivityManager.NetworkCallback
     {
         private readonly Action _changed;
-        private long _lastAt;
 
         public NetworkWatcher(Action changed) => _changed = changed;
 
-        public override void OnAvailable(Network network) => Schedule();
+        public override void OnAvailable(Network network) => _changed();
 
-        public override void OnLost(Network network) => Schedule();
-
-        public override void OnCapabilitiesChanged(Network network, NetworkCapabilities networkCapabilities) => Schedule();
-
-        private void Schedule()
-        {
-            long now = System.Environment.TickCount64;
-            if (now - _lastAt < 1000) return;
-            _lastAt = now;
-            _changed();
-        }
+        public override void OnLost(Network network) => _changed();
     }
 }
