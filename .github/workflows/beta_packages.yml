@@ -157,7 +157,7 @@ jobs:
       - name: Checkout for Gitee sync
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: main
           fetch-depth: 0
           path: gitee-src
 
