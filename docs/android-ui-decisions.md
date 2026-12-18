@@ -233,19 +233,18 @@
 - `Android/Resources/menu/nav_menu.xml`
 - `Android/Resources/values/strings.xml`、`values/themes.xml`、`values/colors.xml`、`values-night/colors.xml`
 - `Android/Resources/drawable/ic_status_connected.xml`、`ic_status_connecting.xml`、`ic_status_offline.xml`、`ic_status_failed.xml`、`ic_status_unknown.xml`、`ic_arrow_back.xml`
-- `Android/Resources/drawable/ic_info.xml`、`ic_tune.xml`（删除，改版后无引用）
+- `Android/SnnuAndroid.csproj`（添加 `Xamarin.AndroidX.Core.SplashScreen` 1.0.1.17 引用；版本行同时属于版本统一）
 
 **阶段 3（功能补全）**
 - `Android/MonitorService.cs`、`Android/SnnuTileService.cs`（新增）、`Android/AndroidNetworkAccess.cs`、`Android/AndroidPreferences.cs`（新增）
 - `Android/Properties/AndroidManifest.xml`
 - `Android/Resources/xml/network_security_config.xml`（新增）、`Android/Resources/xml/shortcuts.xml`（新增）
-- `Android/SnnuAndroid.csproj`（版本行与 `Xamarin.AndroidX.Core.SplashScreen` 1.0.1.17 引用；启动画面属阶段 1）
-- `Android/SnnuRuntime.cs`、`Android/MainActivity.cs` 中与通知/磁贴/快捷方式/权限/演示模式相关部分（与阶段 1 同文件）
+- 说明：`Android/MainActivity.cs`、`Android/SnnuRuntime.cs` 中与通知/磁贴/快捷方式/权限/演示模式相关的改动与界面改动位于同一文件，已随阶段 1/2 提交一并提交。
 
 **阶段 4（图标替换）**
 - 修改：`Android/Resources/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png`
 - 新增：`Android/Resources/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/{ic_launcher_round,ic_launcher_foreground,ic_launcher_monochrome}.png`、`Android/Resources/mipmap-anydpi-v26/{ic_launcher,ic_launcher_round}.xml`、`Android/Resources/drawable-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_stat_snnu.png`、`Android/Resources/drawable/ic_launcher_background.xml`、`Android/Resources/values/ic_launcher_colors.xml`
-- 删除：`Android/Resources/drawable/ic_stat_notify.xml`
+- 删除：`Android/Resources/drawable/ic_stat_notify.xml`、`Android/Resources/drawable/ic_info.xml`、`Android/Resources/drawable/ic_tune.xml`（改版后无引用）
 - 文档/品牌资产：`docs/branding/android-icons/**`（解压产物）、`docs/branding/play-store-icon-512.png`
 
 **阶段 5（版本号统一）**
@@ -254,7 +253,7 @@
 - `.github/workflows/android.yml`、`.github/workflows/beta_packages.yml`、`.github/workflows/linux.yml`
 - `tools/release/release_publish.py`、`tools/release/sync_to_gitee.py`、`tools/release/fetch_release_assets.py`
 - `tools/release/check_versions.py`（新增只读检查脚本）
-- `Android/SnnuAndroid.csproj`（`ApplicationDisplayVersion` 2.1.0 / `ApplicationVersion` 20100）
+- `Android/SnnuAndroid.csproj`（`ApplicationDisplayVersion` 2.1.0 / `ApplicationVersion` 20100，与 SplashScreen 引用同文件，已随阶段 1/2 提交）
 
 **文档与说明**
 - `Android/README.md`（功能、权限、演示模式说明更新）
