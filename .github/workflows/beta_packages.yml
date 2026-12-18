@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 目标 release tag（例如 2.0.9）
+        description: 目标 release tag（例如 2.1.0）
         required: true
       version:
         description: 版本号，留空则从该 tag 的 Windows/SNNUAutoLogin.csproj 读取

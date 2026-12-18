@@ -5,7 +5,7 @@ GitHub 直连只有 20~30 KB/s，单线程下一个 33MB 的包要二十分钟�
 这里按 Range 切成若干段并发拉，实测能到 250 KB/s 以上。
 
 用法：
-    python tools/release/fetch_release_assets.py                # 补齐 2.0.x 全部 exe + 校验文件
+    python tools/release/fetch_release_assets.py                # 补齐 2.x 全部 exe + 校验文件
     python tools/release/fetch_release_assets.py --threads 12
 """
 
@@ -22,6 +22,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 GH_REPO = "mzh2077/SNNUAutoLogin-GUI"
+TAG_PREFIXES = ("2.0.", "2.1.")
 CACHE = os.path.join(tempfile.gettempdir(), "snnu_gitee_cache")
 _op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -113,7 +114,7 @@ def main():
     a = ap.parse_args()
     os.makedirs(CACHE, exist_ok=True)
 
-    rels = [r for r in api("/releases?per_page=60") if r["tag_name"].startswith("2.0.")]
+    rels = [r for r in api("/releases?per_page=60") if r["tag_name"].startswith(TAG_PREFIXES)]
     rels.sort(key=lambda r: r["tag_name"])
     todo = 0
     for r in rels:

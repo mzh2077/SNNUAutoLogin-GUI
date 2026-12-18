@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 覆盖版本号（例如 2.0.9~preview.1），留空用 Windows/SNNUAutoLogin.csproj 里的
+        description: 覆盖版本号（例如 2.1.0~preview.1），留空用 Windows/SNNUAutoLogin.csproj 里的
         required: false
 
 permissions:
