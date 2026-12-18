@@ -1019,7 +1019,7 @@
                                 <StackPanel Spacing="4">
                                     <!--  学号：宽态标题与输入同一行，输入固定 240 靠右  -->
                                     <Border Style="{StaticResource SettingsCardStyle}">
-                                        <Grid MinHeight="44" ColumnSpacing="16" VerticalAlignment="Center">
+                                        <Grid ColumnSpacing="16" VerticalAlignment="Center">
 
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
@@ -1054,7 +1054,7 @@
 
                                     <!--  密码：眼睛按钮放在输入框内部右侧  -->
                                     <Border Style="{StaticResource SettingsCardStyle}">
-                                        <Grid MinHeight="44" ColumnSpacing="16" VerticalAlignment="Center">
+                                        <Grid ColumnSpacing="16" VerticalAlignment="Center">
 
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
@@ -1088,10 +1088,11 @@
                                                 Width="240"
                                                 HorizontalAlignment="Right"
                                                 VerticalAlignment="Center">
+                                                <!--  左内边距与普通输入框一致；上下各 4 让密码圆点视觉落在框正中  -->
                                                 <PasswordBox
                                                     x:Name="PwdBox"
                                                     MinHeight="32"
-                                                    Padding="12,0,36,0"
+                                                    Padding="10,4,36,4"
                                                     CornerRadius="4"
                                                     PasswordRevealMode="Hidden"
                                                     PlaceholderText="密码" />
@@ -1119,7 +1120,7 @@
 
                                     <!--  出口运营商  -->
                                     <Border Style="{StaticResource SettingsCardStyle}">
-                                        <Grid MinHeight="44" ColumnSpacing="16" VerticalAlignment="Center">
+                                        <Grid ColumnSpacing="16" VerticalAlignment="Center">
 
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
@@ -1167,7 +1168,7 @@
                             <Border x:Name="BehaviorCard" Style="{StaticResource GroupCardStyle}">
                                 <StackPanel Spacing="4">
                                     <Border Style="{StaticResource SettingsCardStyle}">
-                                        <Grid ColumnSpacing="12">
+                                        <Grid ColumnSpacing="16">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
@@ -1191,7 +1192,7 @@
                                     </Border>
 
                                     <Border Style="{StaticResource SettingsCardStyle}">
-                                        <Grid ColumnSpacing="12">
+                                        <Grid ColumnSpacing="16">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
@@ -1215,7 +1216,7 @@
                                     </Border>
 
                                     <Border Style="{StaticResource SettingsCardStyle}">
-                                        <Grid ColumnSpacing="12">
+                                        <Grid ColumnSpacing="16">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
@@ -1238,7 +1239,7 @@
                                     </Border>
 
                                     <Border Style="{StaticResource SettingsCardStyle}">
-                                        <Grid ColumnSpacing="12">
+                                        <Grid ColumnSpacing="16">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
