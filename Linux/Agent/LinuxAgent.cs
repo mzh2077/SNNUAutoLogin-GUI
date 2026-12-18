@@ -142,11 +142,10 @@ internal sealed class LinuxAgent : IAsyncDisposable
                 var previous = _credentials.Settings;
                 await _credentials.SaveSettingsAsync(settings, ct);
                 if (settings.AutoStart != previous.AutoStart
-                    && await LinuxProcess.RunAsync("systemctl",
-                        ["--user", settings.AutoStart ? "enable" : "disable", "snnuautologin.service"], ct) is null)
+                    && !LinuxAutoStart.TryApply(settings.AutoStart, out string autoStartError))
                 {
                     await _credentials.SaveSettingsAsync(previous, ct);
-                    return new(false, "无法更新自启动。请确认已安装 snnuautologin 用户服务。");
+                    return new(false, autoStartError);
                 }
                 _settingsVersion = Guid.NewGuid();
                 await _credentials.LoadMissingPasswordsAsync(ct);
