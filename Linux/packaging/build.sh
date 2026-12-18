@@ -37,9 +37,14 @@ fi
 cli_pkg="$stage/cli-pkg"
 desktop_pkg="$stage/desktop-pkg"
 desktop_src="$root/Linux/DesktopGtk/snnuautologin_desktop"
+app_id="cn.edu.snnu.SNNUAutoLogin"
+icon_root="$root/docs/branding/icons-v2/linux/hicolor"
+desktop_file="$root/Linux/packaging/$app_id.desktop"
+metainfo_file="$root/Linux/packaging/$app_id.metainfo.xml"
 common='libc6 (>= 2.35), libgcc-s1, libstdc++6, libicu74 | libicu76, libssl3t64, zlib1g'
 mkdir -p "$cli_pkg/DEBIAN" "$cli_pkg/usr/lib/snnuautologin/cli" "$cli_pkg/usr/bin"
-mkdir -p "$desktop_pkg/DEBIAN" "$desktop_pkg/usr/lib/snnuautologin/desktop" "$desktop_pkg/usr/bin"
+mkdir -p "$desktop_pkg/DEBIAN" "$desktop_pkg/usr/lib/snnuautologin/desktop" "$desktop_pkg/usr/bin" \
+         "$desktop_pkg/usr/share/applications" "$desktop_pkg/usr/share/metainfo"
 cp -a "$stage/cli/." "$cli_pkg/usr/lib/snnuautologin/cli/"
 cp -a "$desktop_src" "$desktop_pkg/usr/lib/snnuautologin/desktop/"
 find "$desktop_pkg" -name '__pycache__' -type d -prune -exec rm -rf {} +
@@ -52,8 +57,35 @@ PYTHONPATH="/usr/lib/snnuautologin/desktop${PYTHONPATH:+:$PYTHONPATH}" \
 LAUNCHER
 chmod 0755 "$desktop_pkg/usr/bin/snnuautologin-desktop"
 install -Dm644 "$root/Linux/packaging/snnuautologin.service" "$cli_pkg/usr/lib/systemd/user/snnuautologin.service"
-install -Dm644 "$root/Linux/packaging/snnuautologin.desktop" "$desktop_pkg/usr/share/applications/snnuautologin.desktop"
-install -Dm644 "$root/Windows/Assets/app_256.png" "$desktop_pkg/usr/share/icons/hicolor/256x256/apps/snnuautologin.png"
+install -Dm644 "$desktop_file" "$desktop_pkg/usr/share/applications/$app_id.desktop"
+install -Dm644 "$metainfo_file" "$desktop_pkg/usr/share/metainfo/$app_id.metainfo.xml"
+# 图标全部来自 docs/branding/icons-v2：9 个位图尺寸、scalable 与 3 个 symbolic，
+# 文件名与 application_id 一致，装到 hicolor 主题的 apps 与 symbolic/apps。
+for size in 16x16 22x22 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
+    src="$icon_root/$size/apps/$app_id.png"
+    [[ -f "$src" ]] || { printf '缺少图标：%s\n' "$src" >&2; exit 1; }
+    install -Dm644 "$src" "$desktop_pkg/usr/share/icons/hicolor/$size/apps/$app_id.png"
+done
+install -Dm644 "$icon_root/scalable/apps/$app_id.svg" \
+    "$desktop_pkg/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
+for symbolic in "$app_id-symbolic.svg" "$app_id-offline-symbolic.svg" "$app_id-error-symbolic.svg"; do
+    src="$icon_root/symbolic/apps/$symbolic"
+    [[ -f "$src" ]] || { printf '缺少 symbolic 图标：%s\n' "$src" >&2; exit 1; }
+    install -Dm644 "$src" "$desktop_pkg/usr/share/icons/hicolor/symbolic/apps/$symbolic"
+done
+# 装完/卸掉后刷新 hicolor 图标缓存与 desktop 数据库；命令不存在时不影响安装。
+cat > "$desktop_pkg/DEBIAN/postinst" <<'POSTINST'
+#!/bin/sh
+set -e
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+fi
+POSTINST
+chmod 0755 "$desktop_pkg/DEBIAN/postinst"
+cp "$desktop_pkg/DEBIAN/postinst" "$desktop_pkg/DEBIAN/postrm"
 cat > "$cli_pkg/DEBIAN/control" <<EOF
 Package: snnuautologin
 Version: $version
@@ -73,8 +105,9 @@ Architecture: amd64
 Maintainer: SNNUAutoLogin contributors
 Section: net
 Priority: optional
-Depends: snnuautologin (= $version), python3 (>= 3.10), python3-gi (>= 3.42), gir1.2-gtk-4.0 (>= 4.10), gir1.2-adw-1 (>= 1.2), gir1.2-pango-1.0, librsvg2-common
+Depends: snnuautologin (= $version), python3 (>= 3.10), python3-gi (>= 3.42), gir1.2-gtk-4.0 (>= 4.12), gir1.2-adw-1 (>= 1.4), gir1.2-pango-1.0, libsecret-tools, librsvg2-common
 Recommends: fonts-noto-cjk
+Suggests: libayatana-appindicator3-1
 Description: Desktop client for SNNU campus network login
  GTK4 与 libadwaita 写的桌面客户端，通过 Unix 域套接字与 snnuautologin 用户服务通信。
 EOF
@@ -100,10 +133,17 @@ tar -C "$stage" -czf "$output/$archive" "$portable"
 # 没有 appimagetool 的机器上这一步会自己跳过，deb 和 tar.gz 照样出。
 appimage="SNNUAutoLogin-${informational_version}-x86_64.AppImage"
 bash "$root/Linux/packaging/build_appimage.sh" "$version" "$stage/$portable/cli" "$desktop_src" \
-    "$root/Windows/Assets/app_256.png" "$output/$appimage"
+    "$icon_root" "$output/$appimage"
+
+# rpm 不是目标发行版的主包格式，但 Fedora 40+ 用户可以直接装；没有 rpmbuild 时脚本自己跳过。
+bash "$root/Linux/packaging/build_rpm.sh" "$version" "$stage/$portable/cli" "$desktop_src" \
+    "$icon_root" "$desktop_file" "$metainfo_file" "$output"
 
 files=("$cli" "$desktop" "$archive")
 if [[ -s "$output/$appimage" ]]; then
     files+=("$appimage")
 fi
+for rpm in "$output"/snnuautologin*.rpm; do
+    [[ -s "$rpm" ]] && files+=("$(basename -- "$rpm")")
+done
 (cd "$output" && sha256sum "${files[@]}" > SHA256SUMS.txt)

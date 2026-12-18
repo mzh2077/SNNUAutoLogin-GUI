@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>cn.edu.snnu.SNNUAutoLogin</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary=PolyForm-Noncommercial-1.0.0</project_license>
+
+  <name>SNNU 校园网助手</name>
+  <name xml:lang="en">SNNU Campus Network</name>
+  <summary>陕西师范大学校园网自动认证桌面客户端</summary>
+  <summary xml:lang="en">Desktop client for SNNU campus network login</summary>
+
+  <description>
+    <p>SNNU 校园网助手通过校园网认证门户自动登录，支持连接规则、在线设备管理与掉线重连。</p>
+    <ul>
+      <li>查看当前连接状态、出口运营商与验证码认证</li>
+      <li>按有线或 Wi-Fi 名称选择账号与出口的连接规则</li>
+      <li>在线设备列表与设备数上限监测</li>
+      <li>开机自动启动、掉线自动重连与系统通知</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">cn.edu.snnu.SNNUAutoLogin.desktop</launchable>
+  <provides>
+    <binary>snnuautologin-desktop</binary>
+  </provides>
+  <developer_name>SNNUAutoLogin contributors</developer_name>
+
+  <url type="homepage">https://github.com/mzh2077/SNNUAutoLogin-GUI</url>
+  <url type="bugtracker">https://github.com/mzh2077/SNNUAutoLogin-GUI/issues</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>主窗口（浅色）</caption>
+      <image>https://raw.githubusercontent.com/mzh2077/SNNUAutoLogin-GUI/main/docs/screenshots/linux-main-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>主窗口（深色）</caption>
+      <image>https://raw.githubusercontent.com/mzh2077/SNNUAutoLogin-GUI/main/docs/screenshots/linux-main-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>设置窗口</caption>
+      <image>https://raw.githubusercontent.com/mzh2077/SNNUAutoLogin-GUI/main/docs/screenshots/linux-settings.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="2.1.0" date="2026-12-18">
+      <description>
+        <p>GTK4 与 libadwaita 界面重构：状态头、快捷设置、在线设备与最近事件，设置三页与连接规则编辑，新增开机自动启动、系统通知与 --demo 演示模式。</p>
+      </description>
+    </release>
+  </releases>
+</component>
