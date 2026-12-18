@@ -18,6 +18,7 @@ public sealed partial class MainActivity
     private Button _guideSaveBtn = null!;
     private Operator _guideOperatorValue = Operator.Mobile;
 
+    private ImageView _stateIcon = null!;
     private TextView _stateTitle = null!;
     private TextView _stateSubtitle = null!;
     private TextView _statusNotice = null!;
@@ -48,6 +49,9 @@ public sealed partial class MainActivity
     private Android.Widget.CompoundButton _quickReconnect = null!;
     private Operator _quickOperatorValue = Operator.Mobile;
 
+    private View _deviceHeader = null!;
+    private View _deviceBody = null!;
+    private TextView _deviceToggle = null!;
     private TextView _deviceSummary = null!;
     private TextView _deviceEmpty = null!;
     private TextView _deviceErrorText = null!;
@@ -56,11 +60,20 @@ public sealed partial class MainActivity
     private Button _btnDeviceRefresh = null!;
     private Button _btnDeviceRetry = null!;
 
+    private View _logHeader = null!;
+    private View _logBody = null!;
+    private TextView _logToggle = null!;
     private LinearLayout _logList = null!;
     private TextView _logCount = null!;
     private TextView _logEmpty = null!;
     private Button _btnLogCopy = null!;
     private Button _btnLogClear = null!;
+
+    private bool _devicesExpanded;
+    private bool _logsExpanded;
+    private int _demoIndex;
+
+    private readonly record struct StateView(string Title, string Subtitle, int ColorAttr, int IconRes, bool Busy);
 
     private void BindHome()
     {
@@ -71,6 +84,7 @@ public sealed partial class MainActivity
         _guideError = FindViewById<TextView>(Resource.Id.guide_error)!;
         _guideSaveBtn = FindViewById<Button>(Resource.Id.guide_save_btn)!;
 
+        _stateIcon = FindViewById<ImageView>(Resource.Id.state_icon)!;
         _stateTitle = FindViewById<TextView>(Resource.Id.state_title)!;
         _stateSubtitle = FindViewById<TextView>(Resource.Id.state_subtitle)!;
         _statusNotice = FindViewById<TextView>(Resource.Id.status_notice)!;
@@ -100,6 +114,9 @@ public sealed partial class MainActivity
         _quickAutoStart = FindViewById<Android.Widget.CompoundButton>(Resource.Id.quick_autostart_switch)!;
         _quickReconnect = FindViewById<Android.Widget.CompoundButton>(Resource.Id.quick_reconnect_switch)!;
 
+        _deviceHeader = FindViewById<View>(Resource.Id.device_header)!;
+        _deviceBody = FindViewById<View>(Resource.Id.device_body)!;
+        _deviceToggle = FindViewById<TextView>(Resource.Id.device_toggle)!;
         _deviceSummary = FindViewById<TextView>(Resource.Id.device_summary)!;
         _deviceEmpty = FindViewById<TextView>(Resource.Id.device_empty)!;
         _deviceErrorText = FindViewById<TextView>(Resource.Id.device_error_text)!;
@@ -108,6 +125,9 @@ public sealed partial class MainActivity
         _btnDeviceRefresh = FindViewById<Button>(Resource.Id.btn_device_refresh)!;
         _btnDeviceRetry = FindViewById<Button>(Resource.Id.btn_device_retry)!;
 
+        _logHeader = FindViewById<View>(Resource.Id.log_header)!;
+        _logBody = FindViewById<View>(Resource.Id.log_body)!;
+        _logToggle = FindViewById<TextView>(Resource.Id.log_toggle)!;
         _logList = FindViewById<LinearLayout>(Resource.Id.log_list)!;
         _logCount = FindViewById<TextView>(Resource.Id.log_count)!;
         _logEmpty = FindViewById<TextView>(Resource.Id.log_empty)!;
@@ -127,6 +147,10 @@ public sealed partial class MainActivity
         _btnLogCopy.Click += (_, _) => CopyLogs();
         _btnLogClear.Click += (_, _) => _runtime.ClearEvents();
 
+        _deviceHeader.Click += (_, _) => ToggleDevices();
+        _logHeader.Click += (_, _) => ToggleLogs();
+        ApplySectionVisibility();
+
         _captchaRefreshBtn.Click += async (_, _) => await RefreshCaptchaAsync();
         _captchaSubmitBtn.Click += async (_, _) => await SubmitCaptchaAsync();
         _captchaInput.EditorAction += (_, e) =>
@@ -138,20 +162,51 @@ public sealed partial class MainActivity
         {
             if (_syncing || !_uiReady) return;
             _runtime.Store.Settings.AutoStart = e.IsChecked;
-            SaveSettings("开机自动启动");
+            SaveSettings(Str(Resource.String.quick_autostart));
         };
         _quickReconnect.CheckedChange += (_, e) =>
         {
             if (_syncing || !_uiReady) return;
             _runtime.Store.Settings.AutoReconnect = e.IsChecked;
-            SaveSettings("掉线自动重连");
+            SaveSettings(Str(Resource.String.quick_reconnect));
             RenderState();
         };
     }
 
+    private void ToggleDevices()
+    {
+        _devicesExpanded = !_devicesExpanded;
+        ApplySectionVisibility();
+        if (_devicesExpanded && !_runtime.DemoMode)
+            _ = RefreshDevicesAsync();
+    }
+
+    private void ToggleLogs()
+    {
+        _logsExpanded = !_logsExpanded;
+        ApplySectionVisibility();
+        if (_logsExpanded)
+            RenderLogs();
+    }
+
+    private void ApplySectionVisibility()
+    {
+        if (_deviceBody is null || _logBody is null) return;
+        _deviceBody.Visibility = _devicesExpanded ? ViewStates.Visible : ViewStates.Gone;
+        _logBody.Visibility = _logsExpanded ? ViewStates.Visible : ViewStates.Gone;
+        _deviceToggle.Text = Str(_devicesExpanded ? Resource.String.action_collapse : Resource.String.action_expand);
+        _logToggle.Text = Str(_logsExpanded ? Resource.String.action_collapse : Resource.String.action_expand);
+        _deviceHeader.ContentDescription = Str(_devicesExpanded
+            ? Resource.String.device_toggle_desc_collapse
+            : Resource.String.device_toggle_desc_expand);
+        _logHeader.ContentDescription = Str(_logsExpanded
+            ? Resource.String.log_toggle_desc_collapse
+            : Resource.String.log_toggle_desc_expand);
+    }
+
     private void SetupOperatorDropdown(AutoCompleteTextView view, Action<Operator> onSelected)
     {
-        var labels = SnnuRuntime.Operators.Select(SnnuRuntime.OperatorName).ToArray();
+        var labels = SnnuRuntime.Operators.Select(op => Str(SnnuRuntime.OperatorNameRes(op))).ToArray();
         view.Adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleDropDownItem1Line, labels);
         view.Click += (_, _) =>
         {
@@ -161,7 +216,7 @@ public sealed partial class MainActivity
         {
             if (e.Position < 0 || e.Position >= SnnuRuntime.Operators.Length) return;
             var op = SnnuRuntime.Operators[e.Position];
-            SetDropdownText(view, SnnuRuntime.OperatorName(op));
+            SetDropdownText(view, Str(SnnuRuntime.OperatorNameRes(op)));
             onSelected(op);
         };
     }
@@ -174,11 +229,13 @@ public sealed partial class MainActivity
     private void LoadHomeToUi()
     {
         var s = _runtime.Store.Settings;
-        _quickAccount.Text = string.IsNullOrWhiteSpace(s.Account) ? "还没填学号" : ShortAccount(s.Account);
+        _quickAccount.Text = string.IsNullOrWhiteSpace(s.Account)
+            ? Str(Resource.String.value_account_missing)
+            : ShortAccount(s.Account);
         _quickOperatorValue = s.Operator;
-        SetDropdownText(_quickOperator, SnnuRuntime.OperatorName(s.Operator));
+        SetDropdownText(_quickOperator, Str(SnnuRuntime.OperatorNameRes(s.Operator)));
         _guideOperatorValue = s.Operator;
-        SetDropdownText(_guideOperator, SnnuRuntime.OperatorName(s.Operator));
+        SetDropdownText(_guideOperator, Str(SnnuRuntime.OperatorNameRes(s.Operator)));
         _syncing = true;
         _quickAutoStart.Checked = s.AutoStart;
         _quickReconnect.Checked = s.AutoReconnect;
@@ -212,31 +269,36 @@ public sealed partial class MainActivity
 
     private async Task GuideSaveAsync()
     {
+        if (_runtime.DemoMode)
+        {
+            RenderState();
+            return;
+        }
         string account = _guideAccount.Text?.Trim() ?? "";
         if (account.Length == 0)
         {
-            ShowGuideError("先填一下学号。");
+            ShowGuideError(Str(Resource.String.guide_error_account));
             return;
         }
         string password = _guidePassword.Text ?? "";
         if (password.Length == 0)
         {
-            ShowGuideError("再填一下密码。");
+            ShowGuideError(Str(Resource.String.guide_error_password));
             return;
         }
 
         _runtime.Store.Settings.Account = account;
         _runtime.Store.Settings.Operator = _guideOperatorValue;
         if (!_runtime.Store.SavePassword(password))
-            _runtime.AddEvent("密码保存失败，请检查本地存储");
+            _runtime.AddEvent(Str(Resource.String.event_password_save_failed));
         if (!_runtime.SaveSettings(out var error))
         {
-            _runtime.AddEvent("设置保存失败：" + error);
-            ShowGuideError("保存失败，请重试。");
+            _runtime.AddEvent(Str(Resource.String.event_settings_save_failed, error));
+            ShowGuideError(Str(Resource.String.guide_error_save));
             return;
         }
 
-        _runtime.AddEvent("已保存账号设置");
+        _runtime.AddEvent(Str(Resource.String.message_guide_saved));
         _guideError.Visibility = ViewStates.Gone;
         _guidePassword.Text = "";
         HideKeyboard();
@@ -245,39 +307,90 @@ public sealed partial class MainActivity
         await OnConnectClickedAsync(null);
     }
 
-    private (string Title, string Subtitle, int ColorRes, bool Busy) DescribeState(
-        ConnState state, LoginResult? result, bool portalDown)
+    private Android.Graphics.Color ThemeColor(int attrRes)
+    {
+        try
+        {
+            var typed = new Android.Util.TypedValue();
+            if (Theme?.ResolveAttribute(attrRes, typed, true) == true)
+            {
+                if (typed.ResourceId != 0)
+                    return Resources!.GetColor(typed.ResourceId, Theme);
+                return new Android.Graphics.Color(typed.Data);
+            }
+        }
+        catch (Exception) { }
+        return new Android.Graphics.Color(0x88, 0x88, 0x88);
+    }
+
+    private StateView DescribeState(ConnState state, LoginResult? result, bool portalDown)
     {
         switch (state)
         {
             case ConnState.Online:
                 string rhythm = _runtime.Store.Settings.AutoReconnect
-                    ? "校园网正常，正在自动保持在线"
-                    : "校园网正常";
-                return ("已连接", rhythm, Resource.Color.md_primary, false);
+                    ? Str(Resource.String.state_connected_auto)
+                    : Str(Resource.String.state_connected_normal);
+                return new StateView(Str(Resource.String.state_connected), rhythm,
+                    Resource.Attribute.colorPrimary, Resource.Drawable.ic_status_connected, false);
             case ConnState.Connecting:
-                return ("正在认证", "正在向认证服务器提交账号信息…", Resource.Color.md_primary, true);
+                return new StateView(Str(Resource.String.state_connecting),
+                    Str(Resource.String.state_connecting_sub),
+                    Resource.Attribute.colorPrimary, Resource.Drawable.ic_status_connecting, true);
             case ConnState.Checking:
-                return ("正在检测", "正在确认当前网络是否已经认证", Resource.Color.md_primary, true);
+                return new StateView(Str(Resource.String.state_checking),
+                    Str(Resource.String.state_checking_sub),
+                    Resource.Attribute.colorPrimary, Resource.Drawable.ic_status_connecting, true);
             case ConnState.CaptchaRequired:
-                return ("正在认证", "需要输入图片验证码才能继续", Resource.Color.md_tertiary, false);
+                return new StateView(Str(Resource.String.state_auth_captcha),
+                    Str(Resource.String.state_auth_captcha_sub),
+                    Resource.Attribute.colorTertiary, Resource.Drawable.ic_status_connecting, false);
             case ConnState.Offline when portalDown:
-                return ("未接入校园网", "请先连接校园 Wi-Fi 或网线", Resource.Color.md_on_surface_variant, false);
+                return new StateView(Str(Resource.String.state_not_campus),
+                    Str(Resource.String.state_not_campus_sub),
+                    Resource.Attribute.colorOnSurfaceVariant, Resource.Drawable.ic_status_offline, false);
             case ConnState.Offline:
-                return ("未连接", "点下面的按钮登录校园网", Resource.Color.md_tertiary, false);
+                return new StateView(Str(Resource.String.state_offline),
+                    Str(Resource.String.state_offline_sub),
+                    Resource.Attribute.colorTertiary, Resource.Drawable.ic_status_offline, false);
             case ConnState.Failed when portalDown:
-                return ("未接入校园网", "请先连接校园 Wi-Fi 或网线", Resource.Color.md_on_surface_variant, false);
+                return new StateView(Str(Resource.String.state_not_campus),
+                    Str(Resource.String.state_not_campus_sub),
+                    Resource.Attribute.colorOnSurfaceVariant, Resource.Drawable.ic_status_offline, false);
             case ConnState.Failed:
                 string why = result?.Message is { Length: > 0 } m && m != "未认证"
                     ? m
-                    : "账号或密码可能不对";
-                return ("认证失败", why, Resource.Color.md_error, false);
+                    : Str(Resource.String.state_failed_reason_default);
+                return new StateView(Str(Resource.String.state_failed), why,
+                    Resource.Attribute.colorError, Resource.Drawable.ic_status_failed, false);
             default:
-                return ("准备就绪", "正在读取本机状态…", Resource.Color.md_on_surface_variant, false);
+                return new StateView(Str(Resource.String.state_ready),
+                    Str(Resource.String.state_ready_sub),
+                    Resource.Attribute.colorOnSurfaceVariant, Resource.Drawable.ic_status_unknown, false);
         }
     }
 
-    private Color ResColor(int id) => Resources!.GetColor(id, Theme);
+    private StateView DemoStatusView()
+    {
+        return (_demoIndex % 5) switch
+        {
+            0 => new StateView(Str(Resource.String.state_connected),
+                Str(Resource.String.state_connected_auto),
+                Resource.Attribute.colorPrimary, Resource.Drawable.ic_status_connected, false),
+            1 => new StateView(Str(Resource.String.state_connecting),
+                Str(Resource.String.state_connecting_sub),
+                Resource.Attribute.colorPrimary, Resource.Drawable.ic_status_connecting, true),
+            2 => new StateView(Str(Resource.String.state_offline),
+                Str(Resource.String.state_offline_sub),
+                Resource.Attribute.colorTertiary, Resource.Drawable.ic_status_offline, false),
+            3 => new StateView(Str(Resource.String.state_not_campus),
+                Str(Resource.String.state_not_campus_sub),
+                Resource.Attribute.colorOnSurfaceVariant, Resource.Drawable.ic_status_offline, false),
+            _ => new StateView(Str(Resource.String.state_failed),
+                Str(Resource.String.state_failed_reason_default),
+                Resource.Attribute.colorError, Resource.Drawable.ic_status_failed, false)
+        };
+    }
 
     private static string ShortAccount(string? account)
     {
@@ -286,16 +399,17 @@ public sealed partial class MainActivity
         return at > 0 ? account[..at] : account;
     }
 
-    private static string FormatDuration(string? loginTime)
+    private string FormatDuration(string? loginTime)
     {
-        if (string.IsNullOrWhiteSpace(loginTime)) return "—";
-        if (!DateTime.TryParse(loginTime, out var at)) return "—";
+        if (string.IsNullOrWhiteSpace(loginTime)) return Str(Resource.String.value_empty_dash);
+        if (!DateTime.TryParse(loginTime, out var at)) return Str(Resource.String.value_empty_dash);
         var span = DateTime.Now - at;
-        if (span < TimeSpan.Zero) return "刚刚";
-        if (span.TotalMinutes < 1) return "刚刚";
-        if (span.TotalHours < 1) return $"{(int)span.TotalMinutes} 分钟";
-        if (span.TotalDays < 1) return $"{(int)span.TotalHours} 小时 {(int)span.Minutes} 分";
-        return $"{(int)span.TotalDays} 天 {(int)span.Hours} 小时";
+        if (span < TimeSpan.Zero) return Str(Resource.String.duration_just_now);
+        if (span.TotalMinutes < 1) return Str(Resource.String.duration_just_now);
+        if (span.TotalHours < 1) return Str(Resource.String.duration_minutes, (int)span.TotalMinutes);
+        if (span.TotalDays < 1)
+            return Str(Resource.String.duration_hours_minutes, (int)span.TotalHours, (int)span.Minutes);
+        return Str(Resource.String.duration_days_hours, (int)span.TotalDays, (int)span.Hours);
     }
 
     private void RenderState()
@@ -304,31 +418,57 @@ public sealed partial class MainActivity
         var state = coordinator.State;
         var result = coordinator.LastResult;
         bool portalDown = _runtime.PortalDown;
-        var view = DescribeState(state, result, portalDown);
+        bool demo = _runtime.DemoMode;
+        var view = demo ? DemoStatusView() : DescribeState(state, result, portalDown);
+        var color = ThemeColor(view.ColorAttr);
 
         _stateTitle.Text = view.Title;
-        _stateTitle.SetTextColor(ResColor(view.ColorRes));
+        _stateTitle.SetTextColor(color);
+        _stateIcon.SetImageResource(view.IconRes);
+        _stateIcon.SetColorFilter(color);
         _stateSubtitle.Text = view.Subtitle;
+
+        if (demo)
+        {
+            _valueAccount.Text = Str(Resource.String.demo_mode_account);
+            _valueOperator.Text = Str(Resource.String.operator_mobile);
+            string demoIp = Str(Resource.String.demo_mode_ip);
+            _valueIp.Text = demoIp;
+            _rowIp.Visibility = ViewStates.Visible;
+            _valueDuration.Text = Str(Resource.String.duration_hours_minutes, 2, 15);
+            _rowDuration.Visibility = ViewStates.Visible;
+            _valueCountdown.Text = Str(Resource.String.countdown_format, 12);
+            _rowCountdown.Visibility = ViewStates.Visible;
+            _connectBtn.Text = Str(Resource.String.action_connect);
+            _connectBtn.Enabled = true;
+            _btnDisconnect.Enabled = false;
+            _quickAccount.Text = Str(Resource.String.demo_mode_account);
+            _captchaPanel.Visibility = ViewStates.Gone;
+            UpdateGuideCard();
+            return;
+        }
 
         string account = result?.Account ?? _runtime.Profiles.Resolve(_runtime.Access.GetCurrent()).Account;
         if (string.IsNullOrWhiteSpace(account)) account = _runtime.Store.Settings.Account;
-        _valueAccount.Text = string.IsNullOrWhiteSpace(account) ? "未设置" : ShortAccount(account);
+        _valueAccount.Text = string.IsNullOrWhiteSpace(account)
+            ? Str(Resource.String.value_unset)
+            : ShortAccount(account);
 
         var op = state == ConnState.Online
             ? PortalClient.ResolveOperatorFromPortalAccount(result?.Account, coordinator.ActiveOperator)
             : coordinator.ActiveOperator;
-        _valueOperator.Text = SnnuRuntime.OperatorName(op);
+        _valueOperator.Text = Str(SnnuRuntime.OperatorNameRes(op));
 
         string ip = state == ConnState.Online ? result?.Ip ?? "" : "";
         _valueIp.Text = ip;
         _rowIp.Visibility = ip.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
 
-        _connectBtn.Text = SnnuRuntime.LoginActionLabelFor(state, portalDown);
+        _connectBtn.Text = Str(SnnuRuntime.LoginActionLabelRes(state, portalDown));
         _connectBtn.Enabled = !view.Busy;
         _btnDisconnect.Enabled = state == ConnState.Online;
 
         _quickAccount.Text = string.IsNullOrWhiteSpace(_runtime.Store.Settings.Account)
-            ? "还没填学号"
+            ? Str(Resource.String.value_account_missing)
             : ShortAccount(_runtime.Store.Settings.Account);
 
         _captchaPanel.Visibility = coordinator.PendingCaptcha is not null ? ViewStates.Visible : ViewStates.Gone;
@@ -339,19 +479,19 @@ public sealed partial class MainActivity
 
     private void UpdateClockTexts()
     {
-        if (_pages is null) return;
+        if (_pages is null || _runtime.DemoMode) return;
         var state = _runtime.Coordinator.State;
         bool online = state == ConnState.Online;
 
         string duration = online ? FormatDuration(_runtime.Coordinator.LastResult?.LoginTime) : "";
-        bool hasDuration = duration.Length > 0 && duration != "—";
+        bool hasDuration = duration.Length > 0 && duration != Str(Resource.String.value_empty_dash);
         _valueDuration.Text = hasDuration ? duration : "";
         _rowDuration.Visibility = hasDuration ? ViewStates.Visible : ViewStates.Gone;
 
         _rowCountdown.Visibility = online ? ViewStates.Visible : ViewStates.Gone;
         string countdown = _runtime.ChecksPaused
-            ? "已暂停"
-            : $"{Math.Max(1, _runtime.SecondsUntilNextCheck)} 秒后";
+            ? Str(Resource.String.countdown_paused)
+            : Str(Resource.String.countdown_format, Math.Max(1, _runtime.SecondsUntilNextCheck));
         _valueCountdown.Text = countdown;
     }
 
@@ -380,7 +520,9 @@ public sealed partial class MainActivity
         }
         if (_currentPage != PageHome) ShowPage(PageHome);
         _captchaPanel.Visibility = ViewStates.Visible;
-        _captchaHint.Text = string.IsNullOrWhiteSpace(captcha.Hint) ? "按图输入后按回车" : captcha.Hint;
+        _captchaHint.Text = string.IsNullOrWhiteSpace(captcha.Hint)
+            ? Str(Resource.String.captcha_hint_default)
+            : captcha.Hint;
         try
         {
             var bitmap = BitmapFactory.DecodeByteArray(captcha.Bytes, 0, captcha.Bytes.Length);
@@ -395,10 +537,11 @@ public sealed partial class MainActivity
 
     private async Task SubmitCaptchaAsync()
     {
+        if (_runtime.DemoMode) return;
         string code = _captchaInput.Text?.Trim() ?? "";
         if (code.Length == 0)
         {
-            _captchaHint.Text = "还没填验证码";
+            _captchaHint.Text = Str(Resource.String.captcha_error_empty);
             _captchaInput.RequestFocus();
             return;
         }
@@ -410,7 +553,7 @@ public sealed partial class MainActivity
         }
         catch (Exception ex)
         {
-            _runtime.AddEvent("验证码提交失败：" + ex.Message);
+            _runtime.AddEvent(Str(Resource.String.event_captcha_submit_failed, ex.Message));
         }
         finally
         {
@@ -421,12 +564,23 @@ public sealed partial class MainActivity
 
     private async Task RefreshCaptchaAsync()
     {
+        if (_runtime.DemoMode) return;
         try { await _runtime.Coordinator.RefreshCaptchaAsync(); }
-        catch (Exception ex) { _runtime.AddEvent("刷新验证码失败：" + ex.Message); }
+        catch (Exception ex)
+        {
+            _runtime.AddEvent(Str(Resource.String.event_captcha_refresh_failed, ex.Message));
+        }
     }
 
     private async Task OnConnectClickedAsync(Operator? outlet)
     {
+        if (_runtime.DemoMode)
+        {
+            _demoIndex++;
+            RenderState();
+            await Task.CompletedTask;
+            return;
+        }
         if (_runtime.PortalDown && outlet is null)
         {
             await RefreshStatusAsync();
@@ -439,15 +593,15 @@ public sealed partial class MainActivity
         var profile = _runtime.Profiles.Resolve();
         if (string.IsNullOrWhiteSpace(profile.Account))
         {
-            _runtime.AddEvent("请先填写学号");
-            ShowStatusNotice("请先填写学号后再连接");
+            _runtime.AddEvent(Str(Resource.String.error_need_account));
+            ShowStatusNotice(Str(Resource.String.error_need_account_connect));
             ShowPage(PageSettings);
             return;
         }
         if (string.IsNullOrEmpty(profile.Password))
         {
-            _runtime.AddEvent("请先填写密码");
-            ShowStatusNotice("请先填写密码后再连接");
+            _runtime.AddEvent(Str(Resource.String.error_need_password));
+            ShowStatusNotice(Str(Resource.String.error_need_password_connect));
             ShowPage(PageSettings);
             return;
         }
@@ -463,7 +617,7 @@ public sealed partial class MainActivity
         }
         catch (Exception ex)
         {
-            _runtime.AddEvent("登录操作失败：" + ex.Message);
+            _runtime.AddEvent(Str(Resource.String.event_login_failed, ex.Message));
         }
         finally
         {
@@ -473,6 +627,13 @@ public sealed partial class MainActivity
 
     private async Task RefreshStatusAsync()
     {
+        if (_runtime.DemoMode)
+        {
+            _demoIndex++;
+            RenderState();
+            await Task.CompletedTask;
+            return;
+        }
         _btnRefreshStatus.Enabled = false;
         _statusNotice.Visibility = ViewStates.Gone;
         try
@@ -482,7 +643,7 @@ public sealed partial class MainActivity
         }
         catch (Exception ex)
         {
-            ShowStatusNotice("刷新失败：" + ex.Message);
+            ShowStatusNotice(Str(Resource.String.error_refresh_failed, ex.Message));
         }
         finally
         {
@@ -492,27 +653,29 @@ public sealed partial class MainActivity
 
     private void ConfirmDisconnect()
     {
-        if (_runtime.Coordinator.State != ConnState.Online) return;
+        if (_runtime.DemoMode || _runtime.Coordinator.State != ConnState.Online) return;
         var builder = new MaterialAlertDialogBuilder(this);
-        builder.SetTitle("断开本机连接？");
-        builder.SetMessage("断开后校园网会马上掉线。开了「掉线自动重连」的话，稍后会自动连回来。");
-        builder.SetPositiveButton("断开", async (_, _) => await DisconnectSelfAsync());
-        builder.SetNegativeButton("取消", (_, _) => { });
+        builder.SetTitle(Resource.String.dialog_disconnect_title);
+        builder.SetMessage(Resource.String.dialog_disconnect_message);
+        builder.SetPositiveButton(Resource.String.action_disconnect, async (_, _) => await DisconnectSelfAsync());
+        builder.SetNegativeButton(Resource.String.action_cancel, (_, _) => { });
         builder.Show();
     }
 
     private async Task DisconnectSelfAsync()
     {
-        _runtime.AddEvent("正在断开本机连接…");
+        _runtime.AddEvent(Str(Resource.String.event_disconnect_start));
         try
         {
             bool ok = await _runtime.Devices.DisconnectSelfAsync();
-            _runtime.AddEvent(ok ? "本机连接已断开" : "操作未完成，请刷新设备列表后重试");
+            _runtime.AddEvent(Str(ok
+                ? Resource.String.event_disconnect_ok
+                : Resource.String.event_disconnect_retry));
             if (ok) _runtime.Coordinator.RequestImmediateCheck();
         }
         catch (Exception ex)
         {
-            _runtime.AddEvent("断开本机失败：" + ex.Message);
+            _runtime.AddEvent(Str(Resource.String.event_disconnect_failed, ex.Message));
         }
     }
 
@@ -523,7 +686,7 @@ public sealed partial class MainActivity
         _runtime.Store.Settings.Operator = op;
         if (!_runtime.SaveSettings(out var error))
         {
-            _runtime.AddEvent("设置保存失败：" + error);
+            _runtime.AddEvent(Str(Resource.String.event_settings_save_failed, error));
             LoadHomeToUi();
             return;
         }
@@ -534,10 +697,12 @@ public sealed partial class MainActivity
         }
 
         var builder = new MaterialAlertDialogBuilder(this);
-        builder.SetTitle("换到「" + SnnuRuntime.OperatorName(op) + "」？");
-        builder.SetMessage("现在这条连接还挂在原来的出口上。要立刻重新登录吗？不重连的话，下一次掉线后才会用新出口。");
-        builder.SetPositiveButton("立刻重连", async (_, _) => await OnConnectClickedAsync(op));
-        builder.SetNegativeButton("以后再说", (_, _) => { });
+        builder.SetTitle(Str(Resource.String.dialog_switch_operator_title,
+            Str(SnnuRuntime.OperatorNameRes(op))));
+        builder.SetMessage(Resource.String.dialog_switch_operator_message);
+        builder.SetPositiveButton(Resource.String.action_reconnect_now,
+            async (_, _) => await OnConnectClickedAsync(op));
+        builder.SetNegativeButton(Resource.String.action_later, (_, _) => { });
         builder.Show();
     }
 
@@ -551,6 +716,11 @@ public sealed partial class MainActivity
 
     private async Task RefreshDevicesAsync()
     {
+        if (_runtime.DemoMode)
+        {
+            RenderDevices();
+            return;
+        }
         _btnDeviceRefresh.Enabled = false;
         try
         {
@@ -560,7 +730,7 @@ public sealed partial class MainActivity
         }
         catch (Exception ex)
         {
-            _runtime.AddEvent("设备读取失败：" + ex.Message);
+            _runtime.AddEvent(Str(Resource.String.event_device_refresh_failed, ex.Message));
         }
         finally
         {
@@ -569,24 +739,31 @@ public sealed partial class MainActivity
         }
     }
 
-    private static string DescribeDevices(DeviceListState state, int count, bool enabled, int threshold)
+    private string DescribeDevices(DeviceListState state, int count, bool enabled, int threshold)
     {
-        if (state == DeviceListState.Idle) return "在线设备：尚未读取";
+        if (state == DeviceListState.Idle) return Str(Resource.String.device_summary_idle);
         if (count == 0)
         {
             return state switch
             {
-                DeviceListState.Loading => "在线设备：正在读取…",
-                DeviceListState.Failed => "在线设备暂时读不到",
-                _ => "在线设备：当前没有设备"
+                DeviceListState.Loading => Str(Resource.String.device_summary_loading),
+                DeviceListState.Failed => Str(Resource.String.device_summary_failed),
+                _ => Str(Resource.String.device_summary_none)
             };
         }
-        return enabled ? $"当前 {count} 台设备在线 · 上限 {threshold} 台" : $"当前 {count} 台设备在线";
+        return enabled
+            ? Str(Resource.String.device_summary_limit_format, count, threshold)
+            : Str(Resource.String.device_summary_format, count);
     }
 
     private void RenderDevices()
     {
         if (_deviceList is null) return;
+        if (_runtime.DemoMode)
+        {
+            RenderDemoDevices();
+            return;
+        }
         var dm = _runtime.Devices;
         var settings = _runtime.Store.Settings;
         bool loading = dm.State == DeviceListState.Loading;
@@ -612,7 +789,9 @@ public sealed partial class MainActivity
             if (device.IsCurrent || !device.CanForceOffline)
             {
                 offlineBtn.Enabled = false;
-                offlineBtn.Text = device.IsCurrent ? "本机" : "下线";
+                offlineBtn.Text = device.IsCurrent
+                    ? Str(Resource.String.device_self_tag)
+                    : Str(Resource.String.action_offline);
             }
             else
             {
@@ -625,33 +804,66 @@ public sealed partial class MainActivity
             ? ViewStates.Visible : ViewStates.Gone;
         _deviceEmpty.Text = dm.State switch
         {
-            DeviceListState.Loading => "正在从认证门户读取在线设备…",
-            DeviceListState.Ready => "认证门户当前没有返回在线设备。",
-            _ => "尚未读取，点击刷新查看在线设备。"
+            DeviceListState.Loading => Str(Resource.String.device_empty_loading),
+            DeviceListState.Ready => Str(Resource.String.device_empty_none),
+            _ => Str(Resource.String.device_empty_idle)
         };
 
         bool failed = dm.State == DeviceListState.Failed || !string.IsNullOrEmpty(dm.Error);
         _deviceErrorRow.Visibility = failed ? ViewStates.Visible : ViewStates.Gone;
-        if (failed) _deviceErrorText.Text = "设备读取失败：" + dm.Error;
+        if (failed) _deviceErrorText.Text = Str(Resource.String.device_error_format, dm.Error);
+    }
+
+    private void RenderDemoDevices()
+    {
+        _deviceSummary.Text = Str(Resource.String.device_summary_format, 2);
+        _btnDeviceRefresh.Enabled = true;
+        _deviceList.RemoveAllViews();
+        var inflater = LayoutInflater.From(this)!;
+        foreach (var (name, ip, current) in new[]
+                 {
+                     (Str(Resource.String.demo_device_self), Str(Resource.String.demo_mode_ip), true),
+                     (Str(Resource.String.demo_device_laptop), "10.0.0.23", false)
+                 })
+        {
+            var row = inflater.Inflate(Resource.Layout.item_device, _deviceList, false)!;
+            row.FindViewById<TextView>(Resource.Id.device_name)!.Text = name;
+            row.FindViewById<TextView>(Resource.Id.device_current_tag)!.Visibility =
+                current ? ViewStates.Visible : ViewStates.Gone;
+            row.FindViewById<TextView>(Resource.Id.device_ip)!.Text = ip;
+            row.FindViewById<TextView>(Resource.Id.device_detail)!.Visibility = ViewStates.Gone;
+            row.FindViewById<TextView>(Resource.Id.device_status)!.Text = Str(Resource.String.device_status_online);
+            var offlineBtn = row.FindViewById<Button>(Resource.Id.device_offline_btn)!;
+            offlineBtn.Enabled = !current;
+            offlineBtn.Text = current
+                ? Str(Resource.String.device_self_tag)
+                : Str(Resource.String.action_offline);
+            _deviceList.AddView(row);
+        }
+        _deviceEmpty.Visibility = ViewStates.Gone;
+        _deviceErrorRow.Visibility = ViewStates.Gone;
     }
 
     private async Task TakeDeviceOfflineAsync(OnlineDevice device, Button button)
     {
+        if (_runtime.DemoMode) return;
         if (device.IsCurrent || !device.CanForceOffline)
         {
-            _runtime.AddEvent("这是本机的连接，请用「断开本机」");
+            _runtime.AddEvent(Str(Resource.String.event_device_take_offline_self));
             return;
         }
         button.Enabled = false;
-        _runtime.AddEvent($"正在下线 {device.DisplayName}（{device.Ip}）…");
+        _runtime.AddEvent(Str(Resource.String.event_device_taking_offline, device.DisplayName, device.Ip));
         try
         {
             bool ok = await _runtime.Devices.TakeOfflineAsync(device);
-            _runtime.AddEvent(ok ? $"{device.DisplayName} 已下线" : "下线未完成，请刷新设备列表后重试");
+            _runtime.AddEvent(Str(ok
+                ? Resource.String.event_device_offline_done
+                : Resource.String.event_device_offline_retry, device.DisplayName));
         }
         catch (Exception ex)
         {
-            _runtime.AddEvent("下线失败：" + ex.Message);
+            _runtime.AddEvent(Str(Resource.String.event_device_offline_failed, ex.Message));
         }
         finally
         {
@@ -665,7 +877,8 @@ public sealed partial class MainActivity
     {
         if (_logList is null) return;
         var events = _runtime.EventsSnapshot;
-        _logCount.Text = $"{events.Count} 条";
+        _logCount.Text = Str(Resource.String.log_count_format, events.Count);
+        _logCount.Visibility = ViewStates.Visible;
         _logList.RemoveAllViews();
         var inflater = LayoutInflater.From(this)!;
         for (int i = events.Count - 1; i >= 0; i--)
@@ -687,8 +900,8 @@ public sealed partial class MainActivity
         {
             var clipboard = (ClipboardManager?)GetSystemService(ClipboardService);
             if (clipboard is not null)
-                clipboard.PrimaryClip = ClipData.NewPlainText("SNNUAutoLogin 日志", text);
-            Toast.MakeText(this, "日志已复制到剪贴板", ToastLength.Short)?.Show();
+                clipboard.PrimaryClip = ClipData.NewPlainText("SNNUAutoLogin", text);
+            ShowMessage(Str(Resource.String.message_log_copied));
         }
         catch (Exception) { }
     }

@@ -41,7 +41,9 @@ public sealed class SnnuRuntime
 
         Store = new AndroidCredentials(context);
         Store.Load();
+        Prefs = new AndroidPreferences(context);
         Access = new AndroidNetworkAccess(context);
+        Access.ApplyProcessNetworkBinding();
         Portal = new PortalClient();
         Ports = new PortalPortDiscovery(Portal);
         Profiles = new ConnectionProfileResolver(Store, Access, Ports, allowDefaultRulePassword: true);
@@ -68,7 +70,7 @@ public sealed class SnnuRuntime
             Probe,
             () => Profiles.Resolve().Port,
             () => Coordinator.RequestReauthenticate(),
-            text => AddEvent("同时在线设备监测：" + text));
+            text => AddEvent(_context.GetString(Resource.String.event_guard_prefix) + (text ?? "")));
 
         Coordinator.StateChanged += (_, _) => StateChanged?.Invoke();
         Coordinator.CaptchaChanged += () => CaptchaChanged?.Invoke();
@@ -77,10 +79,11 @@ public sealed class SnnuRuntime
         Devices.Changed += () => DevicesChanged?.Invoke();
         Guard.Changed += status => RunOnMain(() => GuardChanged?.Invoke(status));
 
-        AddEvent("程序启动");
+        AddEvent(_context.GetString(Resource.String.event_app_start));
     }
 
     public AndroidCredentials Store { get; }
+    public AndroidPreferences Prefs { get; }
     public AndroidNetworkAccess Access { get; }
     public PortalClient Portal { get; }
     public PortalPortDiscovery Ports { get; }
@@ -99,6 +102,7 @@ public sealed class SnnuRuntime
 
     public bool Started => _started;
     public bool BackgroundStopped => _backgroundStopped;
+    public bool DemoMode { get; set; }
     public bool PortalDown => Coordinator.PortalDown;
     public bool ChecksPaused => Coordinator.PeriodicPaused;
 
@@ -143,7 +147,7 @@ public sealed class SnnuRuntime
         _backgroundStopped = true;
         Coordinator.PeriodicPaused = true;
         Guard.PeriodicPaused = true;
-        AddEvent("已退出后台巡检");
+        AddEvent(_context.GetString(Resource.String.event_background_stopped));
     }
 
     public void ResumeBackground()
@@ -154,7 +158,7 @@ public sealed class SnnuRuntime
         Guard.PeriodicPaused = false;
         Coordinator.RequestImmediateCheck();
         Guard.NotifyNetworkChanged();
-        AddEvent("已恢复后台巡检");
+        AddEvent(_context.GetString(Resource.String.event_background_resumed));
     }
 
     public void RunOnMain(Action action)
@@ -217,33 +221,36 @@ public sealed class SnnuRuntime
     {
         RunOnMain(() =>
         {
+            Access.ApplyProcessNetworkBinding();
             Access.Invalidate();
             Ports.Invalidate();
             Profiles.SetDiscoveredPort(0);
             Devices.Invalidate();
             Coordinator.InvalidateNetwork();
             Guard.NotifyNetworkChanged();
-            AddEvent("检测到网络状态变化，立即重新认证");
+            AddEvent(_context.GetString(Resource.String.event_network_changed));
         });
     }
 
-    public static string LoginActionLabelFor(ConnState state, bool portalDown) => portalDown
-        ? "重新检测"
+    public static int LoginActionLabelRes(ConnState state, bool portalDown) => portalDown
+        ? Resource.String.action_recheck
         : state switch
         {
-            ConnState.Online => "重新登录",
-            ConnState.Connecting => "正在认证…",
-            _ => "立即连接"
+            ConnState.Online => Resource.String.action_reconnect,
+            ConnState.Connecting => Resource.String.action_connecting,
+            _ => Resource.String.action_connect
         };
 
-    public static string OperatorName(Operator op) => op switch
+    public static int OperatorNameRes(Operator op) => op switch
     {
-        Operator.Campus => "校园网直连",
-        Operator.Mobile => "中国移动",
-        Operator.Unicom => "中国联通",
-        Operator.Telecom => "中国电信",
-        _ => "校园网直连"
+        Operator.Campus => Resource.String.operator_campus,
+        Operator.Mobile => Resource.String.operator_mobile,
+        Operator.Unicom => Resource.String.operator_unicom,
+        Operator.Telecom => Resource.String.operator_telecom,
+        _ => Resource.String.operator_campus
     };
+
+    public string OperatorLabel(Operator op) => _context.GetString(OperatorNameRes(op));
 
     public static readonly Operator[] Operators =
     {
@@ -252,16 +259,17 @@ public sealed class SnnuRuntime
 
     public string NotificationText()
     {
-        string label = Coordinator.State switch
+        int labelRes = Coordinator.State switch
         {
-            ConnState.Online => "已连接",
-            ConnState.CaptchaRequired => "需要验证码",
-            ConnState.Connecting => "正在认证",
-            ConnState.Offline => Coordinator.PortalDown ? "未接入校园网" : "未连接",
-            ConnState.Failed => Coordinator.PortalDown ? "未接入校园网" : "认证失败",
-            ConnState.Checking => "正在检测",
-            _ => "待机"
+            ConnState.Online => Resource.String.state_connected,
+            ConnState.CaptchaRequired => Resource.String.captcha_title,
+            ConnState.Connecting => Resource.String.state_connecting,
+            ConnState.Offline => Coordinator.PortalDown ? Resource.String.state_not_campus : Resource.String.state_offline,
+            ConnState.Failed => Coordinator.PortalDown ? Resource.String.state_not_campus : Resource.String.state_failed,
+            ConnState.Checking => Resource.String.state_checking,
+            _ => Resource.String.state_ready
         };
+        string label = _context.GetString(labelRes) ?? "";
         string? ip = Coordinator.State == ConnState.Online ? Coordinator.LastResult?.Ip : null;
         return string.IsNullOrWhiteSpace(ip) ? label : $"{label} · {ip}";
     }
