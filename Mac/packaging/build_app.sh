@@ -45,18 +45,13 @@ chmod 0755 "$app/Contents/Resources/agent/snnuautologin"
 
 sed "s/__VERSION__/$version/g" "$root/Mac/packaging/Info.plist" > "$app/Contents/Info.plist"
 
-# 图标：用现有的 256px PNG 生成 iconset（没有 iconutil 就跳过，不影响运行）
-if [[ -f "$root/Windows/Assets/app_256.png" ]] && command -v iconutil >/dev/null 2>&1; then
+# 图标：直接用 docs/branding/icons-v2/macos/AppIcon.iconset 的 10 张苹果命名 PNG，
+# 原样交给 iconutil 生成 .icns（不再从 Windows/Assets/app_256.png 缩放拼 iconset）。
+iconset_src="$root/docs/branding/icons-v2/macos/AppIcon.iconset"
+[[ -d "$iconset_src" ]] || { echo "找不到图标源：$iconset_src" >&2; exit 2; }
+if command -v iconutil >/dev/null 2>&1; then
     iconset="$stage/AppIcon.iconset"
-    mkdir -p "$iconset"
-    for spec in "16:16x16" "32:16x16@2x" "32:32x32" "64:32x32@2x" \
-                "128:128x128" "256:128x128@2x" "256:256x256" "512:256x256@2x" \
-                "512:512x512" "1024:512x512@2x"; do
-        size="${spec%%:*}"
-        name="${spec#*:}"
-        sips -z "$size" "$size" "$root/Windows/Assets/app_256.png" \
-            --out "$iconset/icon_${name}.png" >/dev/null
-    done
+    cp -R "$iconset_src" "$iconset"
     iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 fi
 
