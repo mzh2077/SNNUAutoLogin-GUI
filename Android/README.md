@@ -4,13 +4,24 @@ Android 端使用原生控件和 Material 3（Material Components for Android）
 
 ## 功能
 
-- 主页显示连接状态、账号、出口、IP、在线时长和下次检查倒计时；首次使用时有账号引导卡片。
-- 支持手动连接、重新登录、重新检测、断开本机，以及门户要求时的图形验证码。
-- 读取在线设备列表，可以把其他设备下线；本机连接需要在主页断开。
-- 前台服务常驻通知栏，按设定间隔检查在线状态，掉线后自动重连；通知里的「退出后台」会停止服务并暂停巡检，下次打开应用后恢复。
-- 设置页保存学号、密码、出口，以及开机自动启动、掉线自动重连、锁屏时保持在线。
-- 高级设置包含在线检查间隔、定时重新认证、同时在线设备监测、网络连通性检测（探测地址与超时）、按网络匹配账号的连接规则及规则文本复制同步。
-- 关于页显示版本、门户地址、源代码与问题反馈入口。
+- 界面使用 Material 3（Material Components for Android）与 XML 视图：底部导航只有「主页」「设置」两个顶级页面，「关于」从设置页底部进入独立二级页面；Android 12 及以上跟随系统动态取色，低版本使用应用品牌色板，支持深色模式、边到边显示、平板/横屏 600dp 居中与 200% 字体缩放。
+- 主页顶部显示状态区（图标、标题、说明、语义色，覆盖已连接/正在认证/未连接/未接入校园网/认证失败等状态）与信息行（账号、出口、本机 IP、已连接时长、下次检查，无值时隐藏），首次使用显示账号引导；支持手动连接、重新登录、重新检测、断开本机，以及门户要求时的图形验证码。
+- 主页「快捷设置」提供账号、出口、开机自动启动、掉线自动重连；「在线设备」与「最近事件」默认折叠，展开后读取或操作。
+- 设置页分为「账号与出口」「通用」「高级」三组：通用包含开机自动启动、掉线自动重连、锁屏时保持在线、连接提醒开关、后台运行引导（电池优化白名单与国产系统自启动入口）及通知权限提示；高级包含在线检查间隔、定时重新认证、同时在线设备监测与设备数上限、网络连通性检测（探测地址与超时）、连接规则（增删改、上下移、复制/粘贴同步）。
+- 前台服务常驻低重要性通知显示当前状态，通知含「重新连接」与「退出后台」操作；「连接提醒」渠道在掉线或认证失败时通知，可在设置页关闭。
+- 监听 Wi-Fi 连接/断开回调并做 2 秒防抖，随后触发重新检测；认证请求通过进程网络绑定优先走 Wi-Fi。
+- 快捷设置磁贴「校园网」点击触发重新登录并显示已连接/未连接；长按桌面图标有「立即连接」快捷方式。
+- 关于页显示版本、认证门户地址、源代码、问题反馈、PolyForm Noncommercial 1.0 许可与图标致谢（Microsoft Fluent System Icons，MIT）。
+
+### 界面预览（演示模式）
+
+Debug 构建可用演示数据预览界面，不启动后台服务、不读取真实账号、不发起任何认证请求，每 2.5 秒在 5 种主页状态间轮换：
+
+```bash
+adb shell am start -n org.snnuautologin.prototype/.MainActivity --ez demo true
+```
+
+Release 构建不包含该入口；任务说明中的 `--demo` 在 Android 上等价于上述 Intent 布尔参数。
 
 ## 安装与使用
 
@@ -20,15 +31,17 @@ Android 端使用原生控件和 Material 3（Material Components for Android）
 
 ## 数据与权限
 
-设置保存在应用私有目录的 `settings.json`，密码保存在同目录的 `secrets.json`。密码用 Android Keystore 中的 AES-GCM 密钥加密后写入，磁盘上没有明文；应用关闭了系统备份（`android:allowBackup="false"`）。
+设置保存在应用私有目录的 `settings.json`，密码保存在同目录的 `secrets.json`。密码用 Android Keystore 中的 AES-GCM 密钥加密后写入，磁盘上没有明文；应用关闭了系统备份（`android:allowBackup="false"`）。旧版本保存的同一格式凭据可直接沿用。
 
-- `INTERNET`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`：访问认证门户与判断当前接入方式。
-- `ACCESS_FINE_LOCATION`：Android 读取当前 Wi-Fi 名称需要位置权限，只用于匹配「无线（指定 SSID）」规则和界面展示。应用启动时不主动申请，只有添加按 SSID 匹配的规则且当前读不到 Wi-Fi 名称时才请求；未授权时按 SSID 匹配的规则无法生效。
-- `POST_NOTIFICATIONS`：Android 13 及以上用于显示后台巡检的通知。
-- `RECEIVE_BOOT_COMPLETED`：开启「开机自动启动」后，开机时拉起前台服务。
-- `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`WAKE_LOCK`：维持后台巡检和锁屏时保持在线。
+- `INTERNET`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`：访问认证门户、判断接入方式与绑定 Wi-Fi 网络。
+- `ACCESS_FINE_LOCATION`：Android 12 及以下读取 Wi-Fi 名称需要；应用启动时不申请，只有保存或选择「无线（指定 SSID）」连接规则且当前读不到名称时才请求。
+- `NEARBY_WIFI_DEVICES`（`neverForLocation`）：Android 13 及以上读取 Wi-Fi 名称改用该权限；仅在保存或选择按 SSID 匹配的连接规则时请求，拒绝后此类规则回退为不区分名称并在连接规则区显示一行说明。
+- `POST_NOTIFICATIONS`：Android 13 及以上显示前台服务通知与连接提醒。仅在首次启动请求一次，拒绝后仍可使用，设置页显示说明行与系统通知设置入口，不重复弹窗。
+- `RECEIVE_BOOT_COMPLETED`：开启「开机自动启动」后，开机时拉起前台服务。当前 `targetSdk=34`；Android 15 对 `targetSdk 35+` 应用从开机广播启动 `dataSync` 前台服务有限制，将来升级 targetSdk 时需改为 `specialUse` 或降级为 WorkManager 提醒。
+- `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`WAKE_LOCK`：维持后台巡检和锁屏时保持在线（前台服务类型 `dataSync`）。
+- `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`：设置页「后台运行」引导中跳转系统电池优化白名单；应用只展示说明与按钮，不强制弹窗，跳转失败时打开应用详情页。
 
-部分厂商系统会限制后台自启或清理前台服务，被清理后需要重新打开应用。学校门户使用明文 HTTP，请只在可信的校园网络中使用。
+明文 HTTP 通过 `res/xml/network_security_config.xml` 仅放行认证门户 `202.117.144.205`（Android 7 及以上生效）；Android 6 由 `android:usesCleartextTraffic="true"` 兼容。部分厂商系统会限制后台自启或清理前台服务，被清理后需要重新打开应用。请只在可信的校园网络中使用。
 
 ## 本地构建
 
