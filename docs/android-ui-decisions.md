@@ -73,8 +73,8 @@
 | D13 | Android 12+ 的「后台运行」引导优先尝试打开电池优化白名单（`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`）；对小米/华为/荣耀/OPPO/vivo 尝试跳转厂商自启动管理页，失败则打开应用详情页；不弹强制权限对话框 | 任务要求；跳转失败有系统应用详情兜底 |
 | D14 | 连接提醒、通知权限申请标记、Wi-Fi 权限申请标记存 `SharedPreferences`（文件名 `snnu_android_prefs`），不修改 `Shared` 的 `AppSettings` | 这些是 Android 平台专属偏好，避免改动共享结构 |
 | D15 | 凭据保持现有 Keystore AES-GCM 加密方案，不改用 DataStore / EncryptedSharedPreferences，存储路径与别名不变 | 任务要求已加密保持不变，老用户升级不丢账号 |
-| D16 | 调试版增加演示入口：`adb shell am start -n org.snnuautologin.prototype/.MainActivity --ez demo true`（仅 `Debug` 编译生效），不启动后台服务、不读取真实账号、不发起认证请求，每 2.5 秒在 5 种主页状态间自动轮换，点击「立即连接/刷新状态」也可手动切换；Release 不包含该入口 | 没有校园网环境，避免触发真实认证；任务允许与 `--demo` 等价的预览数据模式，Android 没有桌面启动参数，用 Intent 布尔 extra 等价实现 |
-| D17 | 图标从 `C:\Users\pc\Downloads\android-icons.zip` 解压到 `docs/branding/android-icons/`，资源复制到 `Android/Resources/`；`store/play-store-icon-512.png` 复制到 `docs/branding/play-store-icon-512.png` | 任务指定的实际资源目录是 `Android/Resources/`，不是 Gradle 的 `app/src/main/res/` |
+| D16 | 调试版增加演示入口：`adb shell am start -n org.snnuautologin.prototype/.MainActivity --ez demo true`（仅 `Debug` 编译生效）。演示使用独立 `SnnuRuntime` 实例（不进入全局单例），不启动后台服务、不绑定进程网络、不读写真实设置/凭据/平台偏好、不发起认证与探测请求；每 2.5 秒在 5 种主页状态间自动轮换，演示日志/设备/出口/断开均可交互。Release 不包含该入口 | 没有校园网环境，避免触发真实认证；任务允许与 `--demo` 等价的预览数据模式，Android 没有桌面启动参数，用 Intent 布尔 extra 等价实现；独立实例保证演示路径不接触真实账号与磁盘 |
+| D17 | 图标从 `C:\Users\pc\Downloads\android-icons.zip` 解压到 `docs/branding/android-icons/`，资源复制到 `Android/Resources/`；`store/play-store-icon-512.png` 复制到 `docs/branding/play-store-icon-512.png` 并从解压目录移除重复的 `store/` 文件 | 任务指定的实际资源目录是 `Android/Resources/`，不是 Gradle 的 `app/src/main/res/`；商店图标只保留 `docs/branding/` 顶层一份 |
 | D18 | 版本号统一到 2.1.0，Android `versionCode=20100`（2×10000+1×100+0，且大于原 20009）；macOS `CFBundleShortVersionString`/`CFBundleVersion` 由打包脚本从 `Windows/SNNUAutoLogin.csproj` 读取的 2.1.0 替换（2.1.0 相比 2.0.9 递增）；新增只读脚本 `tools/release/check_versions.py` 检查定义好的版本位置 | 任务要求的统一目标与检查方式；历史文档/更新日志旧版本条目不改 |
 
 ## 2. 阶段 1/2：界面重做与命名
@@ -106,7 +106,7 @@
 
 ### 2.3 文案、命名与差异
 
-- 全部界面文案进入 `Android/Resources/values/strings.xml`（299 条 `string`），不引入国际化框架；仅中文。布局 XML 中所有 `text/hint/contentDescription` 均为 `@string` 引用（品牌名 GitHub/Gitee 也已资源化）。
+- 全部界面文案进入 `Android/Resources/values/strings.xml`（302 条 `string`），不引入国际化框架；仅中文。布局 XML 中所有 `text/hint/contentDescription` 均为 `@string` 引用（品牌名 GitHub/Gitee 也已资源化）。
 - C# 中保留的中文字面量只有两类：旧文件 `Android/AndroidCredentials.cs` 中未改动的内部日志/异常字符串（不直接面向界面），以及业务比较字符串 `"未认证"`（`MainActivity.Home.cs`）与 `"获取在线设备失败"`（`MainActivity.ConnectionSettings.cs`，用于识别共享后端 `DeviceGuardService` 返回的提示）。
 - 直白命名：主界面使用 `MainActivity` partial 文件 `MainActivity.cs`、`MainActivity.Home.cs`、`MainActivity.Settings.cs`、`MainActivity.ConnectionSettings.cs`（原 `MainActivity.Advanced.cs` 重命名，`BindAdvanced`→`BindConnectionSettings`，`LoadAdvancedPage`→`LoadConnectionSettingsPage` 等）；布局文件名 `activity_main.xml`、`page_home.xml`、`page_settings.xml`、`page_advanced.xml`、`page_about.xml`、`item_device.xml`、`item_log.xml`、`item_rule.xml`、`dialog_rule.xml`；新增类 `AndroidPreferences`（平台偏好）与 `SnnuTileService`（磁贴服务）。没有使用 Premium/Fancy/Magic/Smart/Ultra/Hero/Glass/Aurora/Nova 或 Enhanced/Advanced/Modern/Manager/Helper/Util 后缀命名。
 - 与 Windows 实际文案的差异（其余界面文案沿用 Windows，例如「先填一下校园网账号」「填好点下面的按钮，连上以后就不用管了。」「在线设备：尚未读取」「掉线、重连、失败会记录在这里」「按网络选账号」等）：
@@ -125,7 +125,9 @@
 
 ### 2.4 演示模式
 
-- 仅 `Debug` 构建读取 `Intent` 的 `demo` 布尔 extra（`#if DEBUG`），`SnnuRuntime.DemoMode` 为真时不启动 `MonitorService`、不注册网络回调、不读取/写入账号、点击连接/刷新只切换演示状态；主页使用假账号、假 IP `10.0.0.8`、2 小时 15 分、12 秒后等演示数据，在线设备展示两条演示设备。每 2.5 秒自动在已连接/正在认证/未连接/未接入校园网/认证失败 5 个状态间轮换，退出后台或暂停时移除轮换回调。
+- 仅 `Debug` 构建读取 `Intent` 的 `demo` 布尔 extra（`#if DEBUG`），通过 `SnnuRuntime.CreateDemo(this)` 创建不进全局单例的独立实例；构造时跳过 `Access.ApplyProcessNetworkBinding()`，`Store.Load()` 在 `persist=false` 下为空操作，`AndroidPreferences` 使用内存值；不启动 `MonitorService`、不注册网络回调、不申请通知/SSID 权限、不调用探测与认证。
+- 演示主页使用假账号、假出口、假 IP `10.0.0.8`、2 小时 15 分、12 秒后等数据，隐藏首次引导卡片；每 2.5 秒在已连接/正在认证/未连接/未接入校园网/认证失败 5 个状态间轮换，点击「立即连接/刷新状态」可手动切换，「断开本机」弹出同样的二次确认并切换到离线状态，快捷出口切换只更新内存演示数据。
+- 演示「在线设备」展示两条假设备，非本机条目可点击下线并从列表移除；演示「最近事件」包含 4 条演示日志（启动、已连接、设备更新、网络变化），展开后可复制或清空；设置页与高级页可操作但只写演示实例的内存（不写 `settings.json`、`secrets.json` 与 `SharedPreferences`），连通性探测按钮直接显示“网络正常”，连接规则当前接入显示虚构的 `SNNU-WiFi`。Release 构建不包含 `CreateDemo`，演示入口判断位于 `#if DEBUG` 内。
 
 ## 3. 阶段 3/4：功能补全与图标替换
 
@@ -188,10 +190,10 @@
 
 ### 3.4 图标替换
 
-- 从 `C://Users//pc//Downloads//android-icons.zip` 解压到 `docs/branding/android-icons/`（含 `preview.png`、`res/`、`store/play-store-icon-512.png`），再把 `res/` 下各密度资源复制进 `Android/Resources/`：覆盖旧 `mipmap-*/ic_launcher.png`，新增 `mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml`（自适应图标，含 `monochrome`）、`mipmap-*/ic_launcher_round.png`、`ic_launcher_foreground.png`、`ic_launcher_monochrome.png`、`drawable-*/ic_stat_snnu.png` 通知/磁贴小图标、`drawable/ic_launcher_background.xml`、`values/ic_launcher_colors.xml`（`ic_launcher_background` 色 #F2F6FC）。
+- 从 `C:\Users\pc\Downloads\android-icons.zip` 解压到 `docs/branding/android-icons/`（保留 `preview.png` 与 `res/`；原 `store/play-store-icon-512.png` 已移到 `docs/branding/play-store-icon-512.png`，解压目录内重复的 `store/` 已删除），再把 `res/` 下各密度资源复制进 `Android/Resources/`：覆盖旧 `mipmap-*/ic_launcher.png`，新增 `mipmap-anydpi-v26/ic_launcher.xml` 与 `ic_launcher_round.xml`（自适应图标，含 `monochrome`）、`mipmap-*/ic_launcher_round.png`、`ic_launcher_foreground.png`、`ic_launcher_monochrome.png`、`drawable-*/ic_stat_snnu.png` 通知/磁贴小图标、`drawable/ic_launcher_background.xml`、`values/ic_launcher_colors.xml`（`ic_launcher_background` 色 #F2F6FC）。
 - 清单使用 `android:icon="@mipmap/ic_launcher"`、`android:roundIcon="@mipmap/ic_launcher_round"`；通知与磁贴小图标统一使用 `@drawable/ic_stat_snnu`；启动画面图标使用 `@mipmap/ic_launcher_foreground`。
 - 删除旧通知图标 `drawable/ic_stat_notify.xml`，并删除改版后无引用的旧绘制图标 `drawable/ic_info.xml`、`drawable/ic_tune.xml`（导航仍使用的 `ic_home.xml`、`ic_settings.xml` 保留）；全仓源码与资源中已无旧图标引用。
-- `store/play-store-icon-512.png` 同时保留在解压目录 `docs/branding/android-icons/store/` 并复制一份到 `docs/branding/play-store-icon-512.png`，不放入 `Android/Resources/`。未重新设计、改色或调整安全区。
+- `store/play-store-icon-512.png` 只保留在 `docs/branding/play-store-icon-512.png`，不放入 `Android/Resources/`。未重新设计、改色或调整安全区。
 
 ## 4. 阶段 5：版本号统一
 
@@ -205,15 +207,16 @@
 
 - 本机使用 `android-toolchain` 中的 .NET 8.0.426（android workload 34.0.43）、Android SDK（platform 34、build-tools 34.0.0）、JDK 17.0.21.1，执行：
   `dotnet build Android/SnnuAndroid.csproj -c Debug -p:AndroidSdkDirectory=... -p:JavaSdkDirectory=...` 与 `... -c Release ...`。
-- 结果：Debug 构建 0 警告 0 错误，Release 构建 0 警告 0 错误；生成 `Android/bin/Debug/net8.0-android/org.snnuautologin.prototype-Signed.apk` 与 Release 对应 APK。新增的 `Xamarin.AndroidX.Core.SplashScreen` 1.0.1.17 还原成功（1.2.0.3 因只支持 net9/net10 报 NU1202，已改用 1.0.1.17）。
+- 结果：Debug 构建 0 警告 0 错误，Release 构建 0 警告 0 错误；生成 `Android/bin/Debug/net8.0-android/org.snnuautologin.prototype-Signed.apk`（17 MB）与 `Android/bin/Release/net8.0-android/org.snnuautologin.prototype-Signed.apk`（20 MB）。新增的 `Xamarin.AndroidX.Core.SplashScreen` 1.0.1.17 还原成功（1.2.0.3 因只支持 net9/net10 报 NU1202，已改用 1.0.1.17）。阶段 7 演示隔离与收尾改动后重新编译 Debug/Release 均为 0 警告 0 错误。
 - 构建为静态编译与打包验证；未运行 `dotnet publish` 的 CI 参数变体，未运行模拟器或真机。
 
 ### 5.2 静态检查
 
 - XML 合法性：解析 `Android/Resources/**/*.xml` 与 `Android/Properties/AndroidManifest.xml` 共 29 个文件，全部通过。
-- 资源引用：脚本检查所有 XML 中 `@string/@drawable/@mipmap/@color/@layout/@xml/@style/@menu` 引用，缺失 0 项（Material 3 内置样式与库资源放行）；`strings.xml` 299 条；布局与非字符串资源 XML 中无硬编码中文（已把 GitHub/Gitee 按钮文案迁入 `strings.xml`）；C# 中无新增硬编码界面中文（仅剩 `AndroidCredentials.cs` 旧内部日志/异常字符串与两处后端消息比较）。
+- 资源引用：脚本检查所有 XML 中 `@string/@drawable/@mipmap/@color/@layout/@xml/@style/@menu` 引用，缺失 0 项（Material 3 内置样式与库资源放行）；`strings.xml` 302 条、无重复、无未使用；布局与非字符串资源 XML 中无硬编码中文（已把 GitHub/Gitee 按钮文案迁入 `strings.xml`）；C# 中无新增硬编码界面中文（仅剩 `AndroidCredentials.cs` 旧内部日志/异常字符串与两处后端消息比较）。
 - 组件与权限（合并后 Manifest 实际检查）：包含 `BootReceiver`（`BOOT_COMPLETED`）、`MainActivity`（LAUNCHER、`android.app.shortcuts` 元数据、`enableOnBackInvokedCallback=true`、`networkSecurityConfig`、`icon`/`roundIcon`）、`MonitorService`（`foregroundServiceType=dataSync`、`exported=false`）、`SnnuTileService`（`BIND_QUICK_SETTINGS_TILE`、`QS_TILE`、`ACTIVE_TILE`）；权限含 `INTERNET`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`、`ACCESS_FINE_LOCATION`、`NEARBY_WIFI_DEVICES`（`neverForLocation`）、`RECEIVE_BOOT_COMPLETED`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`POST_NOTIFICATIONS`、`WAKE_LOCK`、`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`。版本合并结果 `versionCode=20100`、`versionName=2.1.0`、`targetSdk=34`、`minSdk=23`。
 - 旧图标与旧文件：`ic_stat_notify.xml`、`ic_info.xml`、`ic_tune.xml` 已删除，源码/资源无残留引用；所有 `shortcuts.xml` 中 `targetClass` 与合并清单 Activity 名 `org.snnuautologin.prototype.MainActivity` 一致。
+- 演示模式改用独立实例，`persist=false` 下 `AndroidCredentials` 不读写 `settings.json`/`secrets.json` 与 Keystore、`AndroidPreferences` 不访问 `SharedPreferences`，`RefreshRulesUi`/`ProbeNowAsync`/`EnsureSsidPermission`/`NotifyNetworkChanged` 在演示模式均有跳过分支；`grep` 确认 `MainActivity` 演示初始化与 `SnnuRuntime.CreateDemo` 仅位于 `#if DEBUG` 内。
 - 演示模式、快捷方式 Intent 与组件声明均为编译与 Manifest 层面验证；`tools/release/check_versions.py` 运行 15 项全部一致。
 
 ### 5.3 未实际运行验证项
@@ -245,7 +248,7 @@
 - 修改：`Android/Resources/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher.png`
 - 新增：`Android/Resources/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/{ic_launcher_round,ic_launcher_foreground,ic_launcher_monochrome}.png`、`Android/Resources/mipmap-anydpi-v26/{ic_launcher,ic_launcher_round}.xml`、`Android/Resources/drawable-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_stat_snnu.png`、`Android/Resources/drawable/ic_launcher_background.xml`、`Android/Resources/values/ic_launcher_colors.xml`
 - 删除：`Android/Resources/drawable/ic_stat_notify.xml`、`Android/Resources/drawable/ic_info.xml`、`Android/Resources/drawable/ic_tune.xml`（改版后无引用）
-- 文档/品牌资产：`docs/branding/android-icons/**`（解压产物）、`docs/branding/play-store-icon-512.png`
+- 文档/品牌资产：`docs/branding/android-icons/**`（解压产物的 `preview.png` 与 `res/`）、`docs/branding/play-store-icon-512.png`（`store/` 重复文件已在阶段 7 删除）
 
 **阶段 5（版本号统一）**
 - `Windows/SNNUAutoLogin.csproj`、`installer/SNNUAutoLogin.iss`、`Mac/Agent/SNNUAutoLogin.Mac.Agent.csproj`
@@ -255,6 +258,18 @@
 - `tools/release/check_versions.py`（新增只读检查脚本）
 - `Android/SnnuAndroid.csproj`（`ApplicationDisplayVersion` 2.1.0 / `ApplicationVersion` 20100，与 SplashScreen 引用同文件，已随阶段 1/2 提交）
 
+**阶段 7（原待决定事项按最优解收尾）**
+- `Android/AndroidCredentials.cs`（可选 `persist`，演示不读写文件与 Keystore）
+- `Android/AndroidPreferences.cs`（可选 `persist`，演示用内存值）
+- `Android/SnnuRuntime.cs`（`CreateDemo` 独立实例、`DemoMode` 只读、演示跳过网络绑定/启动/事件）
+- `Android/MainActivity.cs`（演示初始化、演示模式不申请 SSID 权限）
+- `Android/MainActivity.Home.cs`（演示设置加载、演示日志/设备/状态切换、断开与出口交互）
+- `Android/MainActivity.Settings.cs`（厂商自启动候选扩充）
+- `Android/MainActivity.ConnectionSettings.cs`（演示不探测、不读真实接入、不触发监测）
+- `Android/MonitorService.cs`（连接提醒策略注释）
+- `Android/Resources/values/strings.xml`（新增 3 条演示字符串）
+- 删除：`docs/branding/android-icons/store/play-store-icon-512.png`
+
 **文档与说明**
 - `Android/README.md`（功能、权限、演示模式说明更新）
 - `docs/android-ui-decisions.md`（本文件）
@@ -262,15 +277,24 @@
 **未纳入提交的既有无关改动**
 - 工作区中 `Mac/App/Sources/SNNUAutoLoginMac/**` 的 SwiftUI 重写、`Mac/App` 下新增/删除文件、`docs/design/macos-ui-spec.md`、`.github/workflows/macos-ui.yml` 属于既有 macOS 任务改动，本次未改动也未提交。
 
-## 7. 需要用户回来后决定的事项
+## 7. 原待决定事项的最优解与执行结果
 
-1. 演示模式入口采用等价方案 `--ez demo true`（仅 Debug 构建生效，自动轮播 5 状态）；是否保留、是否改成其他入口或加入更完整的演示数据（如演示日志、演示设置值）需要真机查看后决定。
-2. 启动画面依赖固定在 `Xamarin.AndroidX.Core.SplashScreen` 1.0.1.17（与 `net8.0-android34` 兼容）；若将来升级到 .NET 9/10 与 Android 35/36，可评估升到 1.2.x。
-3. Android 15/未来 targetSdk 升级：当前 `targetSdk=34` 可保留 `dataSync` 前台服务与开机广播启动；升到 35+ 时需决定改 `specialUse` 还是引入 WorkManager 降级。
-4. 后台运行引导中厂商自启动 Activity 的包名/类名基于常见机型写死，部分系统版本可能变化或跳转失败（已有应用详情兜底）；需要你在小米/华为/OPPO/vivo 真机上确认命中情况。
-5. 连接提醒目前只在「在线→掉线」或「首次认证失败」时发一次；是否希望认证失败每次状态变化都提醒、是否需要在常驻通知上增加更多操作（如仅退出）可调整。
-6. 两处后端中文消息比较（`"未认证"`、`"获取在线设备失败"`）依赖共享库现有提示文本；若以后共享库调整措辞，建议改为结构化字段，当前为避免改 `Shared/` 未动。
-7. 图标目录同时保留 `docs/branding/android-icons/store/play-store-icon-512.png` 与顶层 `docs/branding/play-store-icon-512.png` 两份相同文件；若希望只留一份可后续删除其中一份。
-8. `tools/release/fetch_release_assets.py` 与 `sync_to_gitee.py` 的 2.1.x tag 前缀改动为工作区既有改动，本次随版本提交一并纳入；若这些改动另有安排可单独调整。
-9. 未删除旧 `ic_info.xml`、`ic_tune.xml` 之外其它旧资源（如仍使用的 `ic_home.xml`、`ic_settings.xml` 保留）；若希望进一步精简导航图标可再评估。
+原 §7 的 9 项待决定事项已按“保守、低风险、贴合当前工具链”的原则全部按最优解处理：
 
+| 原事项 | 最终处理 | 理由 |
+| --- | --- | --- |
+| 1 演示模式入口与演示数据 | 保留 `--ez demo true`（仅 Debug）；改为独立 `SnnuRuntime.CreateDemo` 实例，不读写真实数据与偏好、不绑定网络、不申请权限；补全演示日志（可复制/清空）、演示设备可下线、演示断开二次确认、快捷出口切换、演示规则接入 `SNNU-WiFi` | 让界面预览完整可交互，同时彻底隔离真实账号、磁盘文件与网络 |
+| 2 SplashScreen 依赖版本 | 保持 `1.0.1.17` | 与 `net8.0-android34` 及现有依赖缓存兼容；升级 .NET 9/10 时再评估 1.2.x |
+| 3 targetSdk 35+ 前台服务限制 | 保持 `targetSdk=34`、`dataSync` 与开机启动；文档与 README 记录升到 35+ 时改 `specialUse` 或降级 WorkManager | 当前不受 Android 15 限制，不提前引入新依赖 |
+| 4 厂商自启动入口 | 补充华为 ProtectActivity、ColorOS/oplus 的 startupapp、`com.oppo.safe`、一加旧版 ChainLaunch 候选；仍逐个捕获异常并回退电池优化/应用详情 | 提高命中率且失败有兜底 |
+| 5 连接提醒触发策略 | 保持「在线→掉线（门户可达）」或「进入认证失败」提醒一次，并在代码中加注释 | 避免巡检重复失败反复打扰；常驻通知已含「重新连接」「退出后台」 |
+| 6 两处后端中文消息比较 | 保持并加注释，不改 `Shared/` | 任务禁止改共享业务逻辑，风险已记录 |
+| 7 商店图标重复文件 | 删除 `docs/branding/android-icons/store/`，只保留 `docs/branding/play-store-icon-512.png` | `docs/branding/` 只留一份商店图标，避免重复 |
+| 8 版本配套脚本改动 | 保留已随阶段 5 提交的 `fetch_release_assets.py` / `sync_to_gitee.py` 的 `2.1.x` 前缀 | 与 2.1.0 版本体系一致 |
+| 9 导航图标精简 | 保留仍在 `nav_menu.xml` 使用的 `ic_home.xml`、`ic_settings.xml`；其余无引用图标已删 | 当前导航图标均在使用，无需改动 |
+
+仍需用户回来后真机确认的验证项（不属于待决策，代码已按最优解完成）：
+
+1. 演示模式在真机上的观感与交互（2.5 秒轮换、演示日志复制/清空、设备下线、断开确认、出口切换、深色模式与动态取色）。
+2. 厂商自启动页面在小米/华为/OPPO/vivo 真机的实际命中情况（已覆盖多候选，失败回退电池优化或应用详情）。
+3. §5.3 列出的其余未实机验证项（启动画面、边到边、200% 字体、TalkBack、预测性返回、通知权限、连接提醒、磁贴、快捷方式、开机自启、SSID 权限、Wi-Fi 进程绑定与门户认证等）。

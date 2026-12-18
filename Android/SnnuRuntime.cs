@@ -30,20 +30,27 @@ public sealed class SnnuRuntime
     {
         lock (InstanceGate)
         {
-            return _instance ??= new SnnuRuntime(context.ApplicationContext!);
+            return _instance ??= new SnnuRuntime(context.ApplicationContext!, false);
         }
     }
 
-    private SnnuRuntime(Context context)
+#if DEBUG
+    /// <summary>演示用独立实例：不进入全局单例，不读写真实设置与凭据，不绑定进程网络。</summary>
+    public static SnnuRuntime CreateDemo(Context context) => new(context.ApplicationContext!, true);
+#endif
+
+    private SnnuRuntime(Context context, bool demoMode)
     {
+        DemoMode = demoMode;
         _context = context;
         _handler = new Handler(Looper.MainLooper!);
 
-        Store = new AndroidCredentials(context);
+        Store = new AndroidCredentials(context, persist: !demoMode);
         Store.Load();
-        Prefs = new AndroidPreferences(context);
+        Prefs = new AndroidPreferences(context, persist: !demoMode);
         Access = new AndroidNetworkAccess(context);
-        Access.ApplyProcessNetworkBinding();
+        if (!demoMode)
+            Access.ApplyProcessNetworkBinding();
         Portal = new PortalClient();
         Ports = new PortalPortDiscovery(Portal);
         Profiles = new ConnectionProfileResolver(Store, Access, Ports, allowDefaultRulePassword: true);
@@ -79,7 +86,8 @@ public sealed class SnnuRuntime
         Devices.Changed += () => DevicesChanged?.Invoke();
         Guard.Changed += status => RunOnMain(() => GuardChanged?.Invoke(status));
 
-        AddEvent(_context.GetString(Resource.String.event_app_start));
+        if (!demoMode)
+            AddEvent(_context.GetString(Resource.String.event_app_start));
     }
 
     public AndroidCredentials Store { get; }
@@ -102,7 +110,7 @@ public sealed class SnnuRuntime
 
     public bool Started => _started;
     public bool BackgroundStopped => _backgroundStopped;
-    public bool DemoMode { get; set; }
+    public bool DemoMode { get; }
     public bool PortalDown => Coordinator.PortalDown;
     public bool ChecksPaused => Coordinator.PeriodicPaused;
 
@@ -135,7 +143,7 @@ public sealed class SnnuRuntime
 
     public void Start()
     {
-        if (_started) return;
+        if (DemoMode || _started) return;
         _started = true;
         Coordinator.Start();
         Guard.Start();
@@ -173,6 +181,7 @@ public sealed class SnnuRuntime
 
     public void AddEvent(string text)
     {
+        if (DemoMode) return;
         var entry = new LogEntry(DateTime.Now.ToString("HH:mm:ss"), text);
         lock (_logGate)
         {
@@ -187,6 +196,7 @@ public sealed class SnnuRuntime
 
     public void ClearEvents()
     {
+        if (DemoMode) return;
         lock (_logGate) _events.Clear();
         LogsChanged?.Invoke();
     }
@@ -219,6 +229,7 @@ public sealed class SnnuRuntime
 
     public void NetworkChanged()
     {
+        if (DemoMode) return;
         RunOnMain(() =>
         {
             Access.ApplyProcessNetworkBinding();

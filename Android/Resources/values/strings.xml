@@ -272,6 +272,9 @@
     <string name="demo_mode_ip">10.0.0.8</string>
     <string name="demo_device_self">本机（演示）</string>
     <string name="demo_device_laptop">宿舍笔记本（演示）</string>
+    <string name="demo_wifi_ssid">SNNU-WiFi</string>
+    <string name="demo_log_connected">已连接到校园网，IP 10.0.0.8</string>
+    <string name="demo_log_devices">在线设备列表已更新，共 2 台</string>
 
     <!-- 设置校验与规则维护提示 -->
     <string name="error_reauth_interval_invalid">重新认证间隔要填大于 0 的整数</string>

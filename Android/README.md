@@ -15,7 +15,7 @@ Android 端使用原生控件和 Material 3（Material Components for Android）
 
 ### 界面预览（演示模式）
 
-Debug 构建可用演示数据预览界面，不启动后台服务、不读取真实账号、不发起任何认证请求，每 2.5 秒在 5 种主页状态间轮换：
+Debug 构建可用演示数据预览界面，不启动后台服务、不读写真实设置与账号、不发起任何认证或探测请求，每 2.5 秒在 5 种主页状态间轮换；展开「在线设备」「最近事件」可预览演示设备下线与演示日志复制/清空，设置页操作只改演示内存数据：
 
 ```bash
 adb shell am start -n org.snnuautologin.prototype/.MainActivity --ez demo true

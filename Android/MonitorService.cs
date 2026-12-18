@@ -201,6 +201,7 @@ public sealed class MonitorService : Service
         _lastAlertState = state;
         if (!_runtime.Prefs.ConnectionAlerts) return;
 
+        // 仅在「在线→掉线（门户可达）」或「进入认证失败」时提醒一次，后续巡检重复失败不连续打扰。
         bool dropped = previous == ConnState.Online && state == ConnState.Offline && !_runtime.PortalDown;
         bool failed = state == ConnState.Failed && previous != ConnState.Failed;
         if (!dropped && !failed) return;

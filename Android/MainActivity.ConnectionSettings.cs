@@ -129,7 +129,7 @@ public sealed partial class MainActivity
             UpdateGuardRows();
             SaveSettings(Str(Resource.String.label_guard));
             RenderGuardStatus(_runtime.Guard.Status);
-            if (e.IsChecked) _runtime.Guard.NotifyNetworkChanged();
+            if (e.IsChecked && !_runtime.DemoMode) _runtime.Guard.NotifyNetworkChanged();
         };
         _guardThreshold.FocusChange += (_, e) =>
         {
@@ -346,6 +346,12 @@ public sealed partial class MainActivity
 
     private async Task ProbeNowAsync()
     {
+        if (_runtime.DemoMode)
+        {
+            _guardState.Text = Str(Resource.String.probe_time_ok);
+            SetGuardLast("");
+            return;
+        }
         PersistProbeSettings();
         _btnGuardProbe.Enabled = false;
         _guardState.Text = Str(Resource.String.probe_checking);
@@ -383,7 +389,16 @@ public sealed partial class MainActivity
         if (_rulesList is null) return;
 
         var rules = _runtime.Store.Settings.ConnectionRules ?? new List<ConnectionRule>();
-        var access = _runtime.Access.GetCurrentWithSsid();
+        var access = _runtime.DemoMode
+            ? new NetworkAccessInfo
+            {
+                Kind = NetworkAccessKind.Wireless,
+                Ssid = Str(Resource.String.demo_wifi_ssid),
+                SsidReliable = true,
+                InterfaceDescription = "Wi-Fi",
+                At = DateTime.Now
+            }
+            : _runtime.Access.GetCurrentWithSsid();
         var profile = _runtime.Profiles.Resolve(access);
 
         string currentLink = access.Kind switch
