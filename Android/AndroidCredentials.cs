@@ -29,13 +29,15 @@ public sealed class AndroidCredentials : ICredentialSource
 
     private readonly string _settingsPath;
     private readonly string _secretsPath;
+    private readonly bool _persist;
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<string, string> _passwords = new(StringComparer.Ordinal);
     private AppSettings _settings = new();
     private bool _loaded;
 
-    public AndroidCredentials(Context context)
+    public AndroidCredentials(Context context, bool persist = true)
     {
+        _persist = persist;
         string directory = context.FilesDir!.AbsolutePath;
         _settingsPath = Path.Combine(directory, "settings.json");
         _secretsPath = Path.Combine(directory, "secrets.json");
@@ -57,6 +59,7 @@ public sealed class AndroidCredentials : ICredentialSource
     {
         if (_loaded) return;
         _loaded = true;
+        if (!_persist) return;
 
         try
         {
@@ -103,6 +106,12 @@ public sealed class AndroidCredentials : ICredentialSource
         try
         {
             Validate(settings);
+            if (!_persist)
+            {
+                lock (_gate) Volatile.Write(ref _settings, settings);
+                error = null;
+                return true;
+            }
             lock (_gate)
             {
                 string temporary = _settingsPath + "." + Guid.NewGuid().ToString("N");
@@ -135,6 +144,12 @@ public sealed class AndroidCredentials : ICredentialSource
         if (string.IsNullOrWhiteSpace(key)) key = DefaultKey;
         try
         {
+            if (!_persist)
+            {
+                if (string.IsNullOrEmpty(password)) _passwords.TryRemove(key, out _);
+                else _passwords[key] = password;
+                return true;
+            }
             if (string.IsNullOrEmpty(password))
             {
                 _passwords.TryRemove(key, out _);
@@ -155,7 +170,7 @@ public sealed class AndroidCredentials : ICredentialSource
         try
         {
             _passwords.TryRemove(key, out _);
-            return WriteSecrets();
+            return _persist ? WriteSecrets() : true;
         }
         catch (Exception)
         {

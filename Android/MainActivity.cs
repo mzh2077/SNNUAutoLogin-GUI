@@ -58,10 +58,12 @@ public sealed partial class MainActivity : AppCompatActivity
         ViewCompat.SetOnApplyWindowInsetsListener(root, new WindowInsetsListener());
         ApplySystemBarIcons();
 
-        _runtime = SnnuRuntime.Get(this);
         _handler = new Handler(Looper.MainLooper!);
 #if DEBUG
-        _runtime.DemoMode = Intent?.GetBooleanExtra("demo", false) ?? false;
+        bool demo = Intent?.GetBooleanExtra("demo", false) ?? false;
+        _runtime = demo ? SnnuRuntime.CreateDemo(this) : SnnuRuntime.Get(this);
+#else
+        _runtime = SnnuRuntime.Get(this);
 #endif
 
         if (!_runtime.DemoMode)
@@ -281,7 +283,7 @@ public sealed partial class MainActivity : AppCompatActivity
 
     private void EnsureSsidPermission()
     {
-        if (AndroidNetworkAccess.HasSsidPermission(this)) return;
+        if (_runtime.DemoMode || AndroidNetworkAccess.HasSsidPermission(this)) return;
         if (_runtime.Prefs.WifiPermissionAsked
             && !ShouldShowRequestPermissionRationale(AndroidNetworkAccess.RequiredSsidPermission))
             return;

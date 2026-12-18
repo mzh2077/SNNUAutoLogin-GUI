@@ -196,11 +196,16 @@ public sealed partial class MainActivity
         {
             candidates.Add(("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"));
             candidates.Add(("com.huawei.systemmanager", "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity"));
+            candidates.Add(("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"));
         }
         else if (manufacturer.Contains("oppo") || manufacturer.Contains("realme") || manufacturer.Contains("oneplus"))
         {
             candidates.Add(("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"));
             candidates.Add(("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"));
+            candidates.Add(("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"));
+            candidates.Add(("com.oplus.safecenter", "com.oplus.safecenter.startupapp.StartupAppListActivity"));
+            candidates.Add(("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"));
+            candidates.Add(("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"));
         }
         else if (manufacturer.Contains("vivo") || manufacturer.Contains("iqoo"))
         {

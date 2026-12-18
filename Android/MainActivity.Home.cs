@@ -1,3 +1,4 @@
+using System.Text;
 using Android.Content;
 using Android.Graphics;
 using Android.Views;
@@ -72,6 +73,8 @@ public sealed partial class MainActivity
     private bool _devicesExpanded;
     private bool _logsExpanded;
     private int _demoIndex;
+    private readonly List<LogEntry> _demoLogs = new();
+    private List<(string Name, string Ip, bool Current)>? _demoDevices;
 
     private readonly record struct StateView(string Title, string Subtitle, int ColorAttr, int IconRes, bool Busy);
 
@@ -145,7 +148,7 @@ public sealed partial class MainActivity
         _btnDeviceRefresh.Click += async (_, _) => await RefreshDevicesAsync();
         _btnDeviceRetry.Click += async (_, _) => await RefreshDevicesAsync();
         _btnLogCopy.Click += (_, _) => CopyLogs();
-        _btnLogClear.Click += (_, _) => _runtime.ClearEvents();
+        _btnLogClear.Click += (_, _) => ClearLogs();
 
         _deviceHeader.Click += (_, _) => ToggleDevices();
         _logHeader.Click += (_, _) => ToggleLogs();
@@ -171,14 +174,19 @@ public sealed partial class MainActivity
             SaveSettings(Str(Resource.String.quick_reconnect));
             RenderState();
         };
+        if (_runtime.DemoMode)
+            InitDemoLogs();
     }
 
     private void ToggleDevices()
     {
         _devicesExpanded = !_devicesExpanded;
         ApplySectionVisibility();
-        if (_devicesExpanded && !_runtime.DemoMode)
-            _ = RefreshDevicesAsync();
+        if (_devicesExpanded)
+        {
+            if (_runtime.DemoMode) RenderDevices();
+            else _ = RefreshDevicesAsync();
+        }
     }
 
     private void ToggleLogs()
@@ -228,6 +236,21 @@ public sealed partial class MainActivity
 
     private void LoadHomeToUi()
     {
+        if (_runtime.DemoMode)
+        {
+            var demo = _runtime.Store.Settings;
+            _quickAccount.Text = Str(Resource.String.demo_mode_account);
+            _quickOperatorValue = demo.Operator;
+            SetDropdownText(_quickOperator, Str(SnnuRuntime.OperatorNameRes(demo.Operator)));
+            _guideOperatorValue = demo.Operator;
+            SetDropdownText(_guideOperator, Str(SnnuRuntime.OperatorNameRes(demo.Operator)));
+            _syncing = true;
+            _quickAutoStart.Checked = demo.AutoStart;
+            _quickReconnect.Checked = demo.AutoReconnect;
+            _syncing = false;
+            UpdateGuideCard();
+            return;
+        }
         var s = _runtime.Store.Settings;
         _quickAccount.Text = string.IsNullOrWhiteSpace(s.Account)
             ? Str(Resource.String.value_account_missing)
@@ -245,6 +268,11 @@ public sealed partial class MainActivity
 
     private void UpdateGuideCard()
     {
+        if (_runtime.DemoMode)
+        {
+            _guideCard.Visibility = ViewStates.Gone;
+            return;
+        }
         bool needSetup = string.IsNullOrWhiteSpace(_runtime.Store.Settings.Account);
         _guideCard.Visibility = needSetup ? ViewStates.Visible : ViewStates.Gone;
     }
@@ -430,8 +458,9 @@ public sealed partial class MainActivity
 
         if (demo)
         {
+            int demoState = _demoIndex % 5;
             _valueAccount.Text = Str(Resource.String.demo_mode_account);
-            _valueOperator.Text = Str(Resource.String.operator_mobile);
+            _valueOperator.Text = Str(SnnuRuntime.OperatorNameRes(_runtime.Store.Settings.Operator));
             string demoIp = Str(Resource.String.demo_mode_ip);
             _valueIp.Text = demoIp;
             _rowIp.Visibility = ViewStates.Visible;
@@ -439,9 +468,14 @@ public sealed partial class MainActivity
             _rowDuration.Visibility = ViewStates.Visible;
             _valueCountdown.Text = Str(Resource.String.countdown_format, 12);
             _rowCountdown.Visibility = ViewStates.Visible;
-            _connectBtn.Text = Str(Resource.String.action_connect);
+            _connectBtn.Text = Str(demoState switch
+            {
+                0 => Resource.String.action_reconnect,
+                1 => Resource.String.action_connecting,
+                _ => Resource.String.action_connect
+            });
             _connectBtn.Enabled = true;
-            _btnDisconnect.Enabled = false;
+            _btnDisconnect.Enabled = demoState == 0;
             _quickAccount.Text = Str(Resource.String.demo_mode_account);
             _captchaPanel.Visibility = ViewStates.Gone;
             UpdateGuideCard();
@@ -653,11 +687,20 @@ public sealed partial class MainActivity
 
     private void ConfirmDisconnect()
     {
-        if (_runtime.DemoMode || _runtime.Coordinator.State != ConnState.Online) return;
+        if (!_runtime.DemoMode && _runtime.Coordinator.State != ConnState.Online) return;
         var builder = new MaterialAlertDialogBuilder(this);
         builder.SetTitle(Resource.String.dialog_disconnect_title);
         builder.SetMessage(Resource.String.dialog_disconnect_message);
-        builder.SetPositiveButton(Resource.String.action_disconnect, async (_, _) => await DisconnectSelfAsync());
+        builder.SetPositiveButton(Resource.String.action_disconnect, async (_, _) =>
+        {
+            if (_runtime.DemoMode)
+            {
+                _demoIndex = 2;
+                RenderState();
+                return;
+            }
+            await DisconnectSelfAsync();
+        });
         builder.SetNegativeButton(Resource.String.action_cancel, (_, _) => { });
         builder.Show();
     }
@@ -682,6 +725,14 @@ public sealed partial class MainActivity
     private void OnQuickOperatorSelected(Operator op)
     {
         if (_syncing || !_uiReady) return;
+        if (_runtime.DemoMode)
+        {
+            _quickOperatorValue = op;
+            _runtime.Store.Settings.Operator = op;
+            SaveSettings(Str(Resource.String.hint_operator));
+            RenderState();
+            return;
+        }
         _quickOperatorValue = op;
         _runtime.Store.Settings.Operator = op;
         if (!_runtime.SaveSettings(out var error))
@@ -814,18 +865,26 @@ public sealed partial class MainActivity
         if (failed) _deviceErrorText.Text = Str(Resource.String.device_error_format, dm.Error);
     }
 
+    private void EnsureDemoDevices()
+    {
+        _demoDevices ??= new List<(string Name, string Ip, bool Current)>
+        {
+            (Str(Resource.String.demo_device_self), Str(Resource.String.demo_mode_ip), true),
+            (Str(Resource.String.demo_device_laptop), "10.0.0.23", false)
+        };
+    }
+
     private void RenderDemoDevices()
     {
-        _deviceSummary.Text = Str(Resource.String.device_summary_format, 2);
+        EnsureDemoDevices();
+        var devices = _demoDevices!;
+        _deviceSummary.Text = Str(Resource.String.device_summary_format, devices.Count);
         _btnDeviceRefresh.Enabled = true;
         _deviceList.RemoveAllViews();
         var inflater = LayoutInflater.From(this)!;
-        foreach (var (name, ip, current) in new[]
-                 {
-                     (Str(Resource.String.demo_device_self), Str(Resource.String.demo_mode_ip), true),
-                     (Str(Resource.String.demo_device_laptop), "10.0.0.23", false)
-                 })
+        foreach (var target in devices.ToArray())
         {
+            var (name, ip, current) = target;
             var row = inflater.Inflate(Resource.Layout.item_device, _deviceList, false)!;
             row.FindViewById<TextView>(Resource.Id.device_name)!.Text = name;
             row.FindViewById<TextView>(Resource.Id.device_current_tag)!.Visibility =
@@ -838,9 +897,19 @@ public sealed partial class MainActivity
             offlineBtn.Text = current
                 ? Str(Resource.String.device_self_tag)
                 : Str(Resource.String.action_offline);
+            if (!current)
+            {
+                offlineBtn.Click += (_, _) =>
+                {
+                    devices.Remove(target);
+                    RenderDemoDevices();
+                    ShowMessage(Str(Resource.String.event_device_offline_done, name));
+                };
+            }
             _deviceList.AddView(row);
         }
-        _deviceEmpty.Visibility = ViewStates.Gone;
+        _deviceEmpty.Visibility = devices.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
+        _deviceEmpty.Text = Str(Resource.String.device_empty_none);
         _deviceErrorRow.Visibility = ViewStates.Gone;
     }
 
@@ -876,7 +945,7 @@ public sealed partial class MainActivity
     private void RenderLogs()
     {
         if (_logList is null) return;
-        var events = _runtime.EventsSnapshot;
+        IReadOnlyList<LogEntry> events = _runtime.DemoMode ? _demoLogs.ToArray() : _runtime.EventsSnapshot;
         _logCount.Text = Str(Resource.String.log_count_format, events.Count);
         _logCount.Visibility = ViewStates.Visible;
         _logList.RemoveAllViews();
@@ -892,9 +961,33 @@ public sealed partial class MainActivity
         _logEmpty.Visibility = events.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
     }
 
+    private void ClearLogs()
+    {
+        if (_runtime.DemoMode)
+        {
+            _demoLogs.Clear();
+            RenderLogs();
+            return;
+        }
+        _runtime.ClearEvents();
+    }
+
     private void CopyLogs()
     {
-        string text = _runtime.BuildEventLogText();
+        var events = _runtime.DemoMode ? _demoLogs.ToArray() : _runtime.EventsSnapshot;
+        if (events.Count == 0) return;
+        string text;
+        if (_runtime.DemoMode)
+        {
+            var sb = new StringBuilder();
+            foreach (var entry in events)
+                sb.Append(entry.Time).Append(' ').AppendLine(entry.Text);
+            text = sb.ToString().TrimEnd();
+        }
+        else
+        {
+            text = _runtime.BuildEventLogText();
+        }
         if (text.Length == 0) return;
         try
         {
@@ -904,5 +997,15 @@ public sealed partial class MainActivity
             ShowMessage(Str(Resource.String.message_log_copied));
         }
         catch (Exception) { }
+    }
+
+    private void InitDemoLogs()
+    {
+        _demoLogs.Clear();
+        var now = DateTime.Now;
+        _demoLogs.Add(new LogEntry(now.AddMinutes(-4).ToString("HH:mm:ss"), Str(Resource.String.event_app_start)));
+        _demoLogs.Add(new LogEntry(now.AddMinutes(-3).ToString("HH:mm:ss"), Str(Resource.String.demo_log_connected)));
+        _demoLogs.Add(new LogEntry(now.AddMinutes(-2).ToString("HH:mm:ss"), Str(Resource.String.demo_log_devices)));
+        _demoLogs.Add(new LogEntry(now.AddMinutes(-1).ToString("HH:mm:ss"), Str(Resource.String.event_network_changed)));
     }
 }
