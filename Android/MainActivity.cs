@@ -2,66 +2,97 @@ using Android;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
-using Android.Graphics;
 using Android.OS;
 using Android.Views;
 using Android.Widget;
+using AndroidX.Activity;
 using AndroidX.AppCompat.App;
+
+using AndroidX.Core.View;
+using Google.Android.Material.AppBar;
+using Google.Android.Material.Color;
 using Google.Android.Material.Navigation;
+using Google.Android.Material.Snackbar;
 using SNNUAutoLogin.Services;
 
 namespace SnnuAndroid;
 
-[Activity(MainLauncher = true, Exported = true, Label = "@string/app_name", Theme = "@style/Theme.SNNUAutoLogin")]
+[Activity(Name = "org.snnuautologin.prototype.MainActivity", MainLauncher = true, Exported = true,
+    LaunchMode = LaunchMode.SingleTop, Label = "@string/app_name", Theme = "@style/Theme.SNNUAutoLogin.Starting")]
+[MetaData("android.app.shortcuts", Resource = "@xml/shortcuts")]
 public sealed partial class MainActivity : AppCompatActivity
 {
     private const int PageHome = 0;
     private const int PageSettings = 1;
-    private const int PageAdvanced = 2;
-    private const int PageAbout = 3;
+    private const int PageAbout = 2;
 
     private const int RequestNotification = 9001;
-    private const int RequestLocation = 9002;
+    private const int RequestSsidPermission = 9002;
+    private const string ShortcutAction = "org.snnuautologin.action.CONNECT";
 
     private SnnuRuntime _runtime = null!;
     private Handler _handler = null!;
+    private MaterialToolbar _toolbar = null!;
     private NavigationBarView _nav = null!;
     private View[] _pages = null!;
+    private BackHandler _backHandler = null!;
     private int _currentPage = PageHome;
     private bool _syncing;
     private bool _navigating;
     private bool _clockPosted;
     private bool _uiReady;
+    private bool _shortcutPending;
 
     private Action? _clockTick;
+    private Action? _demoTick;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
+        AndroidX.Core.SplashScreen.SplashScreen.InstallSplashScreen(this);
         base.OnCreate(savedInstanceState);
+        WindowCompat.SetDecorFitsSystemWindows(Window!, false);
+        DynamicColors.ApplyToActivityIfAvailable(this);
         SetContentView(Resource.Layout.activity_main);
+
+        var root = FindViewById<View>(Resource.Id.root)!;
+        ViewCompat.SetOnApplyWindowInsetsListener(root, new WindowInsetsListener());
+        ApplySystemBarIcons();
 
         _runtime = SnnuRuntime.Get(this);
         _handler = new Handler(Looper.MainLooper!);
+#if DEBUG
+        _runtime.DemoMode = Intent?.GetBooleanExtra("demo", false) ?? false;
+#endif
 
-        StartMonitorService();
-        RequestNotificationPermission();
+        if (!_runtime.DemoMode)
+        {
+            StartMonitorService();
+            RequestNotificationPermission();
+        }
+
+        _toolbar = FindViewById<MaterialToolbar>(Resource.Id.toolbar)!;
+        _toolbar.SetNavigationOnClickListener(new DelegateClickListener(() => ReturnFromSecondaryPage()));
 
         _nav = FindViewById<NavigationBarView>(Resource.Id.bottom_nav)!;
         _pages = new View[]
         {
             FindViewById<View>(Resource.Id.page_home)!,
             FindViewById<View>(Resource.Id.page_settings)!,
-            FindViewById<View>(Resource.Id.page_advanced)!,
             FindViewById<View>(Resource.Id.page_about)!
         };
+        ApplyContentWidth();
 
         BindHome();
         BindSettings();
-        BindAdvanced();
+        BindConnectionSettings();
         BindAbout();
+
+        _backHandler = new BackHandler(ReturnFromSecondaryPage);
+        OnBackPressedDispatcher.AddCallback(this, _backHandler);
 
         _nav.SetOnItemSelectedListener(new NavItemListener(OnNavItemSelected));
         ShowPage(PageHome);
+        HandleLaunchIntent(Intent);
 
         _runtime.StateChanged += OnRuntimeStateChanged;
         _runtime.CaptchaChanged += OnRuntimeCaptchaChanged;
@@ -77,23 +108,69 @@ public sealed partial class MainActivity : AppCompatActivity
             catch (Exception) { }
             _handler.PostDelayed(_clockTick!, 1000);
         };
+        if (_runtime.DemoMode)
+        {
+            _demoTick = () =>
+            {
+                if (IsDestroyed || !_runtime.DemoMode) return;
+                if (_currentPage == PageHome)
+                {
+                    _demoIndex++;
+                    RenderState();
+                }
+                _handler.PostDelayed(_demoTick!, 2500);
+            };
+        }
+    }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        if (intent is null) return;
+        Intent = intent;
+        HandleLaunchIntent(intent);
+        if (_uiReady && _shortcutPending)
+        {
+            _shortcutPending = false;
+            _ = HandleShortcutAsync();
+        }
     }
 
     protected override void OnResume()
     {
         base.OnResume();
-        if (_runtime.BackgroundStopped)
+        if (!_runtime.DemoMode && _runtime.BackgroundStopped)
         {
             _runtime.ResumeBackground();
             StartMonitorService();
         }
+        if (!_runtime.DemoMode)
+            _runtime.Access.ApplyProcessNetworkBinding();
         if (!_clockPosted)
         {
             _clockPosted = true;
             _handler.Post(_clockTick!);
         }
         RefreshAll();
-        _ = RefreshDevicesIfIdleAsync();
+        UpdateNotificationPermissionRow();
+        if (_demoTick is not null)
+        {
+            _handler.RemoveCallbacks(_demoTick);
+            _handler.PostDelayed(_demoTick, 2500);
+        }
+        if (!_runtime.DemoMode)
+            _ = RefreshDevicesIfIdleAsync();
+        if (_shortcutPending)
+        {
+            _shortcutPending = false;
+            _ = HandleShortcutAsync();
+        }
+    }
+
+    protected override void OnPause()
+    {
+        base.OnPause();
+        if (_demoTick is not null) _handler.RemoveCallbacks(_demoTick);
     }
 
     protected override void OnDestroy()
@@ -115,12 +192,65 @@ public sealed partial class MainActivity : AppCompatActivity
     public override void OnRequestPermissionsResult(int requestCode, string[] permissions, Permission[] grantResults)
     {
         base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == RequestLocation && grantResults.Any(p => p == Permission.Granted))
+        if (requestCode == RequestSsidPermission)
         {
             _runtime.Access.Invalidate();
             _runtime.Ports.Invalidate();
             RefreshRulesUi();
         }
+        else if (requestCode == RequestNotification)
+        {
+            UpdateNotificationPermissionRow();
+        }
+    }
+
+    private void HandleLaunchIntent(Intent? intent)
+    {
+        if (intent?.Action == ShortcutAction)
+            _shortcutPending = true;
+    }
+
+    private async Task HandleShortcutAsync()
+    {
+        ShowPage(PageHome);
+        if (!_runtime.DemoMode)
+            await OnConnectClickedAsync(null);
+    }
+
+    private void ReturnFromSecondaryPage()
+    {
+        if (_currentPage == PageAbout)
+            ShowPage(PageSettings);
+        else if (_currentPage != PageHome)
+            ShowPage(PageHome);
+    }
+
+    private void ApplyContentWidth()
+    {
+        int screenDp = Resources!.Configuration!.ScreenWidthDp;
+        int width = screenDp >= 600 ? Dp(600) : ViewGroup.LayoutParams.MatchParent;
+        foreach (var page in _pages)
+        {
+            var layout = new FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.MatchParent)
+            {
+                Gravity = GravityFlags.CenterHorizontal
+            };
+            page.LayoutParameters = layout;
+        }
+    }
+
+    private void ApplySystemBarIcons()
+    {
+        try
+        {
+            var mode = (Android.Content.Res.UiMode)Resources!.Configuration!.UiMode;
+            bool night = (mode & Android.Content.Res.UiMode.NightMask) == Android.Content.Res.UiMode.NightYes;
+            var controller = WindowCompat.GetInsetsController(Window!, Window!.DecorView);
+            if (controller is null) return;
+            controller.AppearanceLightStatusBars = !night;
+            controller.AppearanceLightNavigationBars = !night;
+        }
+        catch (Exception) { }
     }
 
     private void StartMonitorService()
@@ -135,37 +265,34 @@ public sealed partial class MainActivity : AppCompatActivity
         }
         catch (Exception ex)
         {
-            _runtime.RunOnMain(() => Toast.MakeText(this, "后台服务启动失败：" + ex.Message, ToastLength.Short)?.Show());
+            ShowMessage(Str(Resource.String.service_start_failed, ex.Message));
         }
     }
 
     private void RequestNotificationPermission()
     {
-        if (OperatingSystem.IsAndroidVersionAtLeast(33)
-            && CheckSelfPermission(Manifest.Permission.PostNotifications) != Permission.Granted)
-        {
-            RequestPermissions(new[] { Manifest.Permission.PostNotifications }, RequestNotification);
-        }
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33)
+            || CheckSelfPermission(Manifest.Permission.PostNotifications) == Permission.Granted
+            || _runtime.Prefs.NotificationAsked)
+            return;
+        _runtime.Prefs.NotificationAsked = true;
+        RequestPermissions(new[] { Manifest.Permission.PostNotifications }, RequestNotification);
     }
 
-    private void EnsureLocationPermission()
+    private void EnsureSsidPermission()
     {
-        if (CheckSelfPermission(Manifest.Permission.AccessFineLocation) == Permission.Granted) return;
-        RequestPermissions(new[] { Manifest.Permission.AccessFineLocation }, RequestLocation);
+        if (AndroidNetworkAccess.HasSsidPermission(this)) return;
+        if (_runtime.Prefs.WifiPermissionAsked
+            && !ShouldShowRequestPermissionRationale(AndroidNetworkAccess.RequiredSsidPermission))
+            return;
+        _runtime.Prefs.WifiPermissionAsked = true;
+        RequestPermissions(new[] { AndroidNetworkAccess.RequiredSsidPermission }, RequestSsidPermission);
     }
 
     private void OnNavItemSelected(int itemId)
     {
-        // 选中底部导航项会同步回调这里；期间再设置 SelectedItemId 会再次触发回调，
-        // 递归下去会栈溢出闪退，所以统一用 _navigating 拦住重入。
         if (_navigating) return;
-        int page = itemId switch
-        {
-            Resource.Id.nav_settings => PageSettings,
-            Resource.Id.nav_advanced => PageAdvanced,
-            Resource.Id.nav_about => PageAbout,
-            _ => PageHome
-        };
+        int page = itemId == Resource.Id.nav_settings ? PageSettings : PageHome;
         _navigating = true;
         try { ShowPage(page); }
         finally { _navigating = false; }
@@ -173,13 +300,7 @@ public sealed partial class MainActivity : AppCompatActivity
 
     private void SetNavSelection(int page)
     {
-        int id = page switch
-        {
-            PageSettings => Resource.Id.nav_settings,
-            PageAdvanced => Resource.Id.nav_advanced,
-            PageAbout => Resource.Id.nav_about,
-            _ => Resource.Id.nav_home
-        };
+        int id = page == PageSettings ? Resource.Id.nav_settings : Resource.Id.nav_home;
         if (_nav.SelectedItemId == id) return;
         _navigating = true;
         try { _nav.SelectedItemId = id; }
@@ -192,20 +313,41 @@ public sealed partial class MainActivity : AppCompatActivity
         _currentPage = page;
         for (int i = 0; i < _pages.Length; i++)
             _pages[i].Visibility = i == page ? ViewStates.Visible : ViewStates.Gone;
-        if (!_navigating) SetNavSelection(page);
 
-        if (page == PageSettings) LoadSettingsPage();
-        if (page == PageAdvanced)
+        bool secondary = page == PageAbout;
+        if (_toolbar is not null)
         {
-            LoadAdvancedPage();
-            RefreshRulesUi();
+            _toolbar.Title = GetString(page switch
+            {
+                PageSettings => Resource.String.title_settings,
+                PageAbout => Resource.String.title_about,
+                _ => Resource.String.app_name
+            });
+            if (secondary)
+            {
+                _toolbar.SetNavigationIcon(Resource.Drawable.ic_arrow_back);
+                _toolbar.NavigationContentDescription = GetString(Resource.String.action_back);
+            }
+            else
+            {
+                _toolbar.NavigationIcon = null;
+            }
         }
-    }
+        if (_nav is not null)
+        {
+            _nav.Visibility = secondary ? ViewStates.Gone : ViewStates.Visible;
+            if (!secondary && !_navigating) SetNavSelection(page);
+        }
+        if (_backHandler is not null)
+            _backHandler.Enabled = page != PageHome;
 
-    private void ToolbarSetSubtitle(string text)
-    {
-        // 工具栏标题保持应用名，页面内部用大标题；这里留作扩展占位。
-        _ = text;
+        if (page == PageSettings)
+        {
+            LoadSettingsPage();
+            LoadConnectionSettingsPage();
+            RefreshRulesUi();
+            UpdateNotificationPermissionRow();
+        }
     }
 
     private void RefreshAll()
@@ -213,19 +355,81 @@ public sealed partial class MainActivity : AppCompatActivity
         _uiReady = false;
         LoadHomeToUi();
         LoadSettingsToUi();
-        LoadAdvancedToUi();
         _uiReady = true;
         RenderState();
         ShowCaptcha();
         RenderDevices();
         RenderLogs();
         RenderGuardStatus(_runtime.Guard.Status);
+        UpdateNotificationPermissionRow();
     }
 
     private void LoadSettingsToUi()
     {
         LoadSettingsPage();
-        LoadAdvancedPage();
+        LoadConnectionSettingsPage();
+    }
+
+    private string Str(int resId) => base.GetString(resId);
+
+    private string Str(int resId, params object?[] args)
+    {
+        var jargs = new Java.Lang.Object[args.Length];
+        for (int i = 0; i < args.Length; i++)
+        {
+            jargs[i] = args[i] switch
+            {
+                null => new Java.Lang.String(""),
+                Java.Lang.Object o => o,
+                string s => new Java.Lang.String(s),
+                int n => Java.Lang.Integer.ValueOf(n)!,
+                long l => Java.Lang.Long.ValueOf(l)!,
+                _ => new Java.Lang.String(args[i]!.ToString() ?? "")
+            };
+        }
+        return base.GetString(resId, jargs);
+    }
+
+    private void ShowMessage(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        try
+        {
+            Snackbar.Make(FindViewById(Resource.Id.root)!, message, Snackbar.LengthShort)?.Show();
+        }
+        catch (Exception)
+        {
+            Toast.MakeText(this, message, ToastLength.Short)?.Show();
+        }
+    }
+
+    private sealed class WindowInsetsListener : Java.Lang.Object, IOnApplyWindowInsetsListener
+    {
+        public WindowInsetsCompat OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
+        {
+            if (v is null || insets is null) return insets!;
+            var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars())!;
+            v!.SetPadding(0, bars.Top, 0, bars.Bottom);
+            return insets!;
+        }
+    }
+
+    private sealed class BackHandler : OnBackPressedCallback
+    {
+        private readonly Action _action;
+
+        public BackHandler(Action action) : base(false) => _action = action;
+
+        public override void HandleOnBackPressed() => _action();
+    }
+
+    private sealed class DelegateClickListener : Java.Lang.Object, View.IOnClickListener
+    {
+        private readonly Action _click;
+
+        public DelegateClickListener(Action click) => _click = click;
+
+        public void OnClick(View? v) => _click();
     }
 
     private sealed class NavItemListener : Java.Lang.Object, NavigationBarView.IOnItemSelectedListener

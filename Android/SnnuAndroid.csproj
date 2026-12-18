@@ -4,8 +4,8 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>org.snnuautologin.prototype</ApplicationId>
     <ApplicationTitle>SNNU 校园网助手</ApplicationTitle>
-    <ApplicationDisplayVersion>2.0.9</ApplicationDisplayVersion>
-    <ApplicationVersion>20009</ApplicationVersion>
+    <ApplicationDisplayVersion>2.1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>20100</ApplicationVersion>
     <SupportedOSPlatformVersion>23</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -16,6 +16,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Xamarin.Google.Android.Material" Version="1.12.0.5" />
+    <PackageReference Include="Xamarin.AndroidX.Core.SplashScreen" Version="1.0.1.17" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Shared/SNNUAutoLogin.Core.csproj" />

@@ -14,8 +14,17 @@ public sealed partial class MainActivity
     private const int MinIntervalSeconds = 4;
     private const int MaxIntervalSeconds = 120;
 
-    private static readonly string[] ReauthUnitLabels = { "小时", "天" };
-    private static readonly string[] RuleTypeLabels = { "有线", "无线（任意 SSID）", "无线（指定 SSID）" };
+    private string[] ReauthUnitLabels => new[]
+    {
+        Str(Resource.String.unit_hours), Str(Resource.String.unit_days)
+    };
+
+    private string[] RuleTypeLabels => new[]
+    {
+        Str(Resource.String.rule_type_wired),
+        Str(Resource.String.rule_type_wireless_any),
+        Str(Resource.String.rule_type_wireless_ssid)
+    };
 
     private SeekBar _intervalSeek = null!;
     private TextView _intervalValue = null!;
@@ -42,13 +51,14 @@ public sealed partial class MainActivity
     private TextView _rulesEmpty = null!;
     private LinearLayout _rulesList = null!;
     private TextView _rulesFallbackHint = null!;
+    private TextView _rulesPermissionHint = null!;
 
     private int _reauthUnitIndex;
-    private bool _savingAdvanced;
+    private bool _savingConnectionSettings;
 
     private TextView _aboutVersion = null!;
 
-    private void BindAdvanced()
+    private void BindConnectionSettings()
     {
         _intervalSeek = FindViewById<SeekBar>(Resource.Id.interval_seek)!;
         _intervalValue = FindViewById<TextView>(Resource.Id.interval_value)!;
@@ -75,6 +85,7 @@ public sealed partial class MainActivity
         _rulesEmpty = FindViewById<TextView>(Resource.Id.rules_empty)!;
         _rulesList = FindViewById<LinearLayout>(Resource.Id.rules_list)!;
         _rulesFallbackHint = FindViewById<TextView>(Resource.Id.rules_fallback_hint)!;
+        _rulesPermissionHint = FindViewById<TextView>(Resource.Id.rules_permission_hint)!;
 
         SetupReauthUnit();
         BindDropdown(_reauthUnit, ReauthUnitLabels, 0, i =>
@@ -85,16 +96,16 @@ public sealed partial class MainActivity
 
         _intervalSeek.ProgressChanged += (_, e) =>
         {
-            if (_savingAdvanced || _syncing || !_uiReady) return;
+            if (_savingConnectionSettings || _syncing || !_uiReady) return;
             int seconds = MinIntervalSeconds + e.Progress;
-            _intervalValue.Text = $"{seconds} 秒";
+            _intervalValue.Text = Str(Resource.String.seconds_format, seconds);
             _runtime.Store.Settings.CheckIntervalSeconds = seconds;
-            SaveSettings("在线检查间隔");
+            SaveSettings(Str(Resource.String.label_check_interval));
         };
 
         _switchReauth.CheckedChange += (_, _) =>
         {
-            if (_savingAdvanced || _syncing || !_uiReady) return;
+            if (_savingConnectionSettings || _syncing || !_uiReady) return;
             UpdateReauthRows();
             PersistReauth(false);
         };
@@ -113,10 +124,10 @@ public sealed partial class MainActivity
 
         _switchGuard.CheckedChange += (_, e) =>
         {
-            if (_savingAdvanced || _syncing || !_uiReady) return;
+            if (_savingConnectionSettings || _syncing || !_uiReady) return;
             _runtime.Store.Settings.DeviceGuardEnabled = e.IsChecked;
             UpdateGuardRows();
-            SaveSettings("同时在线设备监测");
+            SaveSettings(Str(Resource.String.label_guard));
             RenderGuardStatus(_runtime.Guard.Status);
             if (e.IsChecked) _runtime.Guard.NotifyNetworkChanged();
         };
@@ -164,21 +175,19 @@ public sealed partial class MainActivity
         };
     }
 
-    private void LoadAdvancedToUi() => LoadAdvancedPage();
-
-    private void LoadAdvancedPage()
+    private void LoadConnectionSettingsPage()
     {
         if (_intervalSeek is null) return;
         var s = _runtime.Store.Settings;
         bool previousSync = _syncing;
-        bool previousSaving = _savingAdvanced;
+        bool previousSaving = _savingConnectionSettings;
         _syncing = true;
-        _savingAdvanced = true;
+        _savingConnectionSettings = true;
         try
         {
             int seconds = Math.Clamp(s.CheckIntervalSeconds, MinIntervalSeconds, MaxIntervalSeconds);
             _intervalSeek.Progress = seconds - MinIntervalSeconds;
-            _intervalValue.Text = $"{seconds} 秒";
+            _intervalValue.Text = Str(Resource.String.seconds_format, seconds);
 
             int hours = Math.Clamp(s.ReauthenticateIntervalHours, 0, 8760);
             _switchReauth.Checked = hours > 0;
@@ -198,10 +207,10 @@ public sealed partial class MainActivity
         finally
         {
             _syncing = previousSync;
-            _savingAdvanced = previousSaving;
+            _savingConnectionSettings = previousSaving;
         }
 
-        _probePort.Text = $"当前连接入口 {_runtime.Profiles.Resolve().Port}";
+        _probePort.Text = Str(Resource.String.probe_port_format, _runtime.Profiles.Resolve().Port);
         RenderGuardStatus(_runtime.Guard.Status);
     }
 
@@ -225,13 +234,13 @@ public sealed partial class MainActivity
         {
             if (!int.TryParse(_reauthValue.Text?.Trim(), out int value) || value <= 0)
             {
-                if (showMessage) Toast.MakeText(this, "重新认证间隔要填大于 0 的整数", ToastLength.Short)?.Show();
+                if (showMessage) ShowMessage(Str(Resource.String.error_reauth_interval_invalid));
                 return;
             }
             long total = (long)value * (_reauthUnitIndex == 1 ? 24 : 1);
             if (total > 8760)
             {
-                if (showMessage) Toast.MakeText(this, "重新认证间隔最长 8760 小时", ToastLength.Short)?.Show();
+                if (showMessage) ShowMessage(Str(Resource.String.error_reauth_interval_max));
                 return;
             }
             hours = (int)total;
@@ -239,7 +248,7 @@ public sealed partial class MainActivity
 
         if (_runtime.Store.Settings.ReauthenticateIntervalHours == hours) return;
         _runtime.Store.Settings.ReauthenticateIntervalHours = hours;
-        SaveSettings("定时重新认证");
+        SaveSettings(Str(Resource.String.label_reauth));
     }
 
     private void SaveGuardThreshold(bool showMessage)
@@ -249,7 +258,7 @@ public sealed partial class MainActivity
         {
             if (showMessage)
             {
-                Toast.MakeText(this, "设备数上限要在 1 到 50 之间", ToastLength.Short)?.Show();
+                ShowMessage(Str(Resource.String.error_guard_threshold_range));
                 _guardThreshold.Text = _runtime.Store.Settings.DeviceGuardThreshold.ToString();
             }
             return;
@@ -259,7 +268,7 @@ public sealed partial class MainActivity
         _runtime.Store.Settings.DeviceGuardThreshold = value;
         if (!_runtime.SaveSettings(out var error))
         {
-            _runtime.AddEvent("设备数上限保存失败：" + error);
+            _runtime.AddEvent(Str(Resource.String.event_settings_save_failed, error));
             return;
         }
         RenderDevices();
@@ -288,12 +297,12 @@ public sealed partial class MainActivity
 
         if (changed && !_runtime.SaveSettings(out var error))
         {
-            _runtime.AddEvent("探测设置保存失败：" + error);
+            _runtime.AddEvent(Str(Resource.String.event_settings_save_failed, error));
             return;
         }
 
-        bool previous = _savingAdvanced;
-        _savingAdvanced = true;
+        bool previous = _savingConnectionSettings;
+        _savingConnectionSettings = true;
         try
         {
             _probeTarget.Text = target;
@@ -302,7 +311,7 @@ public sealed partial class MainActivity
         }
         finally
         {
-            _savingAdvanced = previous;
+            _savingConnectionSettings = previous;
         }
     }
 
@@ -312,8 +321,10 @@ public sealed partial class MainActivity
     {
         if (_guardState is null) return;
         _guardState.Text = status.LastProbeAt is null
-            ? "尚未检测"
-            : $"{status.LastProbeAt:HH:mm} · {(status.LastProbeOk == true ? "网络正常" : "网络不通")}";
+            ? Str(Resource.String.probe_never)
+            : Str(Resource.String.probe_state_format,
+                $"{status.LastProbeAt:HH:mm}",
+                Str(status.LastProbeOk == true ? Resource.String.probe_time_ok : Resource.String.probe_time_bad));
         SetGuardLast(status.LastMessage);
         _btnGuardProbe.Enabled = !status.Busy;
     }
@@ -328,7 +339,7 @@ public sealed partial class MainActivity
             return;
         }
         _guardLast.Text = raw.Contains("获取在线设备失败", StringComparison.Ordinal)
-            ? "暂时无法获取设备信息，稍后会自动重试"
+            ? Str(Resource.String.guard_last_retry)
             : raw;
         _guardLast.Visibility = ViewStates.Visible;
     }
@@ -337,17 +348,17 @@ public sealed partial class MainActivity
     {
         PersistProbeSettings();
         _btnGuardProbe.Enabled = false;
-        _guardState.Text = "正在检测…";
+        _guardState.Text = Str(Resource.String.probe_checking);
         SetGuardLast("");
         try
         {
             var result = await _runtime.Guard.ProbeNowAsync();
-            _guardState.Text = result.Success ? "网络正常" : "网络不通";
+            _guardState.Text = Str(result.Success ? Resource.String.probe_time_ok : Resource.String.probe_time_bad);
             SetGuardLast(result.Detail);
         }
         catch (Exception ex)
         {
-            _guardState.Text = "检测失败";
+            _guardState.Text = Str(Resource.String.probe_failed);
             SetGuardLast(ex.Message);
         }
         finally
@@ -358,14 +369,14 @@ public sealed partial class MainActivity
 
     // ────────────────────────── 连接规则 ──────────────────────────
 
-    private static string DescribeRule(ConnectionRule rule) => rule.MatchType switch
+    private string DescribeRule(ConnectionRule rule) => rule.MatchType switch
     {
-        ConnectionMatchType.Wired => "有线",
-        ConnectionMatchType.WirelessAny => "无线（任意 SSID）",
-        _ => $"无线（指定 SSID『{rule.Ssid}』）"
+        ConnectionMatchType.Wired => Str(Resource.String.rule_type_wired),
+        ConnectionMatchType.WirelessAny => Str(Resource.String.rule_type_wireless_any),
+        _ => Str(Resource.String.rule_match_wireless_ssid, rule.Ssid)
     };
 
-    private static string DescribeOperator(Operator op) => SnnuRuntime.OperatorName(op);
+    private string DescribeOperator(Operator op) => Str(SnnuRuntime.OperatorNameRes(op));
 
     private void RefreshRulesUi()
     {
@@ -377,25 +388,26 @@ public sealed partial class MainActivity
 
         string currentLink = access.Kind switch
         {
-            NetworkAccessKind.Wired => "有线",
-            NetworkAccessKind.Wireless when access.SsidReliable => $"无线 · SSID『{access.Ssid}』",
-            NetworkAccessKind.Wireless => "无线",
-            _ => "未知"
+            NetworkAccessKind.Wired => Str(Resource.String.rules_link_wired),
+            NetworkAccessKind.Wireless when access.SsidReliable =>
+                Str(Resource.String.rules_link_wireless_ssid, access.Ssid),
+            NetworkAccessKind.Wireless => Str(Resource.String.rules_link_wireless),
+            _ => Str(Resource.String.rules_link_unknown)
         };
 
-        string source = profile.Rule is { } rule ? DescribeRule(rule) : "默认账号";
-        string active = $"当前使用：{source} · {DescribeOperator(profile.Operator)}";
-        if (access.Kind == NetworkAccessKind.Wireless && !access.SsidReliable && ConnectionRuleSet.NeedsSsid(rules))
-        {
-            string reason = access.SsidAccessDenied
-                ? "需要位置权限才能读取 Wi-Fi 名称"
-                : "未能读取 Wi-Fi 名称";
-            active += $"（{reason}）";
-        }
+        string source = profile.Rule is { } rule
+            ? DescribeRule(rule)
+            : Str(Resource.String.rules_default_account);
+        string active = Str(Resource.String.rules_active_format, source, DescribeOperator(profile.Operator));
 
         _rulesCurrentLink.Text = currentLink;
         _rulesActive.Text = active;
-        _probePort.Text = $"当前连接入口 {profile.Port}";
+        _probePort.Text = Str(Resource.String.probe_port_format, profile.Port);
+        bool needsSsid = ConnectionRuleSet.NeedsSsid(rules);
+        _rulesPermissionHint.Visibility =
+            access.Kind == NetworkAccessKind.Wireless && !access.SsidReliable && needsSsid
+                ? ViewStates.Visible
+                : ViewStates.Gone;
 
         _rulesList.RemoveAllViews();
         var inflater = LayoutInflater.From(this)!;
@@ -408,15 +420,21 @@ public sealed partial class MainActivity
 
             row.FindViewById<TextView>(Resource.Id.rule_match)!.Text = item.MatchType switch
             {
-                ConnectionMatchType.Wired => "有线",
-                ConnectionMatchType.WirelessAny => "无线（任意 SSID）",
-                _ => $"无线（指定 SSID）· SSID：{item.Ssid}"
+                ConnectionMatchType.Wired => Str(Resource.String.rule_match_wired),
+                ConnectionMatchType.WirelessAny => Str(Resource.String.rule_match_wireless_any),
+                _ => Str(Resource.String.rule_match_wireless_ssid, item.Ssid)
             };
             row.FindViewById<TextView>(Resource.Id.rule_active_tag)!.Visibility =
                 string.Equals(activeRuleId, item.Id, StringComparison.Ordinal) ? ViewStates.Visible : ViewStates.Gone;
-            row.FindViewById<TextView>(Resource.Id.rule_detail)!.Text =
-                $"账号 {item.Account} · 出口 {DescribeOperator(item.Operator)} · 密码{(_runtime.Store.LoadRulePassword(item.CredentialKey).Length > 0 ? "已设置" : "未设置")}"
-                + (item.Enabled ? "" : " · 已停用");
+            string passwordState = Str(_runtime.Store.LoadRulePassword(item.CredentialKey).Length > 0
+                ? Resource.String.rule_password_set
+                : Resource.String.rule_password_unset);
+            row.FindViewById<TextView>(Resource.Id.rule_detail)!.Text = Str(
+                Resource.String.rule_detail_format,
+                item.Account,
+                DescribeOperator(item.Operator),
+                passwordState,
+                item.Enabled ? "" : Str(Resource.String.rule_disabled_suffix));
 
             var up = row.FindViewById<Button>(Resource.Id.rule_up)!;
             var down = row.FindViewById<Button>(Resource.Id.rule_down)!;
@@ -445,8 +463,8 @@ public sealed partial class MainActivity
         if (!_runtime.SaveSettings(out var error))
         {
             s.ConnectionRules = previous;
-            _runtime.AddEvent("连接规则保存失败：" + error);
-            Toast.MakeText(this, "连接规则保存失败", ToastLength.Short)?.Show();
+            _runtime.AddEvent(Str(Resource.String.event_rule_save_failed, error));
+            ShowMessage(Str(Resource.String.rule_save_failed));
             return false;
         }
         return true;
@@ -462,9 +480,9 @@ public sealed partial class MainActivity
     private void DeleteRule(ConnectionRule rule)
     {
         var builder = new MaterialAlertDialogBuilder(this);
-        builder.SetTitle("删除连接规则？");
-        builder.SetMessage($"「{DescribeRule(rule)}」会被删除，这条规则保存的密码也会一并清除。");
-        builder.SetPositiveButton("删除", (_, _) =>
+        builder.SetTitle(Resource.String.rule_delete_title);
+        builder.SetMessage(Str(Resource.String.rule_delete_message, DescribeRule(rule)));
+        builder.SetPositiveButton(Resource.String.action_delete, (_, _) =>
         {
             var remaining = (_runtime.Store.Settings.ConnectionRules ?? new List<ConnectionRule>())
                 .Where(r => r is not null && !string.Equals(r.Id, rule.Id, StringComparison.Ordinal))
@@ -472,10 +490,10 @@ public sealed partial class MainActivity
             string key = rule.CredentialKey;
             if (!SaveRules(remaining)) return;
             if (!string.IsNullOrWhiteSpace(key)) _runtime.Store.DeleteRulePassword(key);
-            _runtime.AddEvent("已删除连接规则：" + DescribeRule(rule));
+            _runtime.AddEvent(Str(Resource.String.rule_deleted_event, DescribeRule(rule)));
             RefreshRulesUi();
         });
-        builder.SetNegativeButton("取消", (_, _) => { });
+        builder.SetNegativeButton(Resource.String.action_cancel, (_, _) => { });
         builder.Show();
     }
 
@@ -486,8 +504,6 @@ public sealed partial class MainActivity
         if (existing is null)
         {
             var access = _runtime.Access.GetCurrentWithSsid();
-            if (access.Kind == NetworkAccessKind.Wireless && !access.SsidReliable)
-                EnsureLocationPermission();
             var profile = _runtime.Profiles.Resolve(access);
             initial = new ConnectionRule
             {
@@ -543,8 +559,10 @@ public sealed partial class MainActivity
         {
             selectedType = i;
             UpdateSsidVisibility();
+            if (i == (int)ConnectionMatchType.WirelessSsid)
+                EnsureSsidPermission();
         });
-        BindDropdown(operatorView, SnnuRuntime.Operators.Select(SnnuRuntime.OperatorName).ToArray(), operatorIndex, i =>
+        BindDropdown(operatorView, SnnuRuntime.Operators.Select(op => Str(SnnuRuntime.OperatorNameRes(op))).ToArray(), operatorIndex, i =>
         {
             selectedOperator = i;
         });
@@ -557,10 +575,10 @@ public sealed partial class MainActivity
         }
 
         var builder = new MaterialAlertDialogBuilder(this);
-        builder.SetTitle(editing ? "编辑连接规则" : "添加连接规则");
+        builder.SetTitle(editing ? Resource.String.rule_dialog_title_edit : Resource.String.rule_dialog_title_add);
         builder.SetView(view);
-        builder.SetPositiveButton("保存", (_, _) => { });
-        builder.SetNegativeButton("取消", (_, _) => { });
+        builder.SetPositiveButton(Resource.String.action_save, (_, _) => { });
+        builder.SetNegativeButton(Resource.String.action_cancel, (_, _) => { });
         var dialog = builder.Create();
         dialog.Show();
 
@@ -584,7 +602,7 @@ public sealed partial class MainActivity
 
             if (!editing && rules.Count >= ConnectionRuleSet.MaxRules)
             {
-                ShowError($"最多只能配置 {ConnectionRuleSet.MaxRules} 条连接规则");
+                ShowError(Str(Resource.String.rule_error_max, ConnectionRuleSet.MaxRules));
                 return;
             }
 
@@ -601,7 +619,7 @@ public sealed partial class MainActivity
             string password = passwordInput.Text ?? "";
             if (!editing && password.Length == 0)
             {
-                ShowError("请填写密码");
+                ShowError(Str(Resource.String.rule_error_password_required));
                 return;
             }
 
@@ -609,7 +627,7 @@ public sealed partial class MainActivity
             string previousPassword = _runtime.Store.LoadRulePassword(key);
             if (password.Length > 0 && !_runtime.Store.SaveRulePassword(key, password))
             {
-                ShowError("密码保存失败，请检查本地存储");
+                ShowError(Str(Resource.String.rule_error_password_save));
                 return;
             }
 
@@ -634,13 +652,17 @@ public sealed partial class MainActivity
             {
                 if (password.Length > 0)
                     _runtime.Store.SaveRulePassword(key, previousPassword);
-                ShowError("保存失败，请重试");
+                ShowError(Str(Resource.String.rule_error_save_retry));
                 return;
             }
 
-            _runtime.AddEvent((editing ? "已修改连接规则：" : "已添加连接规则：") + DescribeRule(candidate));
+            _runtime.AddEvent(Str(editing
+                ? Resource.String.rule_edited_event
+                : Resource.String.rule_added_event, DescribeRule(candidate)));
             dialog.Dismiss();
             RefreshRulesUi();
+            if (candidate.Enabled && candidate.MatchType == ConnectionMatchType.WirelessSsid)
+                EnsureSsidPermission();
         }));
     }
 
@@ -651,11 +673,11 @@ public sealed partial class MainActivity
         if (rules.Count == 0) return;
 
         var builder = new MaterialAlertDialogBuilder(this);
-        builder.SetTitle("复制连接规则");
-        builder.SetMessage($"把当前 {rules.Count} 条规则编码成文本，在另一台设备的「粘贴同步」里粘贴即可。");
-        builder.SetPositiveButton("含密码", (_, _) => CopyRulesCore(rules, includePassword: true));
-        builder.SetNeutralButton("不含密码", (_, _) => CopyRulesCore(rules, includePassword: false));
-        builder.SetNegativeButton("取消", (_, _) => { });
+        builder.SetTitle(Resource.String.rule_copy_dialog_title);
+        builder.SetMessage(Str(Resource.String.rule_copy_dialog_message, rules.Count));
+        builder.SetPositiveButton(Resource.String.rule_copy_with_password, (_, _) => CopyRulesCore(rules, includePassword: true));
+        builder.SetNeutralButton(Resource.String.rule_copy_without_password, (_, _) => CopyRulesCore(rules, includePassword: false));
+        builder.SetNegativeButton(Resource.String.action_cancel, (_, _) => { });
         builder.Show();
     }
 
@@ -666,14 +688,17 @@ public sealed partial class MainActivity
             string token = ConnectionRuleSync.Export(rules, _runtime.Store.LoadRulePassword, includePassword);
             var clipboard = (ClipboardManager?)GetSystemService(ClipboardService);
             if (clipboard is null) return;
-            clipboard.PrimaryClip = ClipData.NewPlainText("SNNU 连接规则", token);
-            string message = $"已复制 {rules.Count} 条连接规则到剪贴板" + (includePassword ? "（含密码）" : "（不含密码）");
+            clipboard.PrimaryClip = ClipData.NewPlainText(Str(Resource.String.clipboard_rule_label), token);
+            string suffix = Str(includePassword
+                ? Resource.String.rule_copied_with_password_suffix
+                : Resource.String.rule_copied_without_password_suffix);
+            string message = Str(Resource.String.rule_copied_message, rules.Count, suffix);
             _runtime.AddEvent(message);
-            Toast.MakeText(this, message, ToastLength.Short)?.Show();
+            ShowMessage(message);
         }
         catch (Exception ex)
         {
-            _runtime.AddEvent("复制规则失败：" + ex.Message);
+            _runtime.AddEvent(Str(Resource.String.event_rule_copy_failed, ex.Message));
         }
     }
 
@@ -695,7 +720,7 @@ public sealed partial class MainActivity
         var input = new EditText(this)
         {
             Text = initialText,
-            Hint = $"粘贴 {ConnectionRuleSync.Prefix} 开头的规则文本"
+            Hint = Str(Resource.String.rule_paste_hint, ConnectionRuleSync.Prefix)
         };
         input.SetSingleLine(false);
         input.SetMinLines(3);
@@ -704,7 +729,7 @@ public sealed partial class MainActivity
 
         var replaceSwitch = new MaterialSwitch(this)
         {
-            Text = "覆盖替换（清空本机旧规则）",
+            Text = Str(Resource.String.rule_paste_replace_label),
             Checked = false
         };
         var replaceLayoutParams = new LinearLayout.LayoutParams(
@@ -718,10 +743,10 @@ public sealed partial class MainActivity
         panel.AddView(replaceSwitch, replaceLayoutParams);
 
         var builder = new MaterialAlertDialogBuilder(this);
-        builder.SetTitle("粘贴同步连接规则");
+        builder.SetTitle(Resource.String.rule_paste_dialog_title);
         builder.SetView(panel);
-        builder.SetPositiveButton("同步", (_, _) => { });
-        builder.SetNegativeButton("取消", (_, _) => { });
+        builder.SetPositiveButton(Resource.String.action_sync, (_, _) => { });
+        builder.SetNegativeButton(Resource.String.action_cancel, (_, _) => { });
         var dialog = builder.Create();
         dialog.Show();
 
@@ -730,7 +755,7 @@ public sealed partial class MainActivity
             var parsed = ConnectionRuleSync.Parse(input.Text);
             if (!parsed.Success)
             {
-                Toast.MakeText(this, parsed.Error ?? "规则格式无效", ToastLength.Long)?.Show();
+                ShowMessage(parsed.Error ?? Str(Resource.String.rule_paste_invalid));
                 return;
             }
 
@@ -745,7 +770,7 @@ public sealed partial class MainActivity
                 if (!_runtime.Store.SaveRulePassword(pair.Key, pair.Value))
                 {
                     foreach (var item in rollback) _runtime.Store.SaveRulePassword(item.Key, item.Password);
-                    Toast.MakeText(this, "密码保存失败，请检查本地存储", ToastLength.Short)?.Show();
+                    ShowMessage(Str(Resource.String.rule_error_password_save));
                     return;
                 }
             }
@@ -762,12 +787,14 @@ public sealed partial class MainActivity
             }
 
             string summary = mode == RuleSyncMode.Replace
-                ? $"已覆盖同步 {merged.AddedCount} 条连接规则"
-                : $"已同步连接规则：新增 {merged.AddedCount} 条，更新 {merged.UpdatedCount} 条";
-            if (merged.SkippedCount > 0) summary += $"，跳过 {merged.SkippedCount} 条";
-            if (parsed.Warnings.Count > 0) summary += $"，忽略 {parsed.Warnings.Count} 条无效项";
+                ? Str(Resource.String.rule_paste_sync_replace, merged.AddedCount)
+                : Str(Resource.String.rule_paste_sync_merge, merged.AddedCount, merged.UpdatedCount);
+            if (merged.SkippedCount > 0)
+                summary += Str(Resource.String.rule_paste_skipped_suffix, merged.SkippedCount);
+            if (parsed.Warnings.Count > 0)
+                summary += Str(Resource.String.rule_paste_warning_suffix, parsed.Warnings.Count);
             _runtime.AddEvent(summary);
-            Toast.MakeText(this, summary, ToastLength.Short)?.Show();
+            ShowMessage(summary);
             dialog.Dismiss();
             RefreshRulesUi();
         }));
@@ -781,12 +808,14 @@ public sealed partial class MainActivity
         try
         {
             var info = PackageManager?.GetPackageInfo(PackageName!, 0);
-            string version = info?.VersionName ?? "—";
-            _aboutVersion.Text = $"版本 {version}";
+            string version = info?.VersionName ?? "";
+            _aboutVersion.Text = version.Length > 0
+                ? Str(Resource.String.about_version_format, version)
+                : Str(Resource.String.about_version_unknown);
         }
         catch (Exception)
         {
-            _aboutVersion.Text = "版本 —";
+            _aboutVersion.Text = Str(Resource.String.about_version_unknown);
         }
 
         BindClick(Resource.Id.about_portal_row, () => OpenUrl("http://202.117.144.205/"));
@@ -817,7 +846,7 @@ public sealed partial class MainActivity
         }
         catch (Exception ex)
         {
-            Toast.MakeText(this, "无法打开链接：" + ex.Message, ToastLength.Short)?.Show();
+            ShowMessage(Str(Resource.String.about_open_link_failed, ex.Message));
         }
     }
 
@@ -842,12 +871,4 @@ public sealed partial class MainActivity
 
     private int Dp(int value) => (int)(value * Resources!.DisplayMetrics!.Density);
 
-    private sealed class DelegateClickListener : Java.Lang.Object, View.IOnClickListener
-    {
-        private readonly Action _click;
-
-        public DelegateClickListener(Action click) => _click = click;
-
-        public void OnClick(View? v) => _click();
-    }
 }
