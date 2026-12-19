@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import tempfile
 import urllib.error
 import urllib.parse
@@ -206,6 +207,23 @@ def download(asset, tag=None):
     return dest
 
 
+def _gitee_asset_same(asset, old):
+    """Gitee 附件列表只有大小没有摘要：大小不同直接判不同；
+    校验和这类小文本再下载回来按 GitHub 的 sha256 digest 比对一遍。"""
+    if int(old.get("size") or -1) != int(asset.get("size") or 0):
+        return False
+    digest = (asset.get("digest") or "").lower()
+    if digest.startswith("sha256:") and asset["name"].lower().endswith(".txt") and asset["size"] <= (1 << 20):
+        try:
+            req = urllib.request.Request(old["browser_download_url"])
+            req.add_header("User-Agent", "snnu-sync")
+            data = _opener.open(req, timeout=30).read()
+            return hashlib.sha256(data).hexdigest() == digest[len("sha256:"):]
+        except Exception:
+            return False
+    return True
+
+
 def sync_releases(dry, only=None):
     log("\n[2/3] 读取 GitHub release")
     rels = gh_api("/repos/%s/releases?per_page=60" % GH_REPO)
@@ -248,12 +266,19 @@ def sync_releases(dry, only=None):
             gid = created["id"]
             log("        已创建 release id=%s" % gid)
 
-        have = {a["name"] for a in gitee_api("GET",
+        have = {a["name"]: a for a in gitee_api("GET",
                 "/repos/%s/%s/releases/%d/attach_files" % (GITEE_OWNER, GITEE_REPO, gid))}
         for a in keep:
-            if a["name"] in have:
-                log("        跳过（已上传）%s" % a["name"])
-                continue
+            old = have.get(a["name"])
+            if old is not None:
+                # 同名附件一致才跳过；重打的包内容变了就删掉旧附件再传（Gitee 没有覆盖接口）
+                if _gitee_asset_same(a, old):
+                    log("        跳过（已上传）%s" % a["name"])
+                    continue
+                log("        替换 %s（Gitee %s 字节 → GitHub %s 字节）" % (a["name"], old.get("size"), a["size"]))
+                gitee_api("DELETE", "/repos/%s/%s/releases/%d/attach_files/%s" % (
+                    GITEE_OWNER, GITEE_REPO, gid, old["id"]))
+                time.sleep(1)
             path = download(a, r["tag_name"])
             log("        上传 %s (%.1f MB) ..." % (a["name"], a["size"] / 1048576.0))
             with open(path, "rb") as fh:
