@@ -30,7 +30,7 @@
 - 旧图标引用：`build.sh` 和 `build_appimage.sh` 安装 `Windows/Assets/app_256.png` 为 `snnuautologin.png`；`app.py` 用 `Gtk.Window.set_default_icon_name("snnuautologin")`；关于窗口 `application_icon="snnuautologin"`。
 - 改造前依赖声明（desktop deb）：
   `snnuautologin (= version), python3 (>= 3.10), python3-gi (>= 3.42), gir1.2-gtk-4.0 (>= 4.10), gir1.2-adw-1 (>= 1.2), gir1.2-pango-1.0, librsvg2-common`，Recommends `fonts-noto-cjk`。
-- CLI deb 依赖：`libc6 (>= 2.35), libgcc-s1, libstdc++6, libicu74 | libicu76, libssl3t64, zlib1g, iproute2`，Recommends `libsecret-tools`，Suggests `network-manager`。
+- CLI deb 依赖：`libc6 (>= 2.35), libgcc-s1, libstdc++6, libicu70 | libicu72 | libicu74 | libicu76 | libicu78 | libicu-dev, libssl3t64, zlib1g, iproute2`，Recommends `libsecret-tools`，Suggests `network-manager`。2026-12-19 修正：原先写死 `libicu74 | libicu76`，Ubuntu 26.04（`libicu78`）无法满足依赖；改为列出已知版本并以 `libicu-dev` 兜底。桌面包的 `libsecret-tools` 从 Depends 降为 Recommends（实际调用 `secret-tool` 的是后台 CLI，且 CLI 已是 Recommends）。
 - 改造前 AppImage：内含自包含后台与 Python 界面源码；`AppRun` 检查 `python3`、GTK4/Adw GI 绑定，探活/拉起自带后台，设置 `XDG_DATA_DIRS`/`PYTHONPATH`；内置 `.desktop` 文件名为 `cn.edu.snnu.SNNUAutoLogin.desktop`，但 `Icon=cn.edu.snnu.SNNUAutoLogin` 对应的图标仍是 `app_256.png` + `snnuautologin.png`。
 - 改造前测试：`tests/test_client.py`（帧格式，纯离线）、`tests/ui_smoke.py`（替换 `gi` 的 Python 级冒烟）、`tests/fake_agent.py`（假后台）、`tests/capture.sh`（自渲染截图）、`tests/LinuxCoreTests`（C#，Linux 上跑）。
 
@@ -41,6 +41,7 @@
 | 发行版 | GTK4 | libadwaita | 结论 |
 | --- | --- | --- | --- |
 | Ubuntu 24.04 LTS | 4.14 | 1.5 | 支持（现有 CI 发行版） |
+| Ubuntu 26.04 LTS | 4.22 | 1.9 | 支持（CI 用 24.04 产物做安装验证） |
 | Debian 13 | 4.18 | 1.7+ | 支持（现有 CI 发行版） |
 | Fedora 40+ | 4.14 | 1.5 | 支持（README 已有口径） |
 | Ubuntu 22.04 | 4.6 | 1.1 | **不支持**：缺 ToolbarView/SwitchRow/SpinRow 等，现有代码本来也跑不起来 |

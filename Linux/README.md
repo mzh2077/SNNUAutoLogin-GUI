@@ -1,6 +1,6 @@
 # SNNUAutoLogin Linux
 
-首版目标为 Ubuntu 24.04 LTS 和 Debian 13，x86-64。桌面需要 X11 或 XWayland。命令行和桌面使用同一个当前用户后台进程。
+首版目标为 Ubuntu 24.04 LTS、Ubuntu 26.04 LTS 和 Debian 13，x86-64。桌面需要 X11 或 XWayland。命令行和桌面使用同一个当前用户后台进程。
 
 桌面端用 GTK4 与 libadwaita 写，跟着发行版的桌面主题走，跟 KDE / GNOME 的原生控件是一套。它只依赖系统自带的 Python 与 `python3-gi`，不自带运行时，所以桌面包只有几十 KB。
 
