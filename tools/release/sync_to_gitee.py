@@ -137,8 +137,11 @@ def sync_code(repo, dry, only_tags=None, ref="HEAD"):
         local_tags &= set(only_tags)
     remote = run_git(["ls-remote", GITEE_HTTPS], repo)
     remote_tags = set()
+    remote_main = None
     for line in remote.splitlines():
-        refname = line.split("\t")[-1]
+        sha, _, refname = line.partition("\t")
+        if refname == "refs/heads/main":
+            remote_main = sha
         if refname.startswith("refs/tags/"):
             remote_tags.add(refname[len("refs/tags/"):].rstrip("^{}"))
     missing = sorted(local_tags - remote_tags)
@@ -150,7 +153,22 @@ def sync_code(repo, dry, only_tags=None, ref="HEAD"):
         return
 
     url = remote_url_with_token()
-    run_git(["push", url, "%s:refs/heads/main" % ref], repo)
+    # 本机用 GitHub API 推送时提交号会和 local 不同，但内容树完全一致；
+    # 这里内容树相同时用 --force-with-lease 对齐 Gitee main，避免无意义的 non-fast-forward。
+    align = False
+    if remote_main:
+        run_git(["fetch", url, "refs/heads/main:refs/remotes/gitee/sync-main"], repo)
+        local_tree = run_git(["rev-parse", ref + "^{tree}"], repo)
+        remote_tree = run_git(["rev-parse", "refs/remotes/gitee/sync-main^{tree}"], repo)
+        local_sha = run_git(["rev-parse", ref], repo)
+        if local_tree == remote_tree and local_sha != remote_main:
+            log("  Gitee main 与待推内容树一致但提交号不同，安全对齐 Gitee main")
+            align = True
+    if align:
+        run_git(["push", "--force-with-lease=refs/heads/main:%s" % remote_main,
+                 url, "%s:refs/heads/main" % ref], repo)
+    else:
+        run_git(["push", url, "%s:refs/heads/main" % ref], repo)
     if missing:
         run_git(["push", url] + ["refs/tags/%s:refs/tags/%s" % (t, t) for t in missing], repo)
     log("  代码与 tag 推送完成")
