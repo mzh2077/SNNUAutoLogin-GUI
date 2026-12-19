@@ -41,7 +41,11 @@ app_id="cn.edu.snnu.SNNUAutoLogin"
 icon_root="$root/docs/branding/icons-v2/linux/hicolor"
 desktop_file="$root/Linux/packaging/$app_id.desktop"
 metainfo_file="$root/Linux/packaging/$app_id.metainfo.xml"
-common='libc6 (>= 2.35), libgcc-s1, libstdc++6, libicu74 | libicu76, libssl3t64, zlib1g'
+# 自包含的 .NET 后台运行时用 dlopen 加载系统 ICU；Debian/Ubuntu 的 ICU 包名带主版本号
+# （libicu74、libicu76、libicu78……），Depends 里不能写通配符。逐个列出已知版本，
+# 末尾用 libicu-dev 兜底：它始终依赖当前发行版的 libicuNN，以后发行版再升 ICU 也不会把安装卡死。
+icu='libicu70 | libicu72 | libicu74 | libicu76 | libicu78 | libicu-dev'
+common="libc6 (>= 2.35), libgcc-s1, libstdc++6, $icu, libssl3t64, zlib1g"
 mkdir -p "$cli_pkg/DEBIAN" "$cli_pkg/usr/lib/snnuautologin/cli" "$cli_pkg/usr/bin"
 mkdir -p "$desktop_pkg/DEBIAN" "$desktop_pkg/usr/lib/snnuautologin/desktop" "$desktop_pkg/usr/bin" \
          "$desktop_pkg/usr/share/applications" "$desktop_pkg/usr/share/metainfo"
@@ -105,8 +109,8 @@ Architecture: amd64
 Maintainer: SNNUAutoLogin contributors
 Section: net
 Priority: optional
-Depends: snnuautologin (= $version), python3 (>= 3.10), python3-gi (>= 3.42), gir1.2-gtk-4.0 (>= 4.12), gir1.2-adw-1 (>= 1.4), gir1.2-pango-1.0, libsecret-tools, librsvg2-common
-Recommends: fonts-noto-cjk
+Depends: snnuautologin (= $version), python3 (>= 3.10), python3-gi (>= 3.42), gir1.2-gtk-4.0 (>= 4.12), gir1.2-adw-1 (>= 1.4), gir1.2-pango-1.0, librsvg2-common
+Recommends: fonts-noto-cjk, libsecret-tools
 Suggests: libayatana-appindicator3-1
 Description: Desktop client for SNNU campus network login
  GTK4 与 libadwaita 写的桌面客户端，通过 Unix 域套接字与 snnuautologin 用户服务通信。

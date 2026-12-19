@@ -190,3 +190,25 @@ jobs:
         with:
           name: SNNUAutoLogin-linux-ui-shots
           path: artifacts/linux/shots/*.png
+  # 发布用的 deb 是在 Ubuntu 24.04 容器里打的，这里拿同一份产物到 Ubuntu 26.04 上真装一遍，
+  # 确认新系统（libicu78 等）能解析依赖、自包含 .NET 后台能起来。
+  ubuntu-26-04-install:
+    needs: linux
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: SNNUAutoLogin-linux-x64-ubuntu-24.04
+          path: pkg
+      - name: Install Ubuntu 24.04 packages on Ubuntu 26.04
+        shell: bash
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ./pkg/snnuautologin_*_amd64.deb ./pkg/snnuautologin-desktop_*_amd64.deb
+          snnuautologin --help >/dev/null
+          test -r /usr/lib/systemd/user/snnuautologin.service
+          test -x /usr/bin/snnuautologin-desktop
+          apt-get purge -y snnuautologin-desktop snnuautologin
+          test ! -e /usr/bin/snnuautologin
+          test ! -e /usr/bin/snnuautologin-desktop
