@@ -635,9 +635,26 @@ public sealed class HomePageView
             {
                 kickBtn.Enabled = false;
                 kickBtn.Text = "下线中";
-                bool ok = await _rt.Devices.TakeOfflineAsync(dev);
-                ShowNotice(ok ? $"已下线 {dev.DisplayName}" : "强制下线失败，请稍后重试");
-                if (ok) await _rt.Devices.RefreshAsync();
+                try
+                {
+                    bool ok = await _rt.Devices.TakeOfflineAsync(dev);
+                    if (_activity.IsFinishing || _activity.IsDestroyed) return;
+                    ShowNotice(ok ? $"已下线 {dev.DisplayName}" : "强制下线失败，请稍后重试");
+                    if (ok) await _rt.Devices.RefreshAsync(_rt.ActiveProfile.Port);
+                }
+                catch
+                {
+                    if (!_activity.IsFinishing && !_activity.IsDestroyed)
+                        ShowNotice("强制下线失败，请稍后重试");
+                }
+                finally
+                {
+                    if (!_activity.IsFinishing && !_activity.IsDestroyed)
+                    {
+                        kickBtn.Enabled = true;
+                        kickBtn.Text = "下线";
+                    }
+                }
             };
             row.AddView(kickBtn);
         }
@@ -707,11 +724,24 @@ public sealed class HomePageView
         _updateLink.Visibility = ViewStates.Visible;
     }
 
+    private Java.Lang.Runnable? _hideNoticeRunnable;
+
     public void ShowNotice(string text)
     {
+        if (_activity.IsFinishing || _activity.IsDestroyed) return;
         _noticeText.Text = text;
         _noticeCard.Visibility = ViewStates.Visible;
-        _noticeCard.PostDelayed(() => _noticeCard.Visibility = ViewStates.Gone, 4000);
+        if (_hideNoticeRunnable is not null)
+        {
+            _noticeCard.RemoveCallbacks(_hideNoticeRunnable);
+            _hideNoticeRunnable.Dispose();
+        }
+        _hideNoticeRunnable = new Java.Lang.Runnable(() =>
+        {
+            if (!_activity.IsFinishing && !_activity.IsDestroyed)
+                _noticeCard.Visibility = ViewStates.Gone;
+        });
+        _noticeCard.PostDelayed(_hideNoticeRunnable, 4000);
     }
 
     private async System.Threading.Tasks.Task SaveGuideAndConnectAsync()
@@ -727,10 +757,15 @@ public sealed class HomePageView
         _guideError.Visibility = ViewStates.Gone;
 
         var op = (Operator)Math.Clamp(_guideOperator.SelectedItemPosition, 0, OperatorLabels.Length - 1);
+        if (!_rt.Store.SavePassword(pwd))
+        {
+            _guideError.Text = _rt.Store.LastNotice.Length > 0 ? _rt.Store.LastNotice : "密码保存失败，请重试。";
+            _guideError.Visibility = ViewStates.Visible;
+            return;
+        }
         var s = _rt.Store.Settings;
         s.Account = account;
         s.Operator = op;
-        _rt.Store.SavePassword(pwd);
         _rt.ApplySettings(s);
         _guidePassword.Text = "";
 
@@ -760,7 +795,8 @@ public sealed class HomePageView
         finally
         {
             _busyAction = false;
-            RefreshStatus();
+            if (!_activity.IsFinishing && !_activity.IsDestroyed)
+                RefreshStatus();
         }
     }
 

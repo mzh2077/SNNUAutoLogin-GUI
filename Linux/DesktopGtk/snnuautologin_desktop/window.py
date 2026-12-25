@@ -163,6 +163,9 @@ class MainWindow(Adw.ApplicationWindow):
 
         # 窗口建的时候图标主题的索引还没铺开，这时候取图标偶尔会取到空，
         # 之后一直画成「图标缺失」的方框。等窗口真显示出来再让标签取一次。
+        self._mapped_once = False
+        self._polish_timers: list[int] = []
+        self._saving = False
         self.connect("map", self._on_map)
         self.connect("close-request", self._on_close)
         self._timer = GLib.timeout_add_seconds(POLL_SECONDS, self._poll)
@@ -488,6 +491,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._switch_save_secret = Adw.SwitchRow(
             title="保存到系统密钥环",
             subtitle="关掉时密码只留在后台进程内存里，重启后要重新输入",
+            active=True,
         )
         account.add(self._switch_save_secret)
 
@@ -552,9 +556,13 @@ class MainWindow(Adw.ApplicationWindow):
     # ------------------------------------------------------------ 后台交互
 
     def _on_close(self, *_args: Any) -> bool:
+        self._worker.close()
         if self._timer:
             GLib.source_remove(self._timer)
             self._timer = 0
+        for source_id in self._polish_timers:
+            GLib.source_remove(source_id)
+        self._polish_timers.clear()
         return False
 
     def _bootstrap(self) -> bool:
@@ -600,9 +608,21 @@ class MainWindow(Adw.ApplicationWindow):
         self._render_rules(settings.get("connectionRules") or [])
 
     def _on_map(self, *_args: Any) -> None:
-        GLib.timeout_add(400, self._polish_icons)
-        GLib.timeout_add(1200, self._polish_icons)
-        return False
+        if self._mapped_once:
+            return
+        self._mapped_once = True
+        for delay in (400, 1200):
+            holder: list[int] = []
+
+            def run(h: list[int] = holder) -> bool:
+                if h and h[0] in self._polish_timers:
+                    self._polish_timers.remove(h[0])
+                self._polish_icons()
+                return False
+
+            source_id = GLib.timeout_add(delay, run)
+            holder.append(source_id)
+            self._polish_timers.append(source_id)
 
     def _polish_icons(self) -> bool:
         """重新取一遍图标。
@@ -692,6 +712,9 @@ class MainWindow(Adw.ApplicationWindow):
         if self._settings is None:
             self._toast("还没连上后台，先等状态刷新出来")
             return
+        if self._saving:
+            return
+        self._saving = True
 
         settings = copy.deepcopy(self._settings)
         mutate(settings)
@@ -709,6 +732,7 @@ class MainWindow(Adw.ApplicationWindow):
             return settings_saved, reply
 
         def finished(outcome: tuple[bool, dict]) -> None:
+            self._saving = False
             settings_saved, reply = outcome
             if not reply.get("success"):
                 message = reply.get("message") or "保存失败"
@@ -722,7 +746,11 @@ class MainWindow(Adw.ApplicationWindow):
             self._toast(reply.get("message") or done)
             self._reload_settings()
 
-        self._worker.submit(task, finished, self._on_error)
+        def failed(exc: Exception) -> None:
+            self._saving = False
+            self._on_error(exc)
+
+        self._worker.submit(task, finished, failed)
 
     # ------------------------------------------------------------ 状态渲染
 
@@ -839,10 +867,15 @@ class MainWindow(Adw.ApplicationWindow):
 
     # ------------------------------------------------------------ 账号动作
 
+    @staticmethod
+    def _selected_item(combo: Adw.ComboRow, items: tuple[str, ...], default: str) -> str:
+        idx = combo.get_selected()
+        return items[idx] if 0 <= idx < len(items) else default
+
     def _account_dirty(self) -> bool:
         if self._settings is None:
             return False
-        operator = OPERATORS[self._combo_operator.get_selected()] if self._combo_operator.get_selected() >= 0 else "Campus"
+        operator = self._selected_item(self._combo_operator, OPERATORS, "Campus")
         return (
             self._entry_account.get_text().strip() != (self._settings.get("account") or "")
             or operator != (self._settings.get("operator") or "Campus")
@@ -853,7 +886,7 @@ class MainWindow(Adw.ApplicationWindow):
         secret = self._entry_password.get_text()
         save = self._switch_save_secret.get_active()
         account = self._entry_account.get_text().strip()
-        operator = OPERATORS[max(0, self._combo_operator.get_selected())]
+        operator = self._selected_item(self._combo_operator, OPERATORS, "Campus")
 
         def mutate(settings: dict) -> None:
             settings["account"] = account
@@ -977,15 +1010,15 @@ class MainWindow(Adw.ApplicationWindow):
         self._sync_rule_form()
 
     def _sync_rule_form(self) -> None:
-        self._rule_ssid.set_sensitive(MATCH_TYPES[max(0, self._rule_type.get_selected())] == "WirelessSsid")
+        self._rule_ssid.set_sensitive(self._selected_item(self._rule_type, MATCH_TYPES, "Wired") == "WirelessSsid")
 
     def _new_rule(self) -> None:
         self._rule_index = None
         self._fill_rule(None)
 
     def _save_rule(self) -> None:
-        match = MATCH_TYPES[max(0, self._rule_type.get_selected())]
-        operator = OPERATORS[max(0, self._rule_operator.get_selected())]
+        match = self._selected_item(self._rule_type, MATCH_TYPES, "Wired")
+        operator = self._selected_item(self._rule_operator, OPERATORS, "Campus")
         ssid = self._rule_ssid.get_text().strip()
         account = self._rule_account.get_text().strip()
         enabled = self._rule_enabled.get_active()

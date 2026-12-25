@@ -29,16 +29,14 @@ public static class WinUiControls
 
         var outer = new FrameLayout(ctx);
         int maxW = t.Dp(640);
-        int screenW = ctx.Resources?.DisplayMetrics?.WidthPixels ?? maxW;
-        int colW = Math.Min(screenW, maxW);
 
-        var content = new LinearLayout(ctx) { Orientation = WidgetOrientation.Vertical };
+        var content = new MaxWidthLinearLayout(ctx, maxW) { Orientation = WidgetOrientation.Vertical };
         int hPad = t.Dp(16);
         int topPad = t.Dp(16);
         int bottomPad = t.Dp(24);
         content.SetPadding(hPad, topPad, hPad, bottomPad);
 
-        var colLp = new FrameLayout.LayoutParams(colW, ViewGroup.LayoutParams.WrapContent)
+        var colLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
         {
             Gravity = GravityFlags.CenterHorizontal
         };
@@ -390,7 +388,7 @@ public static class WinUiControls
 
         var stateLabel = CreateRowDesc(ctx, t, "关");
         var sw = new FluentSwitch(ctx, t);
-        sw.CheckedChanged += v => stateLabel.Text = v ? "开" : "关";
+        sw.VisualStateChanged += v => stateLabel.Text = v ? "开" : "关";
 
         card.AddView(stateLabel, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
@@ -417,6 +415,18 @@ public static class WinUiControls
         seekBar.ProgressTintList = ColorStateList.ValueOf(t.Accent);
         seekBar.ProgressBackgroundTintList = ColorStateList.ValueOf(t.ControlBorder);
         seekBar.ThumbTintList = ColorStateList.ValueOf(t.Accent);
+    }
+
+    private sealed class MaxWidthLinearLayout(Context context, int maxWidthPx) : LinearLayout(context)
+    {
+        protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec)
+        {
+            int width = MeasureSpec.GetSize(widthMeasureSpec);
+            var mode = MeasureSpec.GetMode(widthMeasureSpec);
+            if (maxWidthPx > 0 && width > maxWidthPx)
+                widthMeasureSpec = MeasureSpec.MakeMeasureSpec(maxWidthPx, mode);
+            base.OnMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
     }
 
     private sealed class FluentSpinnerAdapter : ArrayAdapter<string>
@@ -470,6 +480,7 @@ public sealed class FluentSwitch : View
     }
 
     public event Action<bool>? CheckedChanged;
+    internal event Action<bool>? VisualStateChanged;
 
     public FluentSwitch(Context context, WinUiTheme theme) : base(context)
     {
@@ -488,6 +499,7 @@ public sealed class FluentSwitch : View
         if (_checked == value) return;
         _checked = value;
         Invalidate();
+        VisualStateChanged?.Invoke(_checked);
         if (notify) CheckedChanged?.Invoke(_checked);
     }
 

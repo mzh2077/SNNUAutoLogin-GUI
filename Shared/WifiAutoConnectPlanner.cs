@@ -51,10 +51,12 @@ public static class WifiAutoConnectPlanner
             return null;
 
         int currentRuleIndex = -1;
-        if (currentKind == NetworkAccessKind.Wireless
-            && currentSsidReliable
-            && !string.IsNullOrWhiteSpace(currentSsid))
+        if (currentKind == NetworkAccessKind.Wireless)
         {
+            // 已连接无线但 SSID 不可靠/未知时，不强行切走（避免误断个人热点或重复重连同一网络）
+            if (!currentSsidReliable || string.IsNullOrWhiteSpace(currentSsid))
+                return null;
+
             string active = currentSsid.Trim();
             for (int i = 0; i < orderedSsidRules.Count; i++)
             {
@@ -83,7 +85,7 @@ public static class WifiAutoConnectPlanner
             AvailableWifiNetwork? best = null;
             foreach (var net in available)
             {
-                if (net is null || !net.Connectable) continue;
+                if (net is null || !net.Connectable || net.IsConnected) continue;
                 if (!net.HasProfile && !net.IsOpenNetwork) continue;
                 if (!string.Equals(net.Ssid?.Trim(), want, StringComparison.OrdinalIgnoreCase)) continue;
 

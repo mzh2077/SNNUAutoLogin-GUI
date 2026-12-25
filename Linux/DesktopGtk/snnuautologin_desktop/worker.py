@@ -20,6 +20,10 @@ class Worker:
         self._thread = threading.Thread(target=self._loop, name="agent-worker", daemon=True)
         self._thread.start()
         self._active = 0
+        self._closed = False
+
+    def close(self) -> None:
+        self._closed = True
 
     def _loop(self) -> None:
         while True:
@@ -38,14 +42,16 @@ class Worker:
         self,
         task: Callable[[], Any],
         on_done: Callable[[Any], None] | None = None,
-        on_error: Callable[[BaseException], None] | None = None,
+        on_error: Callable[[Exception], None] | None = None,
     ) -> None:
+        if self._closed:
+            return
         self._active += 1
 
         def run() -> None:
             try:
                 result = task()
-            except BaseException as exc:  # noqa: BLE001 - 交给界面展示
+            except Exception as exc:  # noqa: BLE001 - 交给界面展示
                 GLib.idle_add(self._deliver, on_error, exc)
             else:
                 GLib.idle_add(self._deliver, on_done, result)
@@ -55,6 +61,8 @@ class Worker:
     def _deliver(self, callback: Callable[[Any], None] | None, value: Any) -> bool:
         # 先减计数，回调里还能继续发新请求。
         self._active = max(0, self._active - 1)
+        if self._closed:
+            return False
         if callback is None:
             if isinstance(value, BaseException):
                 traceback.print_exception(type(value), value, value.__traceback__)

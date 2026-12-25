@@ -21,6 +21,14 @@ internal static class LinuxProcess
     public static async Task<string?> RunAsync(string command, string[] args, CancellationToken cancellation,
         string? input = null, int seconds = 5)
     {
+        var result = await RunWithExitCodeAsync(command, args, cancellation, input, seconds);
+        return result is { ExitCode: 0 } ? result.Value.Output : null;
+    }
+
+    public static async Task<(int ExitCode, string Output)?> RunWithExitCodeAsync(
+        string command, string[] args, CancellationToken cancellation,
+        string? input = null, int seconds = 5)
+    {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
         var info = StartInfo(command, args);
@@ -49,12 +57,17 @@ internal static class LinuxProcess
                 }
                 await process.WaitForExitAsync(timeout.Token);
                 await error;
-                return process.ExitCode == 0 ? (await output).TrimEnd('\r', '\n') : null;
+                return (process.ExitCode, (await output).TrimEnd('\r', '\n'));
             }
             catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return null; }
             finally
             {
-                if (!process.HasExited) process.Kill(entireProcessTree: true);
+                try
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception) { }
             }
         }
     }

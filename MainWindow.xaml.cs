@@ -245,7 +245,7 @@ public sealed partial class MainWindow : Window
             {
                 presenter.PreferredMinimumWidth = Math.Min(work.Width, (int)(420 * scale));
                 presenter.PreferredMinimumHeight = Math.Min(work.Height, (int)(560 * scale));
-                if (presenter.State == OverlappedPresenterState.Restored)
+                if (presenter.State == OverlappedPresenterState.Restored && _edgeDock?.IsHidden != true)
                 {
                     var position = _appWindow.Position;
                     var size = _appWindow.Size;
@@ -817,6 +817,7 @@ public sealed partial class MainWindow : Window
         foreach (var f in GetType().GetFields(flags))
         {
             if (f.IsInitOnly || f.IsStatic) continue;
+            if (f.Name == nameof(_shownDialog)) continue;
             if (!typeof(DependencyObject).IsAssignableFrom(f.FieldType)) continue;
 
             try { f.SetValue(this, null); } catch { }
@@ -868,6 +869,13 @@ public sealed partial class MainWindow : Window
 
         BuildUi();
 
+        try
+        {
+            if (_appWindow?.Presenter is OverlappedPresenter presenter
+                && presenter.State == OverlappedPresenterState.Minimized)
+                presenter.Restore();
+        }
+        catch { }
         try { _appWindow?.Show(); } catch { }
         Activate();
         RefreshDisplayLayout();
@@ -883,7 +891,7 @@ public sealed partial class MainWindow : Window
     private void HideToTray()
     {
         if (_rt.Tray?.IsVisible != true) return;
-        _edgeDock?.Reveal();
+        _edgeDock?.Reveal(restoreIfMinimized: false);
         _edgeDock?.SetEnabled(false);
 
         _hiddenToTray = true;
@@ -1118,8 +1126,8 @@ public sealed partial class MainWindow : Window
         int hours = Math.Clamp(s.ReauthenticateIntervalHours, 0, 8760);
         ReauthenticateSwitch.IsOn = hours > 0;
         ReauthenticateUnitBox.SelectedIndex = hours > 0 && hours % 24 == 0 ? 1 : 0;
-        ReauthenticateValueBox.Value = hours == 0 ? 24 : ReauthenticateUnitBox.SelectedIndex == 1 ? hours / 24 : hours;
         UpdateReauthenticateControls();
+        ReauthenticateValueBox.Value = hours == 0 ? 24 : ReauthenticateUnitBox.SelectedIndex == 1 ? hours / 24 : hours;
         AutoStartSwitch.IsOn = s.AutoStart && StartupManager.IsEnabled();
         QuickAutoStartSwitch.IsOn = AutoStartSwitch.IsOn;
         AutoReconnectSwitch.IsOn = s.AutoReconnect;
@@ -1817,8 +1825,9 @@ public sealed partial class MainWindow : Window
         string initialPassword = "";
         if (existing is null)
         {
-            // 只在添加规则时读取 SSID，档案解析复用这次查询结果。
-            var access = _rt.Access.GetCurrentWithSsid();
+            // 只在添加规则时读取 SSID（放到后台线程，避免 Win32 WLAN 调用阻塞 UI 线程）
+            var access = await Task.Run(() => _rt.Access.GetCurrentWithSsid());
+            if (!_uiBuilt || _windowClosed || _rt.Exiting) return null;
             var profile = _rt.Profiles.Resolve(access);
             rule = new ConnectionRule
             {
@@ -2161,6 +2170,8 @@ public sealed partial class MainWindow : Window
                 _rt.Store.Settings.DeviceGuardProbeTimeoutSeconds = Math.Clamp((int)Math.Round(args.NewValue), 1, 30);
             ScheduleSave();
         };
+        DeviceGuardTimeoutBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
+            (_, _) => ScheduleSave());
         // 「立即检测一次」与「添加规则」的点击在 XAML 里直接绑到处理器，这里不再重复接线
 
         // 验证码：点按钮或直接回车提交
@@ -2261,6 +2272,7 @@ public sealed partial class MainWindow : Window
         // ── 首次使用：登录引导 ──
         GuideSaveBtn.Click += async (_, _) =>
         {
+            if (_manualConnecting) return;
             try
             {
                 string account = GuideAccountBox.Text.Trim();
@@ -2276,6 +2288,7 @@ public sealed partial class MainWindow : Window
                     return;
                 }
 
+                GuideSaveBtn.IsEnabled = false;
                 _uiReady = false;
                 AccountBox.Text = account;
                 PwdBox.Password = GuidePwdBox.Password;
@@ -2296,6 +2309,10 @@ public sealed partial class MainWindow : Window
             catch (Exception ex)
             {
                 _rt.AddDiagnostic("GUIDE-SAVE " + ex);
+            }
+            finally
+            {
+                if (_uiBuilt) GuideSaveBtn.IsEnabled = true;
             }
         };
 
@@ -2927,7 +2944,8 @@ public sealed partial class MainWindow : Window
 
             _rt.AddLog("正在断开本机连接…");
 
-            var outcome = await _deviceActions.RunAsync(ct => _rt.Devices.DisconnectSelfAsync(ct));
+            int port = _rt.Profiles.Resolve().Port;
+            var outcome = await _deviceActions.RunAsync(ct => _rt.Devices.DisconnectSelfAsync(port, ct));
             ShowDeviceActionResult(outcome, "本机连接已断开");
             if (outcome == DeviceActionOutcome.Succeeded) _rt.Coordinator.RequestImmediateCheck();
         }
@@ -3150,7 +3168,7 @@ public sealed partial class MainWindow : Window
     private async Task OnConnectClicked(Operator? outlet = null)
     {
         // 未接入校园网时主按钮是「重新检测」，走检测而不是提交登录
-        if (!_uiBuilt || _rt.Exiting) return;
+        if (!_uiBuilt || _rt.Exiting || _manualConnecting) return;
         if (_rt.PortalDown && outlet is null)
         {
             await OnRefreshClicked();
@@ -3205,7 +3223,7 @@ public sealed partial class MainWindow : Window
         {
             _manualConnecting = false;
             _requestedOperator = null;
-            if (_uiBuilt) ConnectBtn.IsEnabled = true;
+            if (_uiBuilt) ConnectBtn.IsEnabled = !_rt.Exiting && _lastState is not (ConnState.Connecting or ConnState.Checking);
         }
     }
 
@@ -3362,6 +3380,7 @@ public sealed partial class MainWindow : Window
 
         try { _saveTimer.Stop(); } catch { }
         try { _uiClock?.Stop(); } catch { }
+        try { _logFlush?.Stop(); } catch { }
         _uiBuilt = false;
 
         _theme.Changed -= OnThemeChanged;

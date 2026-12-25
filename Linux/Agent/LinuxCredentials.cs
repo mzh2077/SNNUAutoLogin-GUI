@@ -28,18 +28,42 @@ internal sealed class LinuxCredentials : ICredentialSource
     {
         if (File.Exists(SettingsPath))
         {
-            await using var file = File.OpenRead(SettingsPath);
-            var saved = await JsonSerializer.DeserializeAsync<AppSettings>(file, AgentClient.Json, ct)
-                ?? throw new IOException("设置文件为空");
-            Validate(saved);
-            Volatile.Write(ref _settings, saved);
+            try
+            {
+                await using var file = File.OpenRead(SettingsPath);
+                var saved = await JsonSerializer.DeserializeAsync<AppSettings>(file, AgentClient.Json, ct)
+                    ?? throw new IOException("设置文件为空");
+                SanitizeOnLoad(saved);
+                Volatile.Write(ref _settings, saved);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[LinuxCredentials] 配置文件损坏，已备份并回退默认配置：{ex.Message}");
+                try
+                {
+                    File.Copy(SettingsPath, SettingsPath + ".bak", overwrite: true);
+                }
+                catch { }
+            }
         }
         await LoadMissingPasswordsAsync(ct);
     }
 
+    private static bool HasSessionBus()
+    {
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS")))
+            return true;
+        string? runtimeDir = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR");
+        return !string.IsNullOrWhiteSpace(runtimeDir) && File.Exists(Path.Combine(runtimeDir, "bus"));
+    }
+
     public async Task LoadMissingPasswordsAsync(CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS"))) return;
+        if (!HasSessionBus()) return;
         var settings = Settings;
         var keys = settings.ConnectionRules.Select(r => r.CredentialKey).Prepend(DefaultKey).Distinct();
         using var lookupBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -51,7 +75,7 @@ internal sealed class LinuxCredentials : ICredentialSource
                 var account = AccountFor(key, settings);
                 if (string.IsNullOrEmpty(account) || _passwords.ContainsKey((key, account))) continue;
                 var value = await LinuxProcess.RunAsync("secret-tool",
-                    ["lookup", "application", "snnuautologin", "profile", key, "account", account], lookupBudget.Token);
+                    ["lookup", "--", "application", "snnuautologin", "profile", key, "account", account], lookupBudget.Token);
                 if (!string.IsNullOrEmpty(value)) _passwords.TryAdd((key, account), value);
             }
         }
@@ -89,8 +113,28 @@ internal sealed class LinuxCredentials : ICredentialSource
         _passwords[(key, account)] = password;
         if (!save) return true;
         return await LinuxProcess.RunAsync("secret-tool",
-            ["store", "--label=SNNUAutoLogin", "application", "snnuautologin", "profile", key, "account", account],
+            ["store", "--label=SNNUAutoLogin", "--", "application", "snnuautologin", "profile", key, "account", account],
             ct, password, 15) is not null;
+    }
+
+    private static void SanitizeOnLoad(AppSettings settings)
+    {
+        settings.Account = (settings.Account ?? "").Trim();
+        if (!Enum.IsDefined(settings.Operator)) settings.Operator = Operator.Campus;
+        if (settings.CheckIntervalSeconds is < 4 or > 120) settings.CheckIntervalSeconds = 8;
+        if (settings.DeviceGuardThreshold is < 1 or > 50) settings.DeviceGuardThreshold = 2;
+        try { settings.DeviceGuardProbeTarget = ValidateProbeTarget(settings.DeviceGuardProbeTarget); }
+        catch { settings.DeviceGuardProbeTarget = NetworkProbeService.DefaultTarget; }
+        try { settings.DeviceGuardExternalProbeTarget = ValidateProbeTarget(settings.DeviceGuardExternalProbeTarget); }
+        catch { settings.DeviceGuardExternalProbeTarget = NetworkProbeService.DefaultExternalTarget; }
+        if (settings.DeviceGuardProbeTimeoutSeconds is < 1 or > 30)
+            settings.DeviceGuardProbeTimeoutSeconds = NetworkProbeService.DefaultTimeoutSeconds;
+        settings.ConnectionRules = ConnectionRuleSet.ValidateSet(settings.ConnectionRules ?? [], out _);
+        foreach (var rule in settings.ConnectionRules)
+        {
+            if (!Guid.TryParse(rule.Id, out _)) rule.Id = Guid.NewGuid().ToString("N");
+            rule.PasswordRef = rule.Id;
+        }
     }
 
     private static void Validate(AppSettings settings)

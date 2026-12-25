@@ -11,6 +11,10 @@ public sealed class AndroidBootReceiver : BroadcastReceiver
     public override void OnReceive(Context? context, Intent? intent)
     {
         if (context is null) return;
+        string? action = intent?.Action;
+        if (action != Intent.ActionBootCompleted && action != Intent.ActionMyPackageReplaced)
+            return;
+
         var rt = AndroidAppRuntime.Current;
         if (rt is null || !rt.Store.Settings.AutoStart) return;
 

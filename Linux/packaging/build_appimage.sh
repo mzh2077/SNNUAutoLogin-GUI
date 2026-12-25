@@ -126,30 +126,45 @@ fi
 
 # 后台是自包含的 .NET 程序，不能直接从挂载点跑：AppImage 卸载之后进程会跟着挂，
 # 所以先复制一份到用户目录，再从那里启动。
+umask 077
+mkdir -p "$data"
+chmod 700 "$data" 2>/dev/null || true
+
 agent="$data/agent-$version"
 if [ ! -x "$agent/snnuautologin" ]; then
-    mkdir -p "$data"
-    staging="$data/.staging.$$"
-    rm -rf "$staging"
-    cp -a "$here/usr/lib/snnuautologin/agent" "$staging"
-    chmod +x "$staging/snnuautologin"
-    rm -rf "$agent"
-    mv "$staging" "$agent"
-    # 旧版本占着一百多兆，清理时避开当前仍在执行的旧后台目录
-    for old_dir in "$data"/agent-*; do
-        [ -d "$old_dir" ] || continue
-        [ "$old_dir" = "$agent" ] && continue
-        in_use=0
-        for exe in /proc/[0-9]*/exe; do
-            target="$(readlink "$exe" 2>/dev/null || true)"
-            case "$target" in
-                "$old_dir"/*) in_use=1; break ;;
-            esac
+    extract_agent() {
+        [ -x "$agent/snnuautologin" ] && return 0
+        staging="$data/.staging.$$"
+        rm -rf "$staging"
+        cp -a "$here/usr/lib/snnuautologin/agent" "$staging"
+        chmod +x "$staging/snnuautologin"
+        rm -rf "$agent"
+        mv "$staging" "$agent"
+        # 旧版本占着一百多兆，清理时避开当前仍在执行的旧后台目录
+        for old_dir in "$data"/agent-*; do
+            [ -d "$old_dir" ] || continue
+            [ "$old_dir" = "$agent" ] && continue
+            in_use=0
+            for exe in /proc/[0-9]*/exe; do
+                target="$(readlink "$exe" 2>/dev/null || true)"
+                case "$target" in
+                    "$old_dir"/*) in_use=1; break ;;
+                esac
+            done
+            if [ "$in_use" -eq 0 ]; then
+                rm -rf "$old_dir" 2>/dev/null || true
+            fi
         done
-        if [ "$in_use" -eq 0 ]; then
-            rm -rf "$old_dir" 2>/dev/null || true
-        fi
-    done
+    }
+
+    if command -v flock >/dev/null 2>&1; then
+        (
+            flock -x 9
+            extract_agent
+        ) 9>"$data/.extract.lock"
+    else
+        extract_agent
+    fi
 fi
 
 if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
@@ -183,6 +198,10 @@ agent_ready() {
 if ! agent_ready; then
     mkdir -p "$runtime"
     chmod 700 "$runtime" 2>/dev/null || true
+    # 控制日志文件大小，超过 2 MB 时轮转一次
+    if [ -f "$data/agent.log" ] && [ "$(wc -c < "$data/agent.log" 2>/dev/null || echo 0)" -gt 2097152 ]; then
+        mv -f "$data/agent.log" "$data/agent.log.prev" 2>/dev/null || true
+    fi
     # exec 一层子 shell，这样 $! 拿到的就是后台自己的 pid，能判断它是不是一启动就退出了
     ( cd "$data" && exec "$agent/snnuautologin" agent --autostart >>"$data/agent.log" 2>&1 </dev/null ) &
     agent_pid=$!

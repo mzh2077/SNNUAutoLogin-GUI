@@ -113,6 +113,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private bool? _lastProbeOk;
     private string _lastMessage = "";
     private DateTime? _nextAllowedAt;
+    private long? _cooldownUntilTick;
     private int _consecutiveFailures;
 
     /// <summary>
@@ -304,6 +305,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         if (!settings.DeviceGuardEnabled)
         {
             _failedProbeRounds = 0;
+            lock (_stateGate) _consecutiveFailures = 0;
             SetState(DeviceGuardState.Disabled, "同时在线设备监测已关闭");
             return;
         }
@@ -374,38 +376,54 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
 
         Write($"在线设备 {count} 台，超过阈值 {threshold}，开始检测出网连通性（统计端口 {port}）");
 
-        var probe = await RunProbeAsync(targets, networkVersion, ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        if (networkVersion != Volatile.Read(ref _networkVersion))
-        {
-            if (CurrentState() == DeviceGuardState.Probing)
-                SetState(RestingState(), "网络已切换，等待重新评估");
-            return;
-        }
+        try { await _gate.WaitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
 
-        if (probe.Success)
+        try
         {
+            if (_disposed) return;
+            if (!_canEvaluate() || !_store.Settings.DeviceGuardEnabled || IsCoolingDown()
+                || CurrentState() == DeviceGuardState.Stopped
+                || networkVersion != Volatile.Read(ref _networkVersion) || port != _effectivePort())
+                return;
+
+            var probe = await RunProbeAsync(targets, networkVersion, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (networkVersion != Volatile.Read(ref _networkVersion))
+            {
+                if (CurrentState() == DeviceGuardState.Probing)
+                    SetState(RestingState(), "网络已切换，等待重新评估");
+                return;
+            }
+
+            if (probe.Success)
+            {
+                _failedProbeRounds = 0;
+                Write($"出网连通性正常（{probe.Detail}）");
+                SetState(DeviceGuardState.Idle, $"设备 {count} 台 · 出网正常");
+                return;
+            }
+
+            if (targets != ProbeTargets())
+            {
+                _failedProbeRounds = 0;
+                return;
+            }
+            _failedProbeRounds++;
+            Write($"校内和校外均不可达（连续 {_failedProbeRounds}/3 轮）：{probe.Detail}");
+            if (_failedProbeRounds < 3)
+            {
+                SetState(DeviceGuardState.Idle, $"校内和校外均不可达（{_failedProbeRounds}/3）");
+                return;
+            }
             _failedProbeRounds = 0;
-            Write($"出网连通性正常（{probe.Detail}）");
-            SetState(DeviceGuardState.Idle, $"设备 {count} 台 · 出网正常");
-            return;
-        }
 
-        if (targets != ProbeTargets())
-        {
-            _failedProbeRounds = 0;
-            return;
+            await DisposeAndReauthenticateLockedAsync(count, port, ct, manual: false, networkVersion: networkVersion).ConfigureAwait(false);
         }
-        _failedProbeRounds++;
-        Write($"校内和校外均不可达（连续 {_failedProbeRounds}/3 轮）：{probe.Detail}");
-        if (_failedProbeRounds < 3)
+        finally
         {
-            SetState(DeviceGuardState.Idle, $"校内和校外均不可达（{_failedProbeRounds}/3）");
-            return;
+            _gate.Release();
         }
-        _failedProbeRounds = 0;
-
-        await DisposeAndReauthenticateAsync(count, port, ct, networkVersion: networkVersion).ConfigureAwait(false);
     }
 
     /// <summary>「立即检测一次」：只探测，不处置。</summary>
@@ -471,7 +489,8 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         if (operation is null) return false;
 
         int port = _effectivePort();
-        int count = _deviceCount;
+        int count;
+        lock (_stateGate) count = _deviceCount;
 
         // 手动触发不受冷却与上限限制 —— 用户明确要求了
         return await DisposeAndReauthenticateAsync(count, port, operation.Token, manual: true).ConfigureAwait(false);
@@ -485,60 +504,66 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
         try
         {
-            if (_disposed) return false;
-            if (!manual && (!_canEvaluate() || !_store.Settings.DeviceGuardEnabled || IsCoolingDown()
-                || CurrentState() == DeviceGuardState.Stopped || count <= Threshold
-                || networkVersion != Volatile.Read(ref _networkVersion) || port != _effectivePort()))
-                return false;
-
-            SetState(DeviceGuardState.Disposing, $"正在断开本机连接（端口 {port}）");
-
-            bool disconnected = false;
-            try
-            {
-                disconnected = await _portal.DisconnectAsync(port, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
-            catch (Exception ex)
-            {
-                Write($"断开本机连接异常：{ex.Message}");
-            }
-
-            if (ct.IsCancellationRequested) return false;
-            if (disconnected)
-            {
-                Write("已断开本机连接，正在重新认证");
-                _consecutiveFailures = 0;
-            }
-            else
-            {
-                _consecutiveFailures++;
-                Write($"断开本机连接失败，转入重新认证（连续失败 {_consecutiveFailures} 次）");
-            }
-
-            SetState(DeviceGuardState.Reauthenticating, "正在重新认证…");
-
-            // 断开失败也要走重新认证 —— 认证流程本身会重试
-            _requestReauthenticate();
-
-            if (_consecutiveFailures >= GuardMaxConsecutiveFailures)
-            {
-                SetState(DeviceGuardState.Stopped,
-                    $"已停止自动处置（连续 {GuardMaxConsecutiveFailures} 次断开失败），请检查网络或手动重新连接");
-                Write($"连续 {GuardMaxConsecutiveFailures} 次处置失败，已停止自动处置");
-                return false;
-            }
-
-            var until = DateTime.Now.AddSeconds(GuardCooldownSeconds);
-            SetCooldown(until);
-            SetState(DeviceGuardState.Cooldown, DescribeCooldown());
-
-            return disconnected;
+            return await DisposeAndReauthenticateLockedAsync(count, port, ct, manual, networkVersion).ConfigureAwait(false);
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    private async Task<bool> DisposeAndReauthenticateLockedAsync(int count, int port, CancellationToken ct, bool manual, int networkVersion)
+    {
+        if (_disposed) return false;
+        if (!manual && (!_canEvaluate() || !_store.Settings.DeviceGuardEnabled || IsCoolingDown()
+            || CurrentState() == DeviceGuardState.Stopped || count <= Threshold
+            || networkVersion != Volatile.Read(ref _networkVersion) || port != _effectivePort()))
+            return false;
+
+        SetState(DeviceGuardState.Disposing, $"正在断开本机连接（端口 {port}）");
+
+        bool disconnected = false;
+        try
+        {
+            disconnected = await _portal.DisconnectAsync(port, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
+        catch (Exception ex)
+        {
+            Write($"断开本机连接异常：{ex.Message}");
+        }
+
+        if (ct.IsCancellationRequested) return false;
+        int failures;
+        if (disconnected)
+        {
+            Write("已断开本机连接，正在重新认证");
+            lock (_stateGate) _consecutiveFailures = 0;
+            failures = 0;
+        }
+        else
+        {
+            lock (_stateGate) failures = ++_consecutiveFailures;
+            Write($"断开本机连接失败，转入重新认证（连续失败 {failures} 次）");
+        }
+
+        SetState(DeviceGuardState.Reauthenticating, "正在重新认证…");
+
+        // 断开失败也要走重新认证 —— 认证流程本身会重试
+        _requestReauthenticate();
+
+        if (failures >= GuardMaxConsecutiveFailures)
+        {
+            SetState(DeviceGuardState.Stopped,
+                $"已停止自动处置（连续 {GuardMaxConsecutiveFailures} 次断开失败），请检查网络或手动重新连接");
+            Write($"连续 {GuardMaxConsecutiveFailures} 次处置失败，已停止自动处置");
+            return false;
+        }
+
+        SetCooldown(TimeSpan.FromSeconds(GuardCooldownSeconds));
+        SetState(DeviceGuardState.Cooldown, DescribeCooldown());
+
+        return disconnected;
     }
 
     /// <summary>执行一次探测，异常一律吞掉转成失败结果。</summary>
@@ -564,7 +589,8 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
             LatencyMs = Math.Max(results[0].LatencyMs, results[1].LatencyMs),
             Detail = $"校内 {results[0].Detail} · 校外 {results[1].Detail}"
         };
-        SetProbeResult(result.Success, result.Detail, networkVersion);
+        if (!ct.IsCancellationRequested)
+            SetProbeResult(result.Success, result.Detail, networkVersion);
         return result;
     }
 
@@ -585,7 +611,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     {
         lock (_stateGate)
         {
-            return _nextAllowedAt is not null && DateTime.Now < _nextAllowedAt.Value;
+            return _cooldownUntilTick is not null && Environment.TickCount64 < _cooldownUntilTick.Value;
         }
     }
 
@@ -593,8 +619,9 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     {
         lock (_stateGate)
         {
-            if (_nextAllowedAt is null) return "冷却中";
-            int left = (int)Math.Ceiling((_nextAllowedAt.Value - DateTime.Now).TotalSeconds);
+            if (_cooldownUntilTick is null) return "冷却中";
+            long remainingMs = _cooldownUntilTick.Value - Environment.TickCount64;
+            int left = (int)Math.Ceiling(remainingMs / 1000.0);
             return left > 0 ? $"冷却中，{left} 秒后重新检测" : "冷却中";
         }
     }
@@ -612,8 +639,12 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private DeviceGuardState RestingState()
     {
         if (!_store.Settings.DeviceGuardEnabled) return DeviceGuardState.Disabled;
-        if (_consecutiveFailures >= GuardMaxConsecutiveFailures) return DeviceGuardState.Stopped;
-        if (IsCoolingDown()) return DeviceGuardState.Cooldown;
+        lock (_stateGate)
+        {
+            if (_consecutiveFailures >= GuardMaxConsecutiveFailures) return DeviceGuardState.Stopped;
+            if (_cooldownUntilTick is not null && Environment.TickCount64 < _cooldownUntilTick.Value)
+                return DeviceGuardState.Cooldown;
+        }
         return DeviceGuardState.Idle;
     }
 
@@ -674,9 +705,13 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         RaiseChanged();
     }
 
-    private void SetCooldown(DateTime until)
+    private void SetCooldown(TimeSpan duration)
     {
-        lock (_stateGate) _nextAllowedAt = until;
+        lock (_stateGate)
+        {
+            _cooldownUntilTick = Environment.TickCount64 + (long)duration.TotalMilliseconds;
+            _nextAllowedAt = DateTime.Now.Add(duration);
+        }
         RaiseChanged();
     }
 

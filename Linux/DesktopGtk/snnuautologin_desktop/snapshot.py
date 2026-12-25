@@ -30,5 +30,6 @@ def render_window_png(window: Gtk.Widget, path: str) -> tuple[int, int]:
     texture = renderer.render_texture(node, None)
     if texture is None:
         raise SnapshotError("渲染器没有返回纹理")
-    texture.save_to_png(path)
+    if not texture.save_to_png(path):
+        raise SnapshotError(f"无法写入 PNG：{path}")
     return width, height

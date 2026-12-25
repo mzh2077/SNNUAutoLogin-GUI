@@ -165,7 +165,7 @@ internal sealed class WindowEdgeDock : IDisposable
         return MonitorFromPoint(point, 0) != IntPtr.Zero;
     }
 
-    public void Reveal()
+    public void Reveal(bool restoreIfMinimized = true)
     {
         _outsideSince = 0;
         _revealedUntil = Environment.TickCount64 + 1000;
@@ -175,13 +175,23 @@ internal sealed class WindowEdgeDock : IDisposable
 
         try
         {
-            if (IsIconic(_hwnd) && _placementValid)
+            bool iconic = IsIconic(_hwnd);
+            if (iconic)
             {
-                var placement = _placement;
-                placement.Show = 9;
-                SetWindowPlacement(_hwnd, ref placement);
+                if (restoreIfMinimized && _placementValid)
+                {
+                    var placement = _placement;
+                    placement.Show = 9;
+                    SetWindowPlacement(_hwnd, ref placement);
+                    iconic = false;
+                }
+                else
+                {
+                    SetWindowPos(_hwnd, new IntPtr(_wasTopmost ? -1 : -2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                    return;
+                }
             }
-            if (GetWindowRect(_hwnd, out var raw))
+            if (!iconic && GetWindowRect(_hwnd, out var raw))
             {
                 var visible = VisibleBounds(raw);
                 _restore = _restore with { Width = visible.Width, Height = visible.Height };
@@ -236,7 +246,7 @@ internal sealed class WindowEdgeDock : IDisposable
         if (_disposed) return;
         try { _timer.Stop(); } catch { }
         try { _timer.Tick -= Tick; } catch { }
-        Reveal();
+        Reveal(restoreIfMinimized: false);
         _disposed = true;
     }
 

@@ -41,10 +41,11 @@ public sealed class NetworkAccessService : INetworkAccessService
 
     private readonly object _gate = new();
     private NetworkAccessInfo? _cached;
+    private long _cachedTick;
     private string? _cachedInterfaceId;
 
-    /// <summary>上次真正向 WLAN 服务读 SSID 的时间（默认值表示还没读过）。</summary>
-    private DateTime _ssidAt;
+    /// <summary>上次真正向 WLAN 服务读 SSID 的单调时钟（0 表示还没读过）。</summary>
+    private long _ssidTick;
 
     /// <summary>当前缓存里是否已经带过 SSID 字段（区分「读不到」和「压根没读」）。</summary>
     private bool _cachedHasSsid;
@@ -54,8 +55,9 @@ public sealed class NetworkAccessService : INetworkAccessService
         lock (_gate)
         {
             _cached = null;
+            _cachedTick = 0;
             _cachedInterfaceId = null;
-            _ssidAt = default;
+            _ssidTick = 0;
             _cachedHasSsid = false;
         }
     }
@@ -77,9 +79,10 @@ public sealed class NetworkAccessService : INetworkAccessService
     {
         lock (_gate)
         {
-            if (_cached is null || DateTime.Now - _cached.At >= CacheTtl) return false;
+            long nowTick = Environment.TickCount64;
+            if (_cached is null || nowTick - _cachedTick >= (long)CacheTtl.TotalMilliseconds) return false;
             if (!withSsid || _cached.Kind != NetworkAccessKind.Wireless) return true;
-            return _cachedHasSsid && DateTime.Now - _ssidAt < SsidCacheTtl;
+            return _cachedHasSsid && nowTick - _ssidTick < (long)SsidCacheTtl.TotalMilliseconds;
         }
     }
 
@@ -92,26 +95,28 @@ public sealed class NetworkAccessService : INetworkAccessService
         lock (_gate)
         {
             var now = DateTime.Now;
+            long nowTick = Environment.TickCount64;
 
-            if (_cached is not null && now - _cached.At < CacheTtl)
+            if (_cached is not null && nowTick - _cachedTick < (long)CacheTtl.TotalMilliseconds)
             {
                 // 不需要 SSID：缓存直接可用
                 if (!withSsid) return _cached;
 
                 // 需要 SSID：非无线本来就没有 SSID；无线则看 SSID 缓存期与缓存内容
                 if (_cached.Kind != NetworkAccessKind.Wireless) return _cached;
-                if (_cachedHasSsid && now - _ssidAt < SsidCacheTtl) return _cached;
+                if (_cachedHasSsid && nowTick - _ssidTick < (long)SsidCacheTtl.TotalMilliseconds) return _cached;
             }
 
-            var (info, interfaceId, hasSsid) = Detect(withSsid, now);
+            var (info, interfaceId, hasSsid) = Detect(withSsid, now, nowTick);
             _cached = info;
+            _cachedTick = nowTick;
             _cachedInterfaceId = interfaceId;
             _cachedHasSsid = hasSsid;
             return info;
         }
     }
 
-    private (NetworkAccessInfo Info, string? InterfaceId, bool HasSsid) Detect(bool withSsid, DateTime now)
+    private (NetworkAccessInfo Info, string? InterfaceId, bool HasSsid) Detect(bool withSsid, DateTime now, long nowTick)
     {
         var candidates = PhysicalCandidates();
 
@@ -145,7 +150,7 @@ public sealed class NetworkAccessService : INetworkAccessService
             // 若仍是同一张无线网卡且 SSID 仍在 SsidCacheTtl 内，顺带保留已缓存的 SSID 避免丢弃缓存
             if (kind == NetworkAccessKind.Wireless && _cached is not null && _cachedHasSsid
                 && string.Equals(_cachedInterfaceId, chosen.Id, StringComparison.OrdinalIgnoreCase)
-                && now - _ssidAt < SsidCacheTtl)
+                && nowTick - _ssidTick < (long)SsidCacheTtl.TotalMilliseconds)
             {
                 return (info with
                 {
@@ -160,7 +165,7 @@ public sealed class NetworkAccessService : INetworkAccessService
         // 网卡缓存（5s）过期但仍在 SSID 缓存期（15s）内且是同一张无线网卡：复用 SSID，不必每轮巡检都敲 WLAN 服务
         if (_cached is not null && _cachedHasSsid
             && string.Equals(_cachedInterfaceId, chosen.Id, StringComparison.OrdinalIgnoreCase)
-            && now - _ssidAt < SsidCacheTtl)
+            && nowTick - _ssidTick < (long)SsidCacheTtl.TotalMilliseconds)
         {
             return (info with
             {
@@ -171,7 +176,7 @@ public sealed class NetworkAccessService : INetworkAccessService
         }
 
         var (ssid, reliable, accessDenied) = ReadSsid(chosen.Id);
-        _ssidAt = DateTime.Now;
+        _ssidTick = Environment.TickCount64;
         return (info with { Ssid = ssid, SsidReliable = reliable, SsidAccessDenied = accessDenied }, chosen.Id, true);
     }
 
@@ -473,11 +478,11 @@ public sealed class NetworkAccessService : INetworkAccessService
         // 规范位置：DOT11_SSID.uSSIDLength（允许合法 UTF-8，支持中文 SSID）
         if (TryReadSsidAt(buffer, SsidLengthOffset, allowUtf8: true, out var ssid)) return (ssid, true);
 
-        // 兜底：全缓冲扫描（仅接受可打印 ASCII，避免把任意二进制片段误判为 SSID）
+        // 兜底：全缓冲扫描（仅接受长度 >= 3 的可打印 ASCII，避免把 wlanConnectionMode 等短整数字段误判为 SSID）
         for (int off = 4; off + 4 <= buffer.Length; off += 4)
         {
             if (off == SsidLengthOffset) continue;
-            if (TryReadSsidAt(buffer, off, allowUtf8: false, out var alt)) return (alt, true);
+            if (TryReadSsidAt(buffer, off, allowUtf8: false, out var alt) && alt.Length >= 3) return (alt, true);
         }
 
         return ("", false);

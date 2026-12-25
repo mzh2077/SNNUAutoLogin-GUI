@@ -21,7 +21,7 @@ public sealed class NetworkWatch : IDisposable
     private int _cooldown;      // 1 = 去抖窗口内
     private int _pending;       // 1 = 冷却窗口内又收到新事件（如 DHCP 完成），窗口结束补触发一次
     private bool _started;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public NetworkWatch(DispatcherQueue dispatcher, Action onChanged)
     {
@@ -91,12 +91,14 @@ public sealed class NetworkWatch : IDisposable
     private void OnDebounceTick(DispatcherQueueTimer sender, object args)
     {
         sender.Stop();
+        Volatile.Write(ref _cooldown, 0);
         if (Interlocked.Exchange(ref _pending, 0) == 1 && !_disposed)
         {
-            TriggerAndArmCooldown();
-            return;
+            if (Interlocked.Exchange(ref _cooldown, 1) == 0)
+            {
+                TriggerAndArmCooldown();
+            }
         }
-        Volatile.Write(ref _cooldown, 0);
     }
 
     public void Dispose()

@@ -55,13 +55,16 @@ jobs:
       - name: Resolve version and build settings
         id: meta
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CONFIGURATION: ${{ inputs.configuration }}
         run: |
-          version="${{ inputs.version }}"
+          version="${INPUT_VERSION:-}"
           if [[ -z "$version" ]]; then
             version="$(grep -oP '(?<=<Version>)[^<]+' SNNUAutoLogin.csproj | head -n 1)"
           fi
-          if [[ -z "$version" ]]; then
-            echo "Unable to resolve version" >&2
+          if [[ -z "$version" || ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([~-][A-Za-z0-9.]+)?$ ]]; then
+            echo "Invalid or empty version: $version" >&2
             exit 1
           fi
 
@@ -76,9 +79,10 @@ jobs:
             version_code=1
           fi
 
-          configuration="${{ inputs.configuration }}"
-          if [[ -z "$configuration" ]]; then
-            configuration="Release"
+          configuration="${INPUT_CONFIGURATION:-Release}"
+          if [[ "$configuration" != "Release" && "$configuration" != "Debug" ]]; then
+            echo "Invalid configuration: $configuration" >&2
+            exit 1
           fi
 
           if [[ "$configuration" == "Release" ]]; then
@@ -107,15 +111,14 @@ jobs:
         id: build
         shell: bash
         env:
+          CONFIGURATION: ${{ steps.meta.outputs.configuration }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          CONFIGURATION="${{ steps.meta.outputs.configuration }}"
-          VERSION="${{ steps.meta.outputs.version }}"
-          VERSION_CODE="${{ steps.meta.outputs.version_code }}"
-
           cleanup() {
             rm -f "${RUNNER_TEMP}/release.keystore" "${RUNNER_TEMP}/fixed-debug.keystore"
           }
@@ -169,13 +172,13 @@ jobs:
           dotnet publish "${publish_args[@]}"
       - name: Verify and stage APK
         shell: bash
+        env:
+          CONFIGURATION: ${{ steps.meta.outputs.configuration }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          SIGNING: ${{ steps.build.outputs.signing }}
         run: |
-          CONFIGURATION="${{ steps.meta.outputs.configuration }}"
-          VERSION="${{ steps.meta.outputs.version }}"
-          VERSION_CODE="${{ steps.meta.outputs.version_code }}"
-          APK_NAME="${{ steps.meta.outputs.apk_name }}"
-          SIGNING="${{ steps.build.outputs.signing }}"
-
           packages=()
           publish_dir="android/bin/${CONFIGURATION}/net8.0-android/publish"
           fallback_dir="android/bin/${CONFIGURATION}/net8.0-android"
@@ -221,8 +224,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Emulator launch smoke test
         shell: bash
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
         run: |
-          APK_NAME="${{ steps.meta.outputs.apk_name }}"
           ls -la /dev/kvm || true
           if [[ ! -e /dev/kvm ]]; then
             echo "::error::/dev/kvm is unavailable on runner; cannot run Android emulator smoke test"

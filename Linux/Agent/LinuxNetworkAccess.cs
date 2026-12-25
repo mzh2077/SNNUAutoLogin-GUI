@@ -47,8 +47,16 @@ internal sealed class LinuxNetworkAccess : INetworkAccessService
         {
             while (!ct.IsCancellationRequested)
             {
-                var current = await DetectAsync(ct);
-                if (current != Interlocked.Exchange(ref _route, current)) changed();
+                try
+                {
+                    var current = await DetectAsync(ct);
+                    if (current != Interlocked.Exchange(ref _route, current)) changed();
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[LinuxNetworkAccess] 检测网络状态异常：{ex.Message}");
+                }
                 await signal.WaitAsync(TimeSpan.FromSeconds(3), ct);
             }
         }
@@ -75,7 +83,12 @@ internal sealed class LinuxNetworkAccess : INetworkAccessService
             }
             finally
             {
-                if (!process.HasExited) process.Kill(entireProcessTree: true);
+                try
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception) { }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

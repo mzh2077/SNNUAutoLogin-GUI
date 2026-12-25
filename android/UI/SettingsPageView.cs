@@ -134,22 +134,30 @@ public sealed class SettingsPageView
         Refresh();
     }
 
+    private bool _skipAccountRefreshOnce;
+
     public void Refresh()
     {
         _syncingUi = true;
         try
         {
             var s = _rt.Store.Settings;
-            if (!string.Equals(_accountInput.Text, s.Account, StringComparison.Ordinal))
-                _accountInput.Text = s.Account;
+            bool skipAccount = _skipAccountRefreshOnce;
+            _skipAccountRefreshOnce = false;
+
+            if (!skipAccount)
+            {
+                if (!string.Equals(_accountInput.Text, s.Account, StringComparison.Ordinal))
+                    _accountInput.Text = s.Account;
+
+                int opIdx = Math.Clamp((int)s.Operator, 0, OperatorLabels.Length - 1);
+                if (_operatorSpinner.SelectedItemPosition != opIdx)
+                    _operatorSpinner.SetSelection(opIdx);
+            }
 
             _passwordInput.Hint = _rt.Store.HasPassword
                 ? "已保存密码（留空不修改）"
                 : "请输入校园网密码";
-
-            int opIdx = Math.Clamp((int)s.Operator, 0, OperatorLabels.Length - 1);
-            if (_operatorSpinner.SelectedItemPosition != opIdx)
-                _operatorSpinner.SetSelection(opIdx);
 
             _autoReconnectSwitch.SetChecked(s.AutoReconnect, notify: false);
             _autoStartSwitch.SetChecked(s.AutoStart, notify: false);
@@ -179,16 +187,20 @@ public sealed class SettingsPageView
             return;
         }
 
+        if (pwd.Length > 0)
+        {
+            if (!_rt.Store.SavePassword(pwd))
+            {
+                _showMessage(_rt.Store.LastNotice.Length > 0 ? _rt.Store.LastNotice : "密码保存失败，请重试");
+                return;
+            }
+            _passwordInput.Text = "";
+        }
+
         var s = _rt.Store.Settings;
         bool opChanged = s.Operator != op;
         s.Account = account;
         s.Operator = op;
-
-        if (pwd.Length > 0)
-        {
-            _rt.Store.SavePassword(pwd);
-            _passwordInput.Text = "";
-        }
 
         _rt.ApplySettings(s, invalidateDevices: true);
         _rt.AddLog("已保存账号与出口设置");
@@ -205,6 +217,7 @@ public sealed class SettingsPageView
     private void SaveBehavior(Action<AppSettings> mutate)
     {
         if (_syncingUi) return;
+        _skipAccountRefreshOnce = true;
         var s = _rt.Store.Settings;
         mutate(s);
         _rt.ApplySettings(s);

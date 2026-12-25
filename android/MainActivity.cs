@@ -145,8 +145,13 @@ public sealed class MainActivity : Activity
 
     protected override void OnDestroy()
     {
+        _uiReady = false;
         if (_clockHandler is not null && _clockTick is not null)
             _clockHandler.RemoveCallbacks(_clockTick);
+        _clockTick?.Dispose();
+        _clockTick = null;
+        _clockHandler?.Dispose();
+        _clockHandler = null;
         UnsubscribeRuntime();
         base.OnDestroy();
     }

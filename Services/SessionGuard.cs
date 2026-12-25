@@ -99,26 +99,32 @@ public sealed class SessionGuard : IDisposable
 
     private void ThreadProc()
     {
+        IntPtr hInst = IntPtr.Zero;
+        string className = $"{ClassName}.{Environment.ProcessId}.{Guid.NewGuid():N}";
+        bool classRegistered = false;
         try
         {
-            IntPtr hInst = GetModuleHandleW(null);
+            hInst = GetModuleHandleW(null);
 
             var wc = new WNDCLASSEXW
             {
                 cbSize = (uint)Marshal.SizeOf<WNDCLASSEXW>(),
                 lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_proc),
                 hInstance = hInst,
-                lpszClassName = ClassName
+                lpszClassName = className
             };
 
-            RegisterClassExW(ref wc);   // 已注册会失败，忽略
+            classRegistered = RegisterClassExW(ref wc) != 0;
 
             _hwnd = CreateWindowExW(
-                WS_EX_TOOLWINDOW, ClassName, ClassName,
+                WS_EX_TOOLWINDOW, className, ClassName,
                 0, 0, 0, 0, 0,
                 IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
 
             if (_hwnd == IntPtr.Zero)
+                return;
+
+            if (_disposed)
                 return;
 
             _available = WTSRegisterSessionNotification(_hwnd, NOTIFY_FOR_THIS_SESSION);
@@ -139,9 +145,9 @@ public sealed class SessionGuard : IDisposable
 
             // 初始状态：锁屏时输入桌面是 Winlogon，OpenInputDesktop 会因权限被拒
             _locked = IsWorkstationLocked();
-            _ready.Set();
+            try { _ready.Set(); } catch (ObjectDisposedException) { }
 
-            while (GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
+            while (!_disposed && GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
                 TranslateMessage(ref msg);
                 DispatchMessageW(ref msg);
@@ -168,7 +174,28 @@ public sealed class SessionGuard : IDisposable
         }
         finally
         {
-            _ready.Set();
+            IntPtr h = _hwnd;
+            _hwnd = IntPtr.Zero;
+            if (_displayNotify != IntPtr.Zero)
+            {
+                try { UnregisterPowerSettingNotification(_displayNotify); } catch { }
+                _displayNotify = IntPtr.Zero;
+            }
+            if (h != IntPtr.Zero)
+            {
+                if (_available)
+                {
+                    try { WTSUnRegisterSessionNotification(h); } catch { }
+                    _available = false;
+                }
+                try { DestroyWindow(h); } catch { }
+            }
+            if (classRegistered && hInst != IntPtr.Zero)
+            {
+                try { UnregisterClassW(className, hInst); } catch { }
+            }
+            GC.KeepAlive(_proc);
+            try { _ready.Set(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -308,8 +335,10 @@ public sealed class SessionGuard : IDisposable
         IntPtr h = _hwnd;
         if (h != IntPtr.Zero) PostMessageW(h, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
 
-        try { _thread?.Join(1500); } catch { }
-        _ready.Dispose();
+        bool exited = true;
+        try { exited = _thread?.Join(1500) ?? true; } catch { }
+        if (exited)
+            _ready.Dispose();
     }
 
     // ────────────────────────── Win32 ──────────────────────────
@@ -368,6 +397,9 @@ public sealed class SessionGuard : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern ushort RegisterClassExW(ref WNDCLASSEXW lpwcx);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool UnregisterClassW(string lpClassName, IntPtr hInstance);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr CreateWindowExW(

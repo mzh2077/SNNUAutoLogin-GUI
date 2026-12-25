@@ -27,11 +27,13 @@ public sealed class AppRuntime : IAsyncDisposable
     private readonly List<LogEntry> _rawLogs = new();
     private readonly object _logGate = new();
     private static readonly object TraceGate = new();
+    private static readonly object TraceIoGate = new();
     private static readonly List<string> TraceBuffer = new(64);
     private static bool _traceFlushScheduled;
     private static int _traceWriteCount;
 
-    private MainWindow? _window;
+    private volatile MainWindow? _window;
+    public event Action? ExitingStarted;
     private NetworkWatch? _netWatch;
     private WifiAutoConnector? _wifiAuto;
     private SessionGuard? _session;
@@ -229,7 +231,7 @@ public sealed class AppRuntime : IAsyncDisposable
         {
             Tray = new TrayIcon();
             Tray.ShowRequested += () => Dispatcher.TryEnqueue(() => SafeInvoke("TRAY-SHOW", ShowWindow));
-            Tray.CommandInvoked += () => Dispatcher.TryEnqueue(() => SafeInvoke("TRAY-CMD", OnTrayCommand));
+            Tray.CommandInvoked += cmd => Dispatcher.TryEnqueue(() => SafeInvoke("TRAY-CMD", () => OnTrayCommand(cmd)));
             Tray.Error += ex => AddDiagnostic("TRAY " + ex);
 
             bool ok = Tray.Show(MenuState(), Environment.ProcessPath ?? "");
@@ -268,11 +270,11 @@ public sealed class AppRuntime : IAsyncDisposable
 
     public void RefreshTray() => Tray?.UpdateState(MenuState());
 
-    private void OnTrayCommand()
+    private void OnTrayCommand(int cmd)
     {
         if (Tray is null) return;
 
-        switch (Tray.LastCommand)
+        switch (cmd)
         {
             case TrayIcon.CmdLogin:
                 _ = Coordinator.ManualConnectAsync();
@@ -367,7 +369,7 @@ public sealed class AppRuntime : IAsyncDisposable
         // 启动期的临时分配（XAML 解析、字体排版、图标解码）仅在无可见窗口时回收，
         // 避免交互期间 EmptyWorkingSet 触发页面错误导致窗口卡顿。
         MemoryOptimizer.TrimInBackground(6000, force: true, emptyWorkingSet: true,
-            shouldTrim: () => _window is null || _window.IsHiddenToTray);
+            shouldTrim: () => _window?.IsHiddenToTray != false);
         MemoryOptimizer.TrimInBackground(25000, force: true, emptyWorkingSet: true,
             shouldTrim: () => _window is null || _window.IsHiddenToTray);
     }
@@ -652,13 +654,18 @@ public sealed class AppRuntime : IAsyncDisposable
     {
         try
         {
+            string? chunk;
             lock (TraceGate)
             {
                 _traceFlushScheduled = false;
                 if (TraceBuffer.Count == 0) return;
 
-                string chunk = string.Concat(TraceBuffer);
+                chunk = string.Concat(TraceBuffer);
                 TraceBuffer.Clear();
+            }
+
+            lock (TraceIoGate)
+            {
                 AppendTraceChunkToDisk(chunk);
             }
         }
@@ -735,12 +742,16 @@ public sealed class AppRuntime : IAsyncDisposable
         if (ReferenceEquals(_window, window)) _window = null;
     }
 
-    public async void Exit(string reason = "unspecified")
+    public async void Exit(string reason = "unspecified", bool persistSettings = true)
     {
         if (Exiting) return;
         AddDiagnostic($"LIFECYCLE Exit requested reason={reason} pid={Environment.ProcessId}");
-        try { _window?.PersistToStore(); } catch { }
+        if (persistSettings)
+        {
+            try { _window?.PersistToStore(); } catch { }
+        }
         Exiting = true;
+        try { ExitingStarted?.Invoke(); } catch { }
         try
         {
             await DisposeAsync();

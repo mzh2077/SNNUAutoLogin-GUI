@@ -57,6 +57,10 @@ public sealed class AndroidKeepAliveService : Service
         try
         {
             var rt = AndroidAppRuntime.Current;
+            // Android 8+ 通过 StartForegroundService 拉起服务时，必须在退出前先调一次 StartForeground，
+            // 否则即使立刻 StopSelf 也会触发 ForegroundServiceDidNotStartInTimeException 崩溃。
+            EnsureForegroundStarted(rt);
+
             string? action = intent?.Action;
 
             if (action == ActionReconnect && rt is not null)
@@ -76,6 +80,15 @@ public sealed class AndroidKeepAliveService : Service
             StopSelf();
         }
         return StartCommandResult.Sticky;
+    }
+
+    private void EnsureForegroundStarted(AndroidAppRuntime? rt)
+    {
+        var notification = BuildNotification(this, rt);
+        if (OperatingSystem.IsAndroidVersionAtLeast(29))
+            StartForeground(NotificationId, notification, ForegroundService.TypeDataSync);
+        else
+            StartForeground(NotificationId, notification);
     }
 
     public override void OnDestroy()
@@ -153,9 +166,16 @@ public sealed class AndroidKeepAliveService : Service
             if (_wifiLock is null)
             {
                 var wm = ApplicationContext?.GetSystemService(WifiService) as WifiManager;
+                if (OperatingSystem.IsAndroidVersionAtLeast(29))
+                {
+                    _wifiLock = wm?.CreateWifiLock(Android.Net.WifiMode.FullLowLatency, "snnu:wifilock");
+                }
+                else
+                {
 #pragma warning disable CS0618, CA1422
-                _wifiLock = wm?.CreateWifiLock(Android.Net.WifiMode.FullHighPerf, "snnu:wifilock");
+                    _wifiLock = wm?.CreateWifiLock(Android.Net.WifiMode.FullHighPerf, "snnu:wifilock");
 #pragma warning restore CS0618, CA1422
+                }
                 _wifiLock?.SetReferenceCounted(false);
             }
             if (_wifiLock is { IsHeld: false })
@@ -246,7 +266,8 @@ public sealed class AndroidKeepAliveService : Service
         {
             string acc = string.IsNullOrWhiteSpace(r.Account) ? rt.ActiveProfile.Account : r.Account;
             string ip = string.IsNullOrWhiteSpace(r.Ip) ? "" : $" · {r.Ip}";
-            text = $"{acc}{ip} · {AndroidAppRuntime.OperatorName(rt.Coordinator.ActiveOperator)}";
+            var outlet = PortalClient.ResolveOperatorFromPortalAccount(r.Account, rt.Coordinator.ActiveOperator);
+            text = $"{acc}{ip} · {AndroidAppRuntime.OperatorName(outlet)}";
         }
         else if (rt.PortalDown)
         {

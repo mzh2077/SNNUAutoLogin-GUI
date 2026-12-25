@@ -138,11 +138,11 @@ public sealed partial class MainWindow
         // 校验标志：脚本靠这个文件判断「全部业务场景跑完了」
         File.WriteAllText(Path.Combine(outDir, "PROBE_PASS.txt"), "ok\n", Encoding.UTF8);
 
-        // 还原用户真实配置（探针写过输入框，落盘被改过）
+        // 还原用户真实配置（探针写过输入框，落盘被改过），退出时不再回写表单
         RestoreConfig(configDir, configBackup);
         Note("真实配置已还原");
 
-        _rt.Exit();
+        _rt.Exit("module-probe", persistSettings: false);
         await Task.Delay(500);
         Environment.Exit(0);
     }

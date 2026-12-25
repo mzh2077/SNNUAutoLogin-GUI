@@ -64,7 +64,7 @@ public static class Fx
             if (v is not null)
             {
                 var c = v.Compositor;
-                var ease = c.CreateCubicBezierEasingFunction(Decelerate1, Decelerate2);
+                using var ease = c.CreateCubicBezierEasingFunction(Decelerate1, Decelerate2);
 
                 var t = c.CreateVector3KeyFrameAnimation();
                 t.InsertKeyFrame(0f, new Vector3(0f, dy, 0f));
@@ -282,7 +282,7 @@ public static class Fx
             if (v is null) return;
 
             var c = v.Compositor;
-            var ease = c.CreateCubicBezierEasingFunction(Overshoot1, Overshoot2);
+            using var ease = c.CreateCubicBezierEasingFunction(Overshoot1, Overshoot2);
 
             v.CenterPoint = new Vector3(el.ActualSize.X / 2f, el.ActualSize.Y / 2f, 0f);
 
@@ -324,13 +324,12 @@ public static class Fx
                 catch { }
             };
 
-            var ease = c.CreateCubicBezierEasingFunction(Decelerate1, Decelerate2);
-
             void Animate(bool down)
             {
                 try
                 {
                     if (!el.IsLoaded) return;
+                    using var ease = c.CreateCubicBezierEasingFunction(Decelerate1, Decelerate2);
                     var a = c.CreateVector3KeyFrameAnimation();
                     a.InsertKeyFrame(1f, new Vector3(down ? press : 1f, down ? press : 1f, 1f), ease);
                     a.Duration = TimeSpan.FromMilliseconds(down ? 90 : 200);

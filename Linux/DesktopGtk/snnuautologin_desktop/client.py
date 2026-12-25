@@ -37,8 +37,8 @@ class AgentError(RuntimeError):
 
 def runtime_dir() -> Path:
     base = os.environ.get("XDG_RUNTIME_DIR")
-    if not base:
-        raise AgentUnavailable("缺少 XDG_RUNTIME_DIR，请在正常的 Linux 用户会话运行。")
+    if not base or not base.strip() or not os.path.isabs(base):
+        raise AgentUnavailable("缺少有效的 XDG_RUNTIME_DIR，请在正常的 Linux 用户会话运行。")
     return Path(base) / "snnuautologin"
 
 

@@ -24,7 +24,8 @@ internal sealed class WifiAutoConnector : IDisposable
     private readonly DispatcherQueueTimer _timer;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ConcurrentDictionary<string, long> _cooldowns = new(StringComparer.OrdinalIgnoreCase);
-    private bool _disposed;
+    private volatile bool _disposed;
+    private int _inflight;
 
     public WifiAutoConnector(
         DispatcherQueue dispatcher,
@@ -66,9 +67,21 @@ internal sealed class WifiAutoConnector : IDisposable
 
     private async Task TryStepAsync(bool triggerScan)
     {
-        if (_disposed || !await _gate.WaitAsync(0).ConfigureAwait(false))
-            return;
+        if (_disposed) return;
 
+        bool acquired = false;
+        try
+        {
+            acquired = await _gate.WaitAsync(0).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (!acquired) return;
+
+        Interlocked.Increment(ref _inflight);
         try
         {
             if (_disposed || _isPaused()) return;
@@ -88,10 +101,10 @@ internal sealed class WifiAutoConnector : IDisposable
                 available,
                 ssid => _cooldowns.TryGetValue(ssid, out long until) && now < until);
 
-            if (target is null) return;
+            if (target is null || _disposed) return;
 
             _cooldowns[target.Rule.Ssid.Trim()] = now + AttemptCooldownMs;
-            if (_access.TryConnectWifi(target.Network))
+            if (_access.TryConnectWifi(target.Network) && !_disposed)
             {
                 _log($"检测到可用 Wi-Fi「{target.Rule.Ssid}」，正在按规则顺序自动连接…");
                 _access.Invalidate();
@@ -104,7 +117,11 @@ internal sealed class WifiAutoConnector : IDisposable
         }
         finally
         {
-            _gate.Release();
+            try { _gate.Release(); } catch (ObjectDisposedException) { }
+            if (Interlocked.Decrement(ref _inflight) == 0 && _disposed)
+            {
+                try { _gate.Dispose(); } catch { }
+            }
         }
     }
 
@@ -113,6 +130,9 @@ internal sealed class WifiAutoConnector : IDisposable
         if (_disposed) return;
         _disposed = true;
         try { _timer.Stop(); } catch { }
-        try { _gate.Dispose(); } catch { }
+        if (Volatile.Read(ref _inflight) == 0)
+        {
+            try { _gate.Dispose(); } catch { }
+        }
     }
 }

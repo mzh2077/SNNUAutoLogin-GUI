@@ -60,6 +60,8 @@ public sealed class StayAwake : IDisposable
         try { _signal.Set(); } catch (ObjectDisposedException) { }
     }
 
+    private int _reassertGen;
+
     /// <summary>
     /// 睡眠唤醒后重新申领一次：执行状态请求在系统睡眠期间会被丢弃，
     /// 而本线程还以为自己拿着，需要强制回一次。
@@ -68,27 +70,42 @@ public sealed class StayAwake : IDisposable
     {
         if (_disposed) return;
 
-        lock (_gate) _active = false;
+        lock (_gate)
+        {
+            _active = false;
+            _reassertGen++;
+        }
 
         try { _signal.Set(); } catch (ObjectDisposedException) { }
     }
 
     private void Loop()
     {
-        _started.Set();
+        try { _started.Set(); } catch (ObjectDisposedException) { }
 
         while (true)
         {
-            _signal.WaitOne();
+            try
+            {
+                _signal.WaitOne();
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
 
             bool want;
+            bool active;
+            int gen;
             lock (_gate)
             {
                 if (_disposed) break;
                 want = _wanted;
+                active = _active;
+                gen = _reassertGen;
             }
 
-            if (want == _active) continue;
+            if (want == active) continue;
 
             uint flag = want ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED : ES_CONTINUOUS;
             uint result = SetThreadExecutionState(flag);
@@ -101,7 +118,11 @@ public sealed class StayAwake : IDisposable
                 continue;
             }
 
-            _active = want;
+            lock (_gate)
+            {
+                if (_reassertGen == gen)
+                    _active = want;
+            }
         }
 
         // 线程退出前必须显式撤销，否则请求会跟着这个线程一直挂着
@@ -113,11 +134,15 @@ public sealed class StayAwake : IDisposable
         if (_disposed) return;
         _disposed = true;
 
-        _signal.Set();
-        try { _thread?.Join(1200); } catch { }
+        try { _signal.Set(); } catch (ObjectDisposedException) { }
+        bool exited = true;
+        try { exited = _thread?.Join(1200) ?? true; } catch { }
 
-        _signal.Dispose();
-        _started.Dispose();
+        if (exited)
+        {
+            _signal.Dispose();
+            _started.Dispose();
+        }
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]

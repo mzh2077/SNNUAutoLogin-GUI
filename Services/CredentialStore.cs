@@ -209,20 +209,25 @@ public sealed class CredentialStore : ICredentialSource
         foreach (var d in dropped) LastNotice = $"有一条连接规则未生效：{d}";
     }
 
+    private readonly object _saveGate = new();
+
     public bool Save()
     {
-        try
+        lock (_saveGate)
         {
-            if (!Directory.Exists(Dir)) Directory.CreateDirectory(Dir);
+            try
+            {
+                if (!Directory.Exists(Dir)) Directory.CreateDirectory(Dir);
 
-            var json = JsonSerializer.Serialize(Settings, JsonOpts);
-            if (json == _lastJson) return true;   // 内容没变就不落盘
+                var json = JsonSerializer.Serialize(Settings, JsonOpts);
+                if (json == _lastJson) return true;   // 内容没变就不落盘
 
-            WriteAtomically(SettingsPath, Encoding.UTF8.GetBytes(json));
-            _lastJson = json;
-            return true;
+                WriteAtomically(SettingsPath, Encoding.UTF8.GetBytes(json));
+                _lastJson = json;
+                return true;
+            }
+            catch { return false; }
         }
-        catch { return false; }
     }
 
     public bool SavePassword(string? password)
@@ -234,19 +239,13 @@ public sealed class CredentialStore : ICredentialSource
             // 与缓存一致说明没改过，跳过 DPAPI 加密与写盘（点「登录」时不再重复落盘）
             if (_pwdLoaded && !_passwordDirty && string.Equals(_pwdCache, password, StringComparison.Ordinal)) return true;
 
-            _pwdCache = password;
-            _pwdLoaded = true;
-            _passwordDirty = true;
-
             try
             {
                 if (!Directory.Exists(Dir)) Directory.CreateDirectory(Dir);
 
                 if (password.Length == 0)
                 {
-                    File.Delete(SecretPath);
-
-                    // 多凭据文件里的全局条目也要一起清掉
+                    // 先校验并更新多凭据文件，避免 secrets.json 失败时 secret.bin 和缓存已提前被清掉
                     var (readStatus, secrets) = ReadSecretsWithStatus();
                     if (readStatus == SecretsReadStatus.Unreadable) return false;
                     if (secrets is not null && !string.IsNullOrEmpty(secrets.Global))
@@ -255,6 +254,9 @@ public sealed class CredentialStore : ICredentialSource
                         if (!WriteSecrets(secrets)) return false;
                     }
 
+                    File.Delete(SecretPath);
+                    _pwdCache = "";
+                    _pwdLoaded = true;
                     _passwordDirty = false;
                     return true;
                 }
@@ -264,15 +266,18 @@ public sealed class CredentialStore : ICredentialSource
                 {
                     var cipher = ProtectedData.Protect(data, Entropy, DataProtectionScope.CurrentUser);
 
-                    // 双写：旧文件留给旧版读，新文件给新版读 —— 降级回旧版也能用当前密码
-                    WriteAtomically(SecretPath, cipher);
-
+                    // 先写多凭据文件，再写旧文件与更新缓存，保证失败时不产生状态分裂
                     var (readStatus, existing) = ReadSecretsWithStatus();
                     if (readStatus == SecretsReadStatus.Unreadable) return false;
                     var secrets = existing ?? new SecretsFile();
                     secrets.Global = Convert.ToBase64String(cipher);
                     if (!WriteSecrets(secrets)) return false;
 
+                    // 双写：旧文件留给旧版读，新文件给新版读 —— 降级回旧版也能用当前密码
+                    WriteAtomically(SecretPath, cipher);
+
+                    _pwdCache = password;
+                    _pwdLoaded = true;
                     _passwordDirty = false;
                     return true;
                 }

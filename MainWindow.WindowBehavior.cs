@@ -65,7 +65,11 @@ public sealed partial class MainWindow
             _rt.AddLog("无法显示操作对话框：" + ex.Message);
             return ContentDialogResult.None;
         }
-        finally { _shownDialog = null; _openDialogs--; }
+        finally
+        {
+            if (ReferenceEquals(_shownDialog, dialog)) _shownDialog = null;
+            _openDialogs--;
+        }
     }
 
     private void ShowDeviceActionResult(DeviceActionOutcome outcome, string success)

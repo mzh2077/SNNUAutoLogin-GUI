@@ -136,7 +136,13 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
-            SetState(DeviceListState.Idle, "", version);
+            bool restoreReady;
+            lock (_snapshotGate)
+            {
+                restoreReady = _snapshot is not null && version == _networkVersion;
+                if (restoreReady) _canOperate = true;
+            }
+            SetState(restoreReady ? DeviceListState.Ready : DeviceListState.Idle, "", version);
         }
         catch (Exception ex)
         {
@@ -220,7 +226,11 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
         catch (OperationCanceledException)
         {
             SetDeviceStatus(device, "在线");
-            SetState(DeviceListState.Idle, "", version);
+            lock (_snapshotGate)
+            {
+                if (version == _networkVersion) InvalidateSnapshot();
+            }
+            SetState(DeviceListState.Failed, "操作超时，请刷新列表", version);
             return false;
         }
         catch (Exception ex)
@@ -242,7 +252,7 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
     /// 这个断的是**本机**（logoff）。断开后本机掉线，巡检会按原有设置自动重新认证
     /// —— 与门户网页上的行为一致。
     /// </summary>
-    public async Task<bool> DisconnectSelfAsync(CancellationToken ct = default)
+    public async Task<bool> DisconnectSelfAsync(int port = 0, CancellationToken ct = default)
     {
         if (_disposed) return false;
         using var operation = _operations.TryEnter(ct);
@@ -253,17 +263,17 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
         if (!await WaitForGateAsync(ct).ConfigureAwait(false)) return false;
         try
         {
-            int port;
+            int targetPort;
             lock (_snapshotGate)
             {
-                if (version != _networkVersion || !_canOperate || _snapshot is null) return false;
-                port = _snapshot.Port;
+                if (version != _networkVersion) return false;
+                targetPort = port > 0 ? port : (_snapshot?.Port ?? _requestedPort);
                 _canOperate = false;
             }
             SetState(DeviceListState.Loading, "", version);
 
             if (version != Volatile.Read(ref _networkVersion)) return false;
-            var ok = await _client.DisconnectAsync(port, ct).ConfigureAwait(false);
+            var ok = await _client.DisconnectAsync(targetPort, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
 
             if (!ok)
@@ -273,13 +283,17 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
             }
 
             // 断开后本机已不在在线列表里；重新拉一次让界面反映真实状态
-            await ReloadAsync(port, version, ct).ConfigureAwait(false);
+            await ReloadAsync(targetPort, version, ct).ConfigureAwait(false);
 
             return true;
         }
         catch (OperationCanceledException)
         {
-            SetState(DeviceListState.Idle, "", version);
+            lock (_snapshotGate)
+            {
+                if (version == _networkVersion) InvalidateSnapshot();
+            }
+            SetState(DeviceListState.Failed, "操作超时，请刷新列表", version);
             return false;
         }
         catch (Exception ex)

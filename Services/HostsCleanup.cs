@@ -35,6 +35,9 @@ public static class HostsCleanup
     /// <summary>Win32 ERROR_CANCELLED：UAC 被取消。</summary>
     private const int ErrorCancelled = 1223;
 
+    private static string DefaultHostsPath =>
+        Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
+
     public static string HostsPath
     {
         get
@@ -43,7 +46,7 @@ public static class HostsCleanup
             var overridden = Environment.GetEnvironmentVariable("SNNU_HOSTS_PATH");
             if (!string.IsNullOrWhiteSpace(overridden)) return overridden;
 
-            return Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
+            return DefaultHostsPath;
         }
     }
 
@@ -85,11 +88,13 @@ public static class HostsCleanup
         return (current, blocks, entries);
     }
 
-    private static bool ReadRaw(out byte[] raw)
+    private static bool ReadRaw(out byte[] raw) => ReadRaw(HostsPath, out raw);
+
+    private static bool ReadRaw(string path, out byte[] raw)
     {
         try
         {
-            raw = File.ReadAllBytes(HostsPath);
+            raw = File.ReadAllBytes(path);
             return true;
         }
         catch
@@ -168,17 +173,19 @@ public static class HostsCleanup
         }
     }
 
-    /// <summary>提权子进程入口：直接读取当前 hosts、清除全部旧标记块并原子写回。成功返回 0，无残留返回 3。</summary>
+    /// <summary>提权子进程入口：直接读取当前系统 hosts（忽略环境变量覆盖）、清除全部旧标记块并原子写回。成功返回 0，无残留返回 3。</summary>
     public static int RunCleanMode()
     {
         try
         {
-            if (!ReadRaw(out var raw)) return 2;
+            // 提权模式下始终锁定系统 hosts 路径，拒绝 SNNU_HOSTS_PATH 环境变量，避免任意文件覆写风险。
+            string systemHosts = DefaultHostsPath;
+            if (!ReadRaw(systemHosts, out var raw)) return 2;
 
             var (cleaned, _, _) = RemoveAllBlocks(raw, out bool foundAny);
             if (!foundAny) return 3;
 
-            if (!TryWrite(cleaned)) return 1;
+            if (!TryWrite(systemHosts, cleaned)) return 1;
 
             return 0;
         }
@@ -188,10 +195,11 @@ public static class HostsCleanup
         }
     }
 
-    private static bool TryWrite(byte[] content)
+    private static bool TryWrite(byte[] content) => TryWrite(HostsPath, content);
+
+    private static bool TryWrite(string path, byte[] content)
     {
-        string path = HostsPath;
-        string tmp = path + ".snnu.tmp";
+        string tmp = $"{path}.{Guid.NewGuid():N}.snnu.tmp";
 
         try
         {

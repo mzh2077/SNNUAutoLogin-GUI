@@ -34,10 +34,11 @@ public sealed partial class MainWindow
     private static string DescribeDevices(DeviceListState state, int count, bool enabled, int threshold)
     {
         if (state == DeviceListState.Idle) return "在线设备：尚未读取";
+        if (state == DeviceListState.Failed)
+            return count > 0 ? $"在线设备读取失败（上次 {count} 台）" : "在线设备暂时读不到";
         if (count == 0) return state switch
         {
             DeviceListState.Loading => "在线设备：正在读取…",
-            DeviceListState.Failed => "在线设备暂时读不到",
             _ => "在线设备：当前没有设备"
         };
         return enabled ? $"当前 {count} 台设备在线 · 守卫阈值 {threshold} 台" : $"当前 {count} 台设备在线";

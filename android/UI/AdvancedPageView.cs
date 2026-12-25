@@ -688,34 +688,39 @@ public sealed class AdvancedPageView
                 PasswordRef = existing?.PasswordRef ?? id
             };
 
-            var rules = _rt.Store.Settings.ConnectionRules;
-            string? err = ConnectionRuleSet.Validate(candidate, rules);
+            var currentRules = _rt.Store.Settings.ConnectionRules;
+            string? err = ConnectionRuleSet.Validate(candidate, currentRules);
             if (err is not null)
             {
                 _showMessage(err);
                 return;
             }
-            if (existing is null && rules.Count >= ConnectionRuleSet.MaxRules)
+            if (existing is null && currentRules.Count >= ConnectionRuleSet.MaxRules)
             {
                 _showMessage($"最多支持 {ConnectionRuleSet.MaxRules} 条规则");
                 return;
             }
 
             string pwd = pwdInput.Text ?? "";
-            if (pwd.Length > 0)
-                _rt.Store.SaveRulePassword(candidate.CredentialKey, pwd);
+            if (pwd.Length > 0 && !_rt.Store.SaveRulePassword(candidate.CredentialKey, pwd))
+            {
+                _showMessage(_rt.Store.LastNotice.Length > 0 ? _rt.Store.LastNotice : "规则密码保存失败");
+                return;
+            }
 
+            var updatedRules = new List<ConnectionRule>(currentRules);
             if (existing is null)
             {
-                rules.Add(candidate);
+                updatedRules.Add(candidate);
             }
             else
             {
-                int idx = rules.FindIndex(r => string.Equals(r.Id, existing.Id, StringComparison.Ordinal));
-                if (idx >= 0) rules[idx] = candidate;
-                else rules.Add(candidate);
+                int idx = updatedRules.FindIndex(r => string.Equals(r.Id, existing.Id, StringComparison.Ordinal));
+                if (idx >= 0) updatedRules[idx] = candidate;
+                else updatedRules.Add(candidate);
             }
 
+            _rt.Store.Settings.ConnectionRules = updatedRules;
             _rt.ApplySettings(_rt.Store.Settings, invalidateDevices: true);
             _rt.Access.Invalidate();
             _rt.Coordinator.InvalidateNetwork();
@@ -759,7 +764,7 @@ public sealed class AdvancedPageView
         includeRow.AddView(WinUiControls.CreateRowTitle(_activity, _t, "同时包含各规则的独立密码"),
             new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
         var includeSw = new FluentSwitch(_activity, _t);
-        includeSw.SetChecked(hasAnyPassword, notify: false);
+        includeSw.SetChecked(false, notify: false);
         includeSw.Enabled = hasAnyPassword;
         includeRow.AddView(includeSw);
         body.AddView(includeRow, MarginTop(12));
@@ -767,7 +772,7 @@ public sealed class AdvancedPageView
         body.AddView(WinUiControls.CreateRowDesc(
             _activity, _t,
             hasAnyPassword
-                ? "导出的文本包含明文独立密码，请勿发给他人。"
+                ? "默认不包含密码；开启后导出的文本将含明文独立密码，请勿发给他人。"
                 : "当前规则均未设置独立密码，将仅导出账号与出口策略。"), MarginTop(6));
 
         new AlertDialog.Builder(_activity)
@@ -779,7 +784,16 @@ public sealed class AdvancedPageView
                 string token = ConnectionRuleSync.Export(rules, _rt.Store.LoadRulePassword, includePwd);
                 var cm = _activity.GetSystemService(Context.ClipboardService) as Android.Content.ClipboardManager;
                 if (cm is not null)
-                    cm.PrimaryClip = ClipData.NewPlainText("SNNU 连接规则", token);
+                {
+                    var clip = ClipData.NewPlainText("SNNU 连接规则", token);
+                    if (includePwd && clip is not null && OperatingSystem.IsAndroidVersionAtLeast(33))
+                    {
+                        var extras = new global::Android.OS.PersistableBundle();
+                        extras.PutBoolean(ClipDescription.ExtraIsSensitive, true);
+                        clip.Description!.Extras = extras;
+                    }
+                    cm.PrimaryClip = clip;
+                }
                 _showMessage($"已复制 {rules.Count} 条连接规则到剪贴板" + (includePwd ? "（含密码）" : "（不含密码）"));
             })!
             .SetNegativeButton("取消", (_, _) => { })!
@@ -876,7 +890,14 @@ public sealed class AdvancedPageView
             var merged = ConnectionRuleSync.Merge(_rt.Store.Settings.ConnectionRules, parsed.Entries, mode);
 
             foreach (var (key, pwd) in merged.PasswordsToSave)
-                _rt.Store.SaveRulePassword(key, pwd);
+            {
+                if (!_rt.Store.SaveRulePassword(key, pwd))
+                {
+                    previewText.SetTextColor(_t.Critical);
+                    previewText.Text = _rt.Store.LastNotice.Length > 0 ? _rt.Store.LastNotice : "规则密码保存失败，已取消导入";
+                    return;
+                }
+            }
 
             var s = _rt.Store.Settings;
             s.ConnectionRules = merged.Rules;
@@ -902,8 +923,9 @@ public sealed class AdvancedPageView
 
     private void DeleteRule(ConnectionRule rule)
     {
-        var rules = _rt.Store.Settings.ConnectionRules;
-        rules.RemoveAll(r => string.Equals(r.Id, rule.Id, StringComparison.Ordinal));
+        var updatedRules = new List<ConnectionRule>(_rt.Store.Settings.ConnectionRules);
+        updatedRules.RemoveAll(r => string.Equals(r.Id, rule.Id, StringComparison.Ordinal));
+        _rt.Store.Settings.ConnectionRules = updatedRules;
         _rt.Store.DeleteRulePassword(rule.CredentialKey);
         _rt.ApplySettings(_rt.Store.Settings, invalidateDevices: true);
         _rt.Access.Invalidate();
@@ -930,13 +952,24 @@ public sealed class AdvancedPageView
         _showMessage($"已复制全部 {raw.Count} 条诊断日志");
     }
 
-    private void ShareTraceFile()
+    private async void ShareTraceFile()
     {
         try
         {
-            string text = File.Exists(_rt.TraceFilePath)
-                ? File.ReadAllText(_rt.TraceFilePath)
-                : _rawLogText.Text ?? "";
+            string fallback = _rawLogText.Text ?? "";
+            string path = _rt.TraceFilePath;
+            string text = await System.Threading.Tasks.Task.Run(() =>
+            {
+                if (!File.Exists(path)) return fallback;
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                const long maxBytes = 256 * 1024;
+                if (fs.Length > maxBytes)
+                    fs.Seek(-maxBytes, SeekOrigin.End);
+                using var reader = new StreamReader(fs, Encoding.UTF8);
+                return reader.ReadToEnd();
+            });
+
+            if (_activity.IsFinishing || _activity.IsDestroyed) return;
 
             if (string.IsNullOrWhiteSpace(text))
             {
@@ -951,11 +984,12 @@ public sealed class AdvancedPageView
             send.SetType("text/plain");
             send.PutExtra(Intent.ExtraSubject, "SNNU 校园网助手诊断日志");
             send.PutExtra(Intent.ExtraText, text);
-            _activity.StartActivity(Intent.CreateChooser(send, $"导出日志（本地路径：{_rt.TraceFilePath}）"));
+            _activity.StartActivity(Intent.CreateChooser(send, $"导出日志（本地路径：{path}）"));
         }
         catch
         {
-            _showMessage($"日志保存在：{_rt.TraceFilePath}");
+            if (!_activity.IsFinishing && !_activity.IsDestroyed)
+                _showMessage($"日志保存在：{_rt.TraceFilePath}");
         }
     }
 

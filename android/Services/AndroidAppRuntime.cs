@@ -81,11 +81,10 @@ public sealed class AndroidAppRuntime : IDisposable
 
     public AndroidAppRuntime(Context context)
     {
-        Current = this;
         _context = context.ApplicationContext ?? context;
 
-        string traceDir = _context.GetExternalFilesDir(null)?.AbsolutePath
-            ?? _context.FilesDir?.AbsolutePath
+        string traceDir = _context.FilesDir?.AbsolutePath
+            ?? _context.GetExternalFilesDir(null)?.AbsolutePath
             ?? Path.GetTempPath();
         TraceFilePath = Path.Combine(traceDir, "snnu_trace.txt");
 
@@ -128,12 +127,15 @@ public sealed class AndroidAppRuntime : IDisposable
             AddLog(Store.LastNotice);
 
         AddLog("程序启动");
+        Current = this;
         _ = CheckForUpdateAsync();
     }
 
+    private int _startedFlag;
+
     public void Start()
     {
-        if (_disposed || _started) return;
+        if (_disposed || System.Threading.Interlocked.Exchange(ref _startedFlag, 1) != 0) return;
         _started = true;
 
         try { Access.StartWatching(); }
@@ -218,7 +220,7 @@ public sealed class AndroidAppRuntime : IDisposable
     {
         Coordinator.SuppressAuto(true);
         AddLog("正在断开本机连接…");
-        bool ok = await Devices.DisconnectSelfAsync();
+        bool ok = await Devices.DisconnectSelfAsync(ActiveProfile.Port);
         AddLog(ok ? "本机连接已断开（已暂停自动重连，点「立即连接」恢复）" : "断开本机连接失败");
         await Coordinator.RefreshStatusAsync();
         return ok;
@@ -372,18 +374,33 @@ public sealed class AndroidAppRuntime : IDisposable
 #pragma warning restore CS0618, CA1422
     }
 
+    private int _traceWriteCount;
+
     private void WriteTraceLine(string text)
     {
-        try
+        string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {text}\n";
+        _ = System.Threading.Tasks.Task.Run(() =>
         {
-            lock (_traceGate)
+            try
             {
-                File.AppendAllText(TraceFilePath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {text}\n");
+                lock (_traceGate)
+                {
+                    if ((++_traceWriteCount & 0x3F) == 0 && File.Exists(TraceFilePath))
+                    {
+                        var info = new FileInfo(TraceFilePath);
+                        if (info.Length > 2 * 1024 * 1024)
+                        {
+                            string prev = TraceFilePath + ".prev";
+                            File.Move(TraceFilePath, prev, overwrite: true);
+                        }
+                    }
+                    File.AppendAllText(TraceFilePath, line);
+                }
             }
-        }
-        catch
-        {
-        }
+            catch
+            {
+            }
+        });
     }
 
     private void NotifyUi(Action action)

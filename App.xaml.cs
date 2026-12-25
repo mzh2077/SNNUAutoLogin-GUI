@@ -173,6 +173,8 @@ public partial class App : Application
         _singleInstance = new Mutex(true, @"Local\SNNUAutoLogin.SingleInstance", out bool createdNew);
         if (!createdNew)
         {
+            _singleInstance.Dispose();
+            _singleInstance = null;
             AppRuntime.TraceLine($"LIFECYCLE SingleInstanceExit pid={Environment.ProcessId}");
             // 已有实例在跑（它的窗口可能已经被释放）：广播唤醒，然后静默退出
             if (!Has("--tray")) TrayIcon.BroadcastWake();
@@ -181,6 +183,7 @@ public partial class App : Application
         }
 
         _runtime = new AppRuntime(DispatcherQueue.GetForCurrentThread(), launchedAtStartup: Has("--tray"));
+        _runtime.ExitingStarted += ReleaseSingleInstanceMutex;
         _runtime.AttachTray();
 
         // --tray（开机自启路径）：完全不创建窗口，进程只跑托盘 + 巡检
@@ -199,5 +202,13 @@ public partial class App : Application
         }
 
         _runtime.Start();
+    }
+
+    private void ReleaseSingleInstanceMutex()
+    {
+        var mutex = Interlocked.Exchange(ref _singleInstance, null);
+        if (mutex is null) return;
+        try { mutex.ReleaseMutex(); } catch { }
+        try { mutex.Dispose(); } catch { }
     }
 }

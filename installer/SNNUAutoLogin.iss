@@ -214,6 +214,13 @@ begin
   Result := True;
 end;
 
+{ 卸载前同样先结束托盘驻留进程，避免 AppMutex 拦住卸载（尤其静默卸载） }
+function InitializeUninstall(): Boolean;
+begin
+  KillRunningInstance;
+  Result := True;
+end;
+
 { 静默升级时把程序拉回来，避免"更新完自动登录悄悄停摆" }
 function RestartAppAfterSilentUpgrade: Boolean;
 begin

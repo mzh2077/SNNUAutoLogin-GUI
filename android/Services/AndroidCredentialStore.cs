@@ -53,7 +53,7 @@ public sealed class AndroidCredentialStore : ICredentialSource
         {
             lock (_gate)
             {
-                return _secrets.ContainsKey(DefaultSecretKey) && LoadSecretLocked(DefaultSecretKey).Length > 0;
+                return HasValidEncryptedEntryLocked(DefaultSecretKey);
             }
         }
     }
@@ -117,26 +117,31 @@ public sealed class AndroidCredentialStore : ICredentialSource
         if (string.IsNullOrWhiteSpace(key)) return false;
         lock (_gate)
         {
-            return _secrets.ContainsKey(key.Trim()) && LoadSecretLocked(key.Trim()).Length > 0;
+            return HasValidEncryptedEntryLocked(key.Trim());
         }
     }
 
-    public void SavePassword(string password)
+    public bool SavePassword(string password)
     {
         lock (_gate)
         {
-            SaveSecretLocked(DefaultSecretKey, password ?? "");
+            return SaveSecretLocked(DefaultSecretKey, password ?? "");
         }
     }
 
-    public void SaveRulePassword(string key, string password)
+    public bool SaveRulePassword(string key, string password)
     {
-        if (string.IsNullOrWhiteSpace(key)) return;
+        if (string.IsNullOrWhiteSpace(key)) return false;
         lock (_gate)
         {
-            SaveSecretLocked(key.Trim(), password ?? "");
+            return SaveSecretLocked(key.Trim(), password ?? "");
         }
     }
+
+    private bool HasValidEncryptedEntryLocked(string key) =>
+        _secrets.TryGetValue(key, out var entry)
+        && !string.IsNullOrWhiteSpace(entry.Iv)
+        && !string.IsNullOrWhiteSpace(entry.Data);
 
     public void DeleteRulePassword(string key)
     {
@@ -171,7 +176,7 @@ public sealed class AndroidCredentialStore : ICredentialSource
     private void WriteSettingsLocked()
     {
         string json = JsonSerializer.Serialize(_settings, AndroidJsonContext.Default.AppSettings);
-        File.WriteAllText(_settingsPath, json, Encoding.UTF8);
+        WriteAtomically(_settingsPath, json);
     }
 
     private void LoadSecretsLocked()
@@ -198,7 +203,21 @@ public sealed class AndroidCredentialStore : ICredentialSource
     private void WriteSecretsLocked()
     {
         string json = JsonSerializer.Serialize(_secrets, AndroidJsonContext.Default.DictionaryStringEncryptedSecret);
-        File.WriteAllText(_secretsPath, json, Encoding.UTF8);
+        WriteAtomically(_secretsPath, json);
+    }
+
+    private static void WriteAtomically(string path, string content)
+    {
+        string tmp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tmp, content, Encoding.UTF8);
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
     }
 
     private AppSettings NormalizeSettings(AppSettings s)
@@ -243,37 +262,79 @@ public sealed class AndroidCredentialStore : ICredentialSource
         }
     }
 
-    private void SaveSecretLocked(string key, string plaintext)
+    private bool SaveSecretLocked(string key, string plaintext)
     {
         if (string.IsNullOrEmpty(plaintext))
         {
-            if (_secrets.Remove(key))
+            if (!_secrets.TryGetValue(key, out var previous)) return true;
+            _secrets.Remove(key);
+            try
+            {
                 WriteSecretsLocked();
-            return;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _secrets[key] = previous;
+                LastNotice = $"密码清除失败：{ex.Message}";
+                return false;
+            }
         }
 
-        var aesKey = GetOrCreateAesKey();
-        if (aesKey is null) return;
-
-        var cipher = Cipher.GetInstance(Transformation)!;
-        cipher.Init(CipherMode.EncryptMode, aesKey);
-        byte[] iv = cipher.GetIV() ?? Array.Empty<byte>();
-        byte[] encrypted = cipher.DoFinal(Encoding.UTF8.GetBytes(plaintext)) ?? Array.Empty<byte>();
-        _secrets[key] = new EncryptedSecret
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            Iv = Convert.ToBase64String(iv),
-            Data = Convert.ToBase64String(encrypted)
-        };
-        WriteSecretsLocked();
+            bool hadPrevious = _secrets.TryGetValue(key, out var previous);
+            try
+            {
+                var aesKey = GetOrCreateAesKey(forceRegenerate: attempt > 0);
+                if (aesKey is null) return false;
+
+                var cipher = Cipher.GetInstance(Transformation)!;
+                cipher.Init(CipherMode.EncryptMode, aesKey);
+                byte[] iv = cipher.GetIV() ?? Array.Empty<byte>();
+                byte[] encrypted = cipher.DoFinal(Encoding.UTF8.GetBytes(plaintext)) ?? Array.Empty<byte>();
+                _secrets[key] = new EncryptedSecret
+                {
+                    Iv = Convert.ToBase64String(iv),
+                    Data = Convert.ToBase64String(encrypted)
+                };
+                WriteSecretsLocked();
+                return true;
+            }
+            catch (Exception ex) when (attempt == 0 && IsKeyInvalidationError(ex))
+            {
+                // AndroidKeyStore 密钥损坏/失效时清空旧密文并重新生成密钥，避免残留不可解密条目被误判为有效
+                _secrets.Clear();
+                LastNotice = "系统密钥已重置，请重新保存各规则密码";
+            }
+            catch (Exception ex)
+            {
+                if (hadPrevious && previous is not null) _secrets[key] = previous;
+                else _secrets.Remove(key);
+                LastNotice = $"密码加密保存失败：{ex.Message}";
+                return false;
+            }
+        }
+        return false;
     }
 
-    private static IKey? GetOrCreateAesKey()
+    private static bool IsKeyInvalidationError(Exception ex) =>
+        ex is KeyPermanentlyInvalidatedException or UnrecoverableKeyException or InvalidKeyException;
+
+    private static IKey? GetOrCreateAesKey(bool forceRegenerate = false)
     {
         var ks = KeyStore.GetInstance("AndroidKeyStore");
         if (ks is null) return null;
         ks.Load(null);
+        if (forceRegenerate && ks.ContainsAlias(KeyAlias))
+        {
+            try { ks.DeleteEntry(KeyAlias); } catch { }
+        }
         if (ks.ContainsAlias(KeyAlias))
-            return ks.GetKey(KeyAlias, null);
+        {
+            var existing = ks.GetKey(KeyAlias, null);
+            if (existing is not null) return existing;
+        }
 
         var generator = KeyGenerator.GetInstance(KeyProperties.KeyAlgorithmAes, "AndroidKeyStore");
         if (generator is null) return null;

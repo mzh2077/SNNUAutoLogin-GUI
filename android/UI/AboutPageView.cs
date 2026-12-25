@@ -97,6 +97,11 @@ public sealed class AboutPageView
         licenseCard.AddView(WinUiControls.CreateRowDesc(activity, theme, "PolyForm Noncommercial 1.0"));
         col.AddView(licenseCard);
 
+        _updateResultText.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(_rt.NewReleaseTag))
+                OpenUrl(ReleaseUpdateCheck.ReleaseUrl(_rt.NewReleaseTag!));
+        };
         RefreshUpdateState();
     }
 
@@ -104,13 +109,13 @@ public sealed class AboutPageView
     {
         if (string.IsNullOrWhiteSpace(_rt.NewReleaseTag))
         {
+            _updateResultText.Clickable = false;
             _updateResultText.Visibility = ViewStates.Gone;
             return;
         }
         _updateResultText.Text = $"发现新版本 {_rt.NewReleaseTag}，点击此处前往下载";
         _updateResultText.SetTextColor(_t.Accent);
         _updateResultText.Clickable = true;
-        _updateResultText.Click += (_, _) => OpenUrl(ReleaseUpdateCheck.ReleaseUrl(_rt.NewReleaseTag!));
         _updateResultText.Visibility = ViewStates.Visible;
     }
 
@@ -153,6 +158,7 @@ public sealed class AboutPageView
         try
         {
             string? tag = await _rt.CheckUpdateManuallyAsync();
+            if (_activity.IsFinishing || _activity.IsDestroyed) return;
             if (tag is not null)
             {
                 RefreshUpdateState();
@@ -162,17 +168,22 @@ public sealed class AboutPageView
             {
                 _updateResultText.Text = "当前已是最新版本";
                 _updateResultText.SetTextColor(_t.TextSecondary);
+                _updateResultText.Clickable = false;
                 _updateResultText.Visibility = ViewStates.Visible;
             }
         }
         catch
         {
-            _showMessage("检查更新失败，请确认网络畅通");
+            if (!_activity.IsFinishing && !_activity.IsDestroyed)
+                _showMessage("检查更新失败，请确认网络畅通");
         }
         finally
         {
-            _checkUpdateBtn.Enabled = true;
-            _checkUpdateBtn.Text = "检查更新";
+            if (!_activity.IsFinishing && !_activity.IsDestroyed)
+            {
+                _checkUpdateBtn.Enabled = true;
+                _checkUpdateBtn.Text = "检查更新";
+            }
         }
     }
 
