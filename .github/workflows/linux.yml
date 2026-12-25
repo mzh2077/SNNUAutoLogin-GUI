@@ -45,6 +45,7 @@ jobs:
           bash -n Linux/packaging/install-user-service.sh
       - name: Resolve version
         id: version
+        shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |

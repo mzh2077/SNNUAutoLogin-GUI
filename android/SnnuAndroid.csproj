@@ -16,6 +16,5 @@
   <ItemGroup>
     <ProjectReference Include="../Shared/SNNUAutoLogin.Core.csproj" />
     <Compile Include="../Services/ReleaseUpdateCheck.cs" Link="Services/ReleaseUpdateCheck.cs" />
-    <Compile Include="../Shared/ConnectionRuleSync.cs" Link="Services/ConnectionRuleSync.cs" />
   </ItemGroup>
 </Project>
