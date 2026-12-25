@@ -574,7 +574,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
 
             if (string.IsNullOrWhiteSpace(account) || string.IsNullOrEmpty(password))
             {
-                Push(ConnState.Offline, LoginResult.Fail("请先填写账号与密码"));
+                ClearCaptcha();
+                SetState(ConnState.Offline, LoginResult.Fail("请先填写账号与密码"));
                 return;
             }
 
@@ -620,6 +621,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             }
             else
             {
+                ClearCaptcha();
                 _portalDown = IsPortalDownMessage(r.Message);
                 SetState(ConnState.Failed, r);
                 LogLine($"登录失败：{r.Message}");

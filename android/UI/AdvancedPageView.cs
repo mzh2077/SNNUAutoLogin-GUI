@@ -588,15 +588,27 @@ public sealed class AdvancedPageView
         {
             var probe = await _rt.Guard.ProbeNowAsync();
             await _rt.Guard.EvaluateAsync();
-            _showMessage(probe.Success
-                ? $"外网探测成功（{probe.LatencyMs} ms）"
-                : $"外网探测异常：{probe.Detail}");
+            if (!_activity.IsFinishing && !_activity.IsDestroyed)
+            {
+                _showMessage(probe.Success
+                    ? $"外网探测成功（{probe.LatencyMs} ms）"
+                    : $"外网探测异常：{probe.Detail}");
+            }
+        }
+        catch (Exception ex)
+        {
+            _rt.AddLog("外网探测失败：" + ex.Message);
+            if (!_activity.IsFinishing && !_activity.IsDestroyed)
+                _showMessage("外网探测失败，请稍后重试");
         }
         finally
         {
-            _guardProbeBtn.Enabled = true;
-            _guardProbeBtn.Text = "立即检测";
-            RefreshGuardStatus(_rt.Guard.Status);
+            if (!_activity.IsFinishing && !_activity.IsDestroyed)
+            {
+                _guardProbeBtn.Enabled = true;
+                _guardProbeBtn.Text = "立即检测";
+                RefreshGuardStatus(_rt.Guard.Status);
+            }
         }
     }
 
@@ -665,9 +677,12 @@ public sealed class AdvancedPageView
         enabledRow.AddView(enabledSw);
         body.AddView(enabledRow, MarginTop(12));
 
+        var scroll = new ScrollView(_activity);
+        scroll.AddView(body);
+
         var dlg = new AlertDialog.Builder(_activity)
             .SetTitle(existing is null ? "添加连接规则" : "编辑连接规则")!
-            .SetView(body)!
+            .SetView(scroll)!
             .SetPositiveButton("保存", (_, _) => { })!
             .SetNegativeButton("取消", (_, _) => { })!
             .Create()!;
@@ -708,14 +723,14 @@ public sealed class AdvancedPageView
                 return;
             }
 
-            var updatedRules = new List<ConnectionRule>(currentRules);
+            var updatedRules = currentRules.Where(r => r is not null).ToList();
             if (existing is null)
             {
                 updatedRules.Add(candidate);
             }
             else
             {
-                int idx = updatedRules.FindIndex(r => string.Equals(r.Id, existing.Id, StringComparison.Ordinal));
+                int idx = updatedRules.FindIndex(r => r is not null && string.Equals(r.Id, existing.Id, StringComparison.Ordinal));
                 if (idx >= 0) updatedRules[idx] = candidate;
                 else updatedRules.Add(candidate);
             }
@@ -868,9 +883,12 @@ public sealed class AdvancedPageView
         inputBox.TextChanged += (_, _) => UpdatePreview();
         UpdatePreview();
 
+        var scroll = new ScrollView(_activity);
+        scroll.AddView(body);
+
         var dlg = new AlertDialog.Builder(_activity)
             .SetTitle("粘贴同步连接规则")!
-            .SetView(body)!
+            .SetView(scroll)!
             .SetPositiveButton("同步", (_, _) => { })!
             .SetNegativeButton("取消", (_, _) => { })!
             .Create()!;
@@ -923,8 +941,9 @@ public sealed class AdvancedPageView
 
     private void DeleteRule(ConnectionRule rule)
     {
-        var updatedRules = new List<ConnectionRule>(_rt.Store.Settings.ConnectionRules);
-        updatedRules.RemoveAll(r => string.Equals(r.Id, rule.Id, StringComparison.Ordinal));
+        var updatedRules = _rt.Store.Settings.ConnectionRules
+            .Where(r => r is not null && !string.Equals(r.Id, rule.Id, StringComparison.Ordinal))
+            .ToList();
         _rt.Store.Settings.ConnectionRules = updatedRules;
         _rt.Store.DeleteRulePassword(rule.CredentialKey);
         _rt.ApplySettings(_rt.Store.Settings, invalidateDevices: true);

@@ -49,10 +49,18 @@ public sealed partial class MainWindow
         try
         {
             dialog.RequestedTheme = Root.ActualTheme;
-            // ContentDialog lives in a popup outside Root's resource scope.
+            // ContentDialog lives in a popup outside Root's resource scope; resolve theme-aware brushes from App.xaml.
+            var themeKey = Root.ActualTheme == ElementTheme.Dark ? "Dark" : "Light";
+            var themeDict = Application.Current.Resources.ThemeDictionaries.TryGetValue(themeKey, out var td)
+                ? td as ResourceDictionary : null;
             foreach (string key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver",
                 "TextControlBorderBrushFocused", "ComboBoxBorderBrush", "ComboBoxBorderBrushPointerOver" })
-                dialog.Resources[key] = Root.Resources[key];
+            {
+                if (themeDict is not null && themeDict.TryGetValue(key, out var val))
+                    dialog.Resources[key] = val;
+                else if (Application.Current.Resources.TryGetValue(key, out var appVal))
+                    dialog.Resources[key] = appVal;
+            }
             dialog.Resources["TextControlBorderThemeThickness"] = new Thickness(1);
             dialog.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1);
             dialog.Resources["ComboBoxBorderThemeThicknessFocused"] = new Thickness(1);

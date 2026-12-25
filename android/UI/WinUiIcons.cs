@@ -39,6 +39,7 @@ public sealed class FluentIconDrawable : Drawable
     private readonly int _sizePx;
     private readonly Paint _stroke;
     private readonly Paint _fill;
+    private readonly RectF _rect = new();
 
     public FluentIconDrawable(FluentIconKind kind, Color color, int sizePx)
     {
@@ -168,14 +169,17 @@ public sealed class FluentIconDrawable : Drawable
             }
             case FluentIconKind.Wifi:
             {
-                canvas.DrawArc(new RectF(X(0.12f), Y(0.26f), X(0.88f), Y(1.02f)), -135, 90, false, _stroke);
-                canvas.DrawArc(new RectF(X(0.26f), Y(0.42f), X(0.74f), Y(0.90f)), -135, 90, false, _stroke);
+                _rect.Set(X(0.12f), Y(0.26f), X(0.88f), Y(1.02f));
+                canvas.DrawArc(_rect, -135, 90, false, _stroke);
+                _rect.Set(X(0.26f), Y(0.42f), X(0.74f), Y(0.90f));
+                canvas.DrawArc(_rect, -135, 90, false, _stroke);
                 canvas.DrawCircle(X(0.50f), Y(0.74f), s * 0.06f, _fill);
                 break;
             }
             case FluentIconKind.Refresh:
             {
-                canvas.DrawArc(new RectF(X(0.20f), Y(0.20f), X(0.80f), Y(0.80f)), -45, 290, false, _stroke);
+                _rect.Set(X(0.20f), Y(0.20f), X(0.80f), Y(0.80f));
+                canvas.DrawArc(_rect, -45, 290, false, _stroke);
                 using var arrow = new Path();
                 arrow.MoveTo(X(0.74f), Y(0.18f));
                 arrow.LineTo(X(0.82f), Y(0.34f));
@@ -230,7 +234,8 @@ public sealed class FluentIconDrawable : Drawable
             }
             case FluentIconKind.Copy:
             {
-                canvas.DrawRoundRect(new RectF(X(0.34f), Y(0.30f), X(0.80f), Y(0.82f)), s * 0.08f, s * 0.08f, _stroke);
+                _rect.Set(X(0.34f), Y(0.30f), X(0.80f), Y(0.82f));
+                canvas.DrawRoundRect(_rect, s * 0.08f, s * 0.08f, _stroke);
                 using var p = new Path();
                 p.MoveTo(X(0.66f), Y(0.20f));
                 p.LineTo(X(0.22f), Y(0.20f));
@@ -242,7 +247,8 @@ public sealed class FluentIconDrawable : Drawable
             {
                 canvas.DrawLine(X(0.20f), Y(0.28f), X(0.80f), Y(0.28f), _stroke);
                 canvas.DrawLine(X(0.38f), Y(0.18f), X(0.62f), Y(0.18f), _stroke);
-                canvas.DrawRoundRect(new RectF(X(0.27f), Y(0.28f), X(0.73f), Y(0.82f)), s * 0.06f, s * 0.06f, _stroke);
+                _rect.Set(X(0.27f), Y(0.28f), X(0.73f), Y(0.82f));
+                canvas.DrawRoundRect(_rect, s * 0.06f, s * 0.06f, _stroke);
                 canvas.DrawLine(X(0.42f), Y(0.42f), X(0.42f), Y(0.68f), _stroke);
                 canvas.DrawLine(X(0.58f), Y(0.42f), X(0.58f), Y(0.68f), _stroke);
                 break;
@@ -288,18 +294,22 @@ public sealed class FluentIconDrawable : Drawable
             {
                 canvas.DrawCircle(X(0.50f), Y(0.50f), s * 0.35f, _stroke);
                 canvas.DrawLine(X(0.15f), Y(0.50f), X(0.85f), Y(0.50f), _stroke);
-                canvas.DrawOval(new RectF(X(0.33f), Y(0.15f), X(0.67f), Y(0.85f)), _stroke);
+                _rect.Set(X(0.33f), Y(0.15f), X(0.67f), Y(0.85f));
+                canvas.DrawOval(_rect, _stroke);
                 break;
             }
             case FluentIconKind.Link:
             {
-                canvas.DrawRoundRect(new RectF(X(0.14f), Y(0.36f), X(0.54f), Y(0.64f)), s * 0.14f, s * 0.14f, _stroke);
-                canvas.DrawRoundRect(new RectF(X(0.46f), Y(0.36f), X(0.86f), Y(0.64f)), s * 0.14f, s * 0.14f, _stroke);
+                _rect.Set(X(0.14f), Y(0.36f), X(0.54f), Y(0.64f));
+                canvas.DrawRoundRect(_rect, s * 0.14f, s * 0.14f, _stroke);
+                _rect.Set(X(0.46f), Y(0.36f), X(0.86f), Y(0.64f));
+                canvas.DrawRoundRect(_rect, s * 0.14f, s * 0.14f, _stroke);
                 break;
             }
             case FluentIconKind.Terminal:
             {
-                canvas.DrawRoundRect(new RectF(X(0.14f), Y(0.20f), X(0.86f), Y(0.80f)), s * 0.08f, s * 0.08f, _stroke);
+                _rect.Set(X(0.14f), Y(0.20f), X(0.86f), Y(0.80f));
+                canvas.DrawRoundRect(_rect, s * 0.08f, s * 0.08f, _stroke);
                 using var p = new Path();
                 p.MoveTo(X(0.28f), Y(0.40f));
                 p.LineTo(X(0.42f), Y(0.52f));
@@ -328,4 +338,15 @@ public sealed class FluentIconDrawable : Drawable
 #pragma warning disable CS0672, CS0618, CA1422
     public override int Opacity => (int)Format.Translucent;
 #pragma warning restore CS0672, CS0618, CA1422
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _stroke.Dispose();
+            _fill.Dispose();
+            _rect.Dispose();
+        }
+        base.Dispose(disposing);
+    }
 }

@@ -522,6 +522,30 @@ public sealed class HomePageView
         RefreshCaptcha();
     }
 
+    private Bitmap? _captchaBitmap;
+
+    private void ClearCaptchaBitmap()
+    {
+        _captchaImage.SetImageDrawable(null);
+        if (_captchaBitmap is not null)
+        {
+            try { _captchaBitmap.Recycle(); } catch { }
+            _captchaBitmap.Dispose();
+            _captchaBitmap = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_hideNoticeRunnable is not null)
+        {
+            _noticeCard.RemoveCallbacks(_hideNoticeRunnable);
+            _hideNoticeRunnable.Dispose();
+            _hideNoticeRunnable = null;
+        }
+        ClearCaptchaBitmap();
+    }
+
     public void RefreshCaptcha()
     {
         bool show = _rt.State == ConnState.CaptchaRequired && _rt.Coordinator.HasPendingCaptcha;
@@ -529,7 +553,7 @@ public sealed class HomePageView
         if (!show)
         {
             _renderedCaptcha = null;
-            _captchaImage.SetImageDrawable(null);
+            ClearCaptchaBitmap();
             _captchaInput.Text = "";
             return;
         }
@@ -538,8 +562,9 @@ public sealed class HomePageView
         if (cap is not null && !ReferenceEquals(cap, _renderedCaptcha))
         {
             _renderedCaptcha = cap;
-            var bmp = BitmapFactory.DecodeByteArray(cap.Bytes, 0, cap.Bytes.Length);
-            _captchaImage.SetImageBitmap(bmp);
+            ClearCaptchaBitmap();
+            _captchaBitmap = BitmapFactory.DecodeByteArray(cap.Bytes, 0, cap.Bytes.Length);
+            _captchaImage.SetImageBitmap(_captchaBitmap);
             _captchaHint.Text = string.IsNullOrWhiteSpace(cap.Hint) ? "按图输入后提交" : cap.Hint;
             _captchaInput.Text = "";
         }
@@ -806,11 +831,17 @@ public sealed class HomePageView
         try
         {
             await _rt.Coordinator.RefreshCaptchaAsync();
-            RefreshCaptcha();
+            if (!_activity.IsFinishing && !_activity.IsDestroyed)
+                RefreshCaptcha();
+        }
+        catch (Exception ex)
+        {
+            _rt.AddLog("刷新验证码失败：" + ex.Message);
         }
         finally
         {
-            _captchaRefreshBtn.Enabled = true;
+            if (!_activity.IsFinishing && !_activity.IsDestroyed)
+                _captchaRefreshBtn.Enabled = true;
         }
     }
 
@@ -829,15 +860,27 @@ public sealed class HomePageView
             if (_rt.State == ConnState.Online)
                 await _rt.Devices.RefreshAsync(_rt.ActiveProfile.Port);
         }
+        catch (Exception ex)
+        {
+            _rt.AddLog("提交验证码失败：" + ex.Message);
+        }
         finally
         {
-            _captchaSubmitBtn.Enabled = true;
+            if (!_activity.IsFinishing && !_activity.IsDestroyed)
+                _captchaSubmitBtn.Enabled = true;
         }
     }
 
     private async System.Threading.Tasks.Task RefreshDevicesAsync()
     {
-        await _rt.Devices.RefreshAsync(_rt.ActiveProfile.Port);
+        try
+        {
+            await _rt.Devices.RefreshAsync(_rt.ActiveProfile.Port);
+        }
+        catch (Exception ex)
+        {
+            _rt.AddLog("刷新设备列表失败：" + ex.Message);
+        }
     }
 
     private void OnQuickOperatorSelected(int index)
@@ -864,18 +907,26 @@ public sealed class HomePageView
         }
         popup.MenuItemClick += async (_, e) =>
         {
-            switch (e.Item?.ItemId)
+            try
             {
-                case 1:
-                    await _rt.Coordinator.RefreshAsync();
-                    break;
-                case 2:
-                    ShowSwitchOperatorDialog();
-                    break;
-                case 3:
-                    bool ok = await _rt.DisconnectSelfAsync();
-                    ShowNotice(ok ? "本机连接已断开" : "断开本机连接失败");
-                    break;
+                switch (e.Item?.ItemId)
+                {
+                    case 1:
+                        await _rt.Coordinator.RefreshAsync();
+                        break;
+                    case 2:
+                        ShowSwitchOperatorDialog();
+                        break;
+                    case 3:
+                        bool ok = await _rt.DisconnectSelfAsync();
+                        if (!_activity.IsFinishing && !_activity.IsDestroyed)
+                            ShowNotice(ok ? "本机连接已断开" : "断开本机连接失败");
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                _rt.AddLog("菜单操作失败：" + ex.Message);
             }
         };
         popup.Show();

@@ -310,15 +310,15 @@ class MainWindow(Adw.ApplicationWindow):
         self._dot = Gtk.Image(icon_name="media-record-symbolic")
         self._dot.set_valign(Gtk.Align.CENTER)
 
-        self._row_state = Adw.ActionRow(title="正在连接后台…", subtitle="—")
+        self._row_state = Adw.ActionRow(title="正在连接后台…", subtitle="—", use_markup=False)
         self._row_state.add_prefix(self._dot)
         group.add(self._row_state)
 
-        self._row_network = Adw.ActionRow(title="接入方式", subtitle="—")
+        self._row_network = Adw.ActionRow(title="接入方式", subtitle="—", use_markup=False)
         group.add(self._row_network)
-        self._row_rule = Adw.ActionRow(title="生效规则", subtitle="—")
+        self._row_rule = Adw.ActionRow(title="生效规则", subtitle="—", use_markup=False)
         group.add(self._row_rule)
-        self._row_credential = Adw.ActionRow(title="凭据", subtitle="—")
+        self._row_credential = Adw.ActionRow(title="凭据", subtitle="—", use_markup=False)
         group.add(self._row_credential)
         page.add(group)
 
@@ -630,9 +630,14 @@ class MainWindow(Adw.ApplicationWindow):
         图标名先清空再写回去，AdwViewSwitcherButton 才会重新查一次主题；
         行尾那个小铅笔也要等行真画出来才有，所以顺手再扫一遍控件树。
         """
-        for name, icon in self._page_icons.items():
+        for name, icon in list(self._page_icons.items()):
             widget = self._page_widgets.get(name)
-            if not icon or widget is None or not hasattr(self._stack, "get_page"):
+            if widget is None or not hasattr(self._stack, "get_page"):
+                continue
+            if not icon:
+                icon = self._pick_icon(PAGE_ICONS.get(name, ()))
+                self._page_icons[name] = icon
+            if not icon:
                 continue
             page = self._stack.get_page(widget)
             if page is None:
@@ -980,7 +985,7 @@ class MainWindow(Adw.ApplicationWindow):
                 parts.insert(0, rule["ssid"])
             if not rule.get("enabled", True):
                 parts.append("已停用")
-            row = Adw.ActionRow(title=match, subtitle=" · ".join(parts))
+            row = Adw.ActionRow(title=match, subtitle=" · ".join(parts), use_markup=False)
             row.set_activatable(True)
             row.connect("activated", lambda _row, i=index: self._select_rule(i))
             self._rule_group.add(row)
@@ -1092,7 +1097,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._device_rows.clear()
 
             if not devices:
-                row = Adw.ActionRow(title="没有取到设备", subtitle=reply.get("message") or "稍后再试一次")
+                row = Adw.ActionRow(title="没有取到设备", subtitle=reply.get("message") or "稍后再试一次", use_markup=False)
                 self._device_group.add(row)
                 self._device_rows.append(row)
                 return
@@ -1113,7 +1118,7 @@ class MainWindow(Adw.ApplicationWindow):
             parts.append(f"登录 {device['loginTime']}")
         if device.get("status"):
             parts.append(device["status"])
-        row = Adw.ActionRow(title=device.get("name") or "未知设备", subtitle=" · ".join(parts))
+        row = Adw.ActionRow(title=device.get("name") or "未知设备", subtitle=" · ".join(parts), use_markup=False)
 
         if device.get("isCurrent"):
             tag = Gtk.Label(label="本机", valign=Gtk.Align.CENTER)

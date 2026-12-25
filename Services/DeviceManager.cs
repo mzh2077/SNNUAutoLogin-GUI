@@ -226,11 +226,16 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
         catch (OperationCanceledException)
         {
             SetDeviceStatus(device, "在线");
+            int nextVersion = version;
             lock (_snapshotGate)
             {
-                if (version == _networkVersion) InvalidateSnapshot();
+                if (version == _networkVersion)
+                {
+                    InvalidateSnapshot();
+                    nextVersion = _networkVersion;
+                }
             }
-            SetState(DeviceListState.Failed, "操作超时，请刷新列表", version);
+            SetState(DeviceListState.Failed, "操作超时，请刷新列表", nextVersion);
             return false;
         }
         catch (Exception ex)
@@ -289,11 +294,16 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
+            int nextVersion = version;
             lock (_snapshotGate)
             {
-                if (version == _networkVersion) InvalidateSnapshot();
+                if (version == _networkVersion)
+                {
+                    InvalidateSnapshot();
+                    nextVersion = _networkVersion;
+                }
             }
-            SetState(DeviceListState.Failed, "操作超时，请刷新列表", version);
+            SetState(DeviceListState.Failed, "操作超时，请刷新列表", nextVersion);
             return false;
         }
         catch (Exception ex)

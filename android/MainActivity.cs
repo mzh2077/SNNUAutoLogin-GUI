@@ -152,6 +152,9 @@ public sealed class MainActivity : Activity
         _clockTick = null;
         _clockHandler?.Dispose();
         _clockHandler = null;
+        _homePage?.Dispose();
+        _headerDotDrawable?.Dispose();
+        _headerDotDrawable = null;
         UnsubscribeRuntime();
         base.OnDestroy();
     }
@@ -276,6 +279,8 @@ public sealed class MainActivity : Activity
         else if (index == 3) _aboutPage.RefreshUpdateState();
     }
 
+    private GradientDrawable? _headerDotDrawable;
+
     private void UpdateHeaderBadge()
     {
         if (_rt is null) return;
@@ -288,10 +293,13 @@ public sealed class MainActivity : Activity
             ConnState.Checking or ConnState.Connecting => _t.Accent,
             _ => _t.Neutral
         };
-        var dotBg = new GradientDrawable();
-        dotBg.SetShape(ShapeType.Oval);
-        dotBg.SetColor(color);
-        _headerDot.Background = dotBg;
+        if (_headerDotDrawable is null)
+        {
+            _headerDotDrawable = new GradientDrawable();
+            _headerDotDrawable.SetShape(ShapeType.Oval);
+            _headerDot.Background = _headerDotDrawable;
+        }
+        _headerDotDrawable.SetColor(color);
     }
 
     private void ConfigureSystemBars()
@@ -355,7 +363,8 @@ public sealed class MainActivity : Activity
 
     private void ShowToast(string message)
     {
-        Toast.MakeText(this, message, ToastLength.Short)?.Show();
+        if (IsFinishing || IsDestroyed) return;
+        Toast.MakeText(ApplicationContext ?? this, message, ToastLength.Short)?.Show();
         if (_currentPage == 0 && _uiReady) _homePage.ShowNotice(message);
     }
 

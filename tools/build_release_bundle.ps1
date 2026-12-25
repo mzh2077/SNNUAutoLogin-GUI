@@ -57,10 +57,9 @@ $trimGroups = @{
         'Microsoft.Windows.AppNotifications.Builder.Projection.dll'
         'Microsoft.Windows.AppNotifications.Projection.dll'
     )
-    # System.Drawing：WinUI 3 自己有渲染管线，不走 GDI+
+    # System.Drawing：WinUI 3 自己有渲染管线，不走 GDI+（保留 System.Drawing.Primitives 以防部分组件反射引用）
     'drawing' = @(
         'System.Drawing.dll'
-        'System.Drawing.Primitives.dll'
     )
     # XML 序列化：配置与凭据都走 System.Text.Json
     'xml' = @(
@@ -89,17 +88,13 @@ $trimGroups = @{
         'System.Runtime.Serialization.Formatters.dll'
         'System.ServiceProcess.dll'
     )
-    # 诊断 / 反射元数据 / 动态代码生成
+    # 诊断 / 反射元数据（保留 DiagnosticSource / StackTrace / Reflection.Emit：SocketsHttpHandler 等运行时组件依赖它们）
     'diag-reflect' = @(
         'System.Reflection.Metadata.dll'
-        'System.Reflection.Emit.dll'
-        'System.Reflection.Emit.ILGeneration.dll'
         'System.Reflection.Primitives.dll'
         'System.Reflection.TypeExtensions.dll'
         'System.Diagnostics.Debug.dll'
-        'System.Diagnostics.DiagnosticSource.dll'
         'System.Diagnostics.FileVersionInfo.dll'
-        'System.Diagnostics.StackTrace.dll'
         'System.Diagnostics.TextWriterTraceListener.dll'
         'System.Diagnostics.TraceSource.dll'
     )
@@ -189,20 +184,29 @@ if (!$SkipInstaller) {
 }
 
 # ---------------------------------------------------------------------------
-# 7. 校验和
+# 7. 校验和（仅统计本次生成的产物，避免混入旧版本残留文件）
 # ---------------------------------------------------------------------------
-$sums = Get-ChildItem -LiteralPath $destination -File |
-    Where-Object { ($_.Name -like "$assembly*" -or $_.Name -like 'SNNUAutoLogin-Setup*') -and $_.Extension -in '.exe', '.zip' } |
-    ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" }
+$builtArtifacts = @(
+    (Join-Path $destination "$assembly-$version-win-x64-portable.zip")
+    (Join-Path $destination "SNNUAutoLogin-Setup-$version.exe")
+) | Where-Object { Test-Path -LiteralPath $_ }
+
+$sums = $builtArtifacts |
+    ForEach-Object {
+        $item = Get-Item -LiteralPath $_
+        "$((Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($item.Name)"
+    }
 if ($sums) {
     [IO.File]::WriteAllText((Join-Path $destination 'SHA256SUMS.txt'), ($sums -join "`n") + "`n")
 }
 
 Write-Host ""
 Write-Host "== 完成 ==" -ForegroundColor Cyan
-Get-ChildItem -LiteralPath $destination -File |
-    Where-Object { $_.Name -like "$assembly*" -or $_.Name -like 'SNNUAutoLogin-Setup*' } |
-    ForEach-Object { "  {0,10:N1} MB  {1}" -f ($_.Length / 1MB), $_.Name }
+$builtArtifacts |
+    ForEach-Object {
+        $item = Get-Item -LiteralPath $_
+        "  {0,10:N1} MB  {1}" -f ($item.Length / 1MB), $item.Name
+    }
 
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 
