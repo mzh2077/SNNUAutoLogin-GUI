@@ -91,6 +91,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private readonly Action _requestReauthenticate;
     private readonly Action<string> _log;
     private readonly Func<bool> _canEvaluate;
+    private readonly Func<int, CancellationToken, Task<bool?>>? _disconnect;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _stateGate = new();
@@ -144,7 +145,8 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         INetworkProbe probe,
         Func<int> effectivePort,
         Action requestReauthenticate,
-        Action<string> log, Func<bool>? canEvaluate = null)
+        Action<string> log, Func<bool>? canEvaluate = null,
+        Func<int, CancellationToken, Task<bool?>>? disconnect = null)
     {
         _store = store;
         _portal = portal;
@@ -153,6 +155,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         _requestReauthenticate = requestReauthenticate;
         _log = log;
         _canEvaluate = canEvaluate ?? (() => true);
+        _disconnect = disconnect;
     }
 
     /// <summary>当前状态快照。</summary>
@@ -518,10 +521,12 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
 
         SetState(DeviceGuardState.Disposing, $"正在断开本机连接（端口 {port}）");
 
-        bool disconnected = false;
+        bool? disconnectResult = false;
         try
         {
-            disconnected = await _portal.DisconnectAsync(port, ct).ConfigureAwait(false);
+            disconnectResult = _disconnect is not null
+                ? await _disconnect(port, ct).ConfigureAwait(false)
+                : await _portal.DisconnectAsync(port, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
         catch (Exception ex)
@@ -530,6 +535,13 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         }
 
         if (ct.IsCancellationRequested) return false;
+        if (disconnectResult is null)
+        {
+            SetState(RestingState(), "认证状态已变化，本轮处置已跳过");
+            return false;
+        }
+
+        bool disconnected = disconnectResult.Value;
         if (disconnected)
         {
             Write("已断开本机连接，正在重新认证");

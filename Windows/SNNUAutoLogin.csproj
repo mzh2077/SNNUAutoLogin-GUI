@@ -33,7 +33,7 @@
 
     <!--
       这个程序常驻托盘，堆只有几 MB：
-      - 关闭并发 GC：少一条后台 GC 线程和一小块记账内存，暂停时间对这么小的堆可以忽略；
+      - 保持并发工作站 GC（默认开启）：短暂停顿对 UI 更友好；
       - 明确工作站 GC：别让 SDK 在某些配置下按服务端 GC 展开更多的堆。
     -->
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>

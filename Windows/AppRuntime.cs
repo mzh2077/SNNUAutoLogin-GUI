@@ -162,8 +162,10 @@ public sealed class AppRuntime : IAsyncDisposable
             _portal,
             Probe,
             () => Profiles.Resolve().Port,
-            () => Coordinator.RequestReauthenticate(),
-            AddLog);
+            RequestGuardReauthentication,
+            AddLog,
+            CanGuardReauthenticate,
+            Coordinator.TryDisconnectForGuardAsync);
 
         HasLegacyHosts = HostsCleanup.HasLegacyBlock();
         LegacyHostsEntries = HasLegacyHosts ? HostsCleanup.CountLegacyEntries() : 0;
@@ -349,16 +351,7 @@ public sealed class AppRuntime : IAsyncDisposable
         StartSessionWatch();
 
         // 网络一通（重连 Wi-Fi、换网、休眠唤醒）就立刻补一次认证，不等下一个轮询周期
-        _netWatch = new NetworkWatch(Dispatcher, () =>
-        {
-            AddLog("检测到网络状态变化，立即重新认证");
-            Access.Invalidate();          // 网卡换了，接入方式要重新判定
-            Ports.Invalidate();          // 线路可能变了，门户分配的端口也要重新问
-            Devices.Invalidate();
-            Guard.NotifyNetworkChanged(); // 换网了，守卫顺手评估一次
-            Coordinator.InvalidateNetwork();
-            _wifiAuto?.TriggerCheck(triggerScan: true);
-        });
+        _netWatch = new NetworkWatch(Dispatcher, () => OnNetworkChanged("检测到网络状态变化，立即重新认证", triggerWifiScan: true));
         _netWatch.Start();
 
         if (!IsUiTest)
@@ -367,8 +360,7 @@ public sealed class AppRuntime : IAsyncDisposable
                 Dispatcher,
                 Store,
                 Access,
-                Ports,
-                Coordinator,
+                () => OnNetworkChanged(null, triggerWifiScan: false),
                 () => Exiting || _disposed || Coordinator.PeriodicPaused,
                 AddLog);
             _wifiAuto.Start();
@@ -533,11 +525,30 @@ public sealed class AppRuntime : IAsyncDisposable
         _stayAwake.Reassert();
         ApplyLockPolicy();
         AddLog("系统从睡眠恢复，重新检测认证状态");
+        OnNetworkChanged(null, triggerWifiScan: true);
+    }
+
+    private void OnNetworkChanged(string? logMessage, bool triggerWifiScan)
+    {
+        if (!string.IsNullOrEmpty(logMessage)) AddLog(logMessage);
         Access.Invalidate();
         Ports.Invalidate();
         Devices.Invalidate();
+        Coordinator.InvalidateNetwork();
         Guard.NotifyNetworkChanged();
-        Coordinator.RequestImmediateCheck();
+        if (triggerWifiScan) _wifiAuto?.TriggerCheck(triggerScan: true);
+    }
+
+    private bool CanGuardReauthenticate()
+    {
+        var profile = Profiles.Resolve();
+        return !Coordinator.HasPendingCaptcha && profile.Account.Length != 0 && profile.Password.Length != 0;
+    }
+
+    private void RequestGuardReauthentication()
+    {
+        Devices.Invalidate();
+        Coordinator.RequestReauthenticate();
     }
 
     /// <summary>开发自检：模拟一次锁屏 / 解锁，走真实事件的同一处理路径。</summary>

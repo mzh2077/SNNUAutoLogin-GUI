@@ -220,6 +220,40 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         Volatile.Read(ref _wake)?.TrySetResult(null);
     }
 
+    /// <summary>
+    /// 供同时在线设备监测在协调器锁内串行断开本机连接，避免与正在进行的手动登录、切出口或验证码输入撞车。
+    /// 返回 true 表示已断开，false 表示断开请求失败，null 表示当前处于等待验证码或网络已切换等不宜断开的状态而安全跳过。
+    /// 锁顺序严格单向（守卫 _gate → 协调器 _gate），不会与 RequestReauthenticate 形成死锁。
+    /// </summary>
+    public async Task<bool?> TryDisconnectForGuardAsync(int port, CancellationToken ct = default)
+    {
+        using var operation = _operations.TryEnter();
+        if (operation is null) return null;
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, operation.Token);
+        var token = linked.Token;
+        if (!await WaitForGateAsync(token).ConfigureAwait(false)) return null;
+
+        try
+        {
+            if (_disposed || HasPendingCaptcha) return null;
+            int networkVersion = Volatile.Read(ref _networkVersion);
+            var profile = CurrentProfile();
+            if (string.IsNullOrWhiteSpace(profile.Account) || string.IsNullOrEmpty(profile.Password))
+                return null;
+
+            bool disconnected = await _client.DisconnectAsync(port, token).ConfigureAwait(false);
+            if (networkVersion != Volatile.Read(ref _networkVersion))
+                return null;
+
+            return disconnected;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     private async Task RunAsync(CancellationToken ct)
     {
         bool first = true;

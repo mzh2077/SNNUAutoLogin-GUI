@@ -17,8 +17,7 @@ internal sealed class WifiAutoConnector : IDisposable
 
     private readonly ICredentialSource _store;
     private readonly NetworkAccessService _access;
-    private readonly IPortalPortDiscovery _ports;
-    private readonly LoginCoordinator _coordinator;
+    private readonly Action _onNetworkSwitched;
     private readonly Func<bool> _isPaused;
     private readonly Action<string> _log;
     private readonly DispatcherQueueTimer _timer;
@@ -30,15 +29,13 @@ internal sealed class WifiAutoConnector : IDisposable
         DispatcherQueue dispatcher,
         ICredentialSource store,
         NetworkAccessService access,
-        IPortalPortDiscovery ports,
-        LoginCoordinator coordinator,
+        Action onNetworkSwitched,
         Func<bool> isPaused,
         Action<string> log)
     {
         _store = store;
         _access = access;
-        _ports = ports;
-        _coordinator = coordinator;
+        _onNetworkSwitched = onNetworkSwitched;
         _isPaused = isPaused;
         _log = log;
 
@@ -96,9 +93,7 @@ internal sealed class WifiAutoConnector : IDisposable
             if (_access.TryConnectWifi(target.Network))
             {
                 _log($"检测到可用 Wi-Fi「{target.Rule.Ssid}」，正在按规则顺序自动连接…");
-                _access.Invalidate();
-                _ports.Invalidate();
-                _coordinator.RequestImmediateCheck();
+                _onNetworkSwitched();
             }
         }
         catch

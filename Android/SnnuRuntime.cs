@@ -76,8 +76,10 @@ public sealed class SnnuRuntime
             Portal,
             Probe,
             () => Profiles.Resolve().Port,
-            () => Coordinator.RequestReauthenticate(),
-            text => AddEvent(_context.GetString(Resource.String.event_guard_prefix) + (text ?? "")));
+            RequestGuardReauthentication,
+            text => AddEvent(_context.GetString(Resource.String.event_guard_prefix) + (text ?? "")),
+            CanGuardReauthenticate,
+            Coordinator.TryDisconnectForGuardAsync);
 
         Coordinator.StateChanged += (_, _) => StateChanged?.Invoke();
         Coordinator.CaptchaChanged += () => CaptchaChanged?.Invoke();
@@ -88,6 +90,18 @@ public sealed class SnnuRuntime
 
         if (!demoMode)
             AddEvent(_context.GetString(Resource.String.event_app_start));
+    }
+
+    private bool CanGuardReauthenticate()
+    {
+        var profile = Profiles.Resolve();
+        return !Coordinator.HasPendingCaptcha && profile.Account.Length != 0 && profile.Password.Length != 0;
+    }
+
+    private void RequestGuardReauthentication()
+    {
+        Devices.Invalidate();
+        Coordinator.RequestReauthenticate();
     }
 
     public AndroidCredentials Store { get; }

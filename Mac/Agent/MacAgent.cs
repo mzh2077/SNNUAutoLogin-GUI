@@ -39,7 +39,7 @@ internal sealed class MacAgent : IAsyncDisposable
         _login = new(_credentials, EventDispatcher.Inline, _profiles, _ports, autoStart, _portal);
         _devices = new(EventDispatcher.Inline, _portal, ownsClient: false);
         _guard = new(_credentials, _portal, _probe, () => _profiles.Resolve().Port,
-            RequestGuardReauthentication, _ => { }, CanGuardReauthenticate);
+            RequestGuardReauthentication, _ => { }, CanGuardReauthenticate, _login.TryDisconnectForGuardAsync);
     }
 
     public async Task RunAsync(CancellationToken ct)
