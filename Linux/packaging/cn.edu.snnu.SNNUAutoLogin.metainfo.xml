@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>cn.edu.snnu.SNNUAutoLogin</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>LicenseRef-proprietary=PolyForm-Noncommercial-1.0.0</project_license>
+  <project_license>LicenseRef-proprietary=PolyForm-Noncommercial-1.0.0 AND LicenseRef-NO-CLAUDE</project_license>
 
   <name>SNNU 校园网助手</name>
   <name xml:lang="en">SNNU Campus Network</name>

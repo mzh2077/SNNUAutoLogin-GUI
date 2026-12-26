@@ -91,7 +91,7 @@ Name: snnuautologin
 Version: $rpm_version
 Release: 1
 Summary: SNNU campus network login CLI and user service
-License: PolyForm-Noncommercial-1.0.0
+License: PolyForm-Noncommercial-1.0.0 AND LicenseRef-NO-CLAUDE
 URL: https://github.com/mzh2077/SNNUAutoLogin-GUI
 Source0: payload.tar.gz
 BuildArch: x86_64

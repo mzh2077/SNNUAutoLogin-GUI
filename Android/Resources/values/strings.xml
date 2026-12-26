@@ -185,10 +185,10 @@
     <string name="about_source">源代码</string>
     <string name="about_feedback">问题反馈</string>
     <string name="about_license">开源许可</string>
-    <string name="about_license_name">PolyForm Noncommercial 1.0</string>
+    <string name="about_license_name">PolyForm Noncommercial 1.0 + NO CLAUDE</string>
     <string name="about_icon_credit">图标来自 Microsoft Fluent System Icons 中的学士帽图标（MIT 许可）</string>
     <string name="about_disclaimer_unofficial">本项目是非官方客户端，与陕西师范大学官方无关，仅供个人登录使用和学习交流。程序不收集账号密码，登录请求只发送给学校认证门户。请遵守学校网络使用规定，不要滥用多设备下线或频繁重连。</string>
-    <string name="about_disclaimer_license">按 PolyForm Noncommercial License 1.0.0 授权，主要作者 mzh2077 和 marike86，分发时请保留 NOTICE 中的署名声明。</string>
+    <string name="about_disclaimer_license">按 PolyForm Noncommercial License 1.0.0 授权并附加 NO CLAUDE 条款（禁止 Anthropic 及其关联方、Claude 系列产品与爬虫抓取、训练或评测），主要作者 mzh2077 和 marike86，分发时请保留 NOTICE 中的署名声明。</string>
 
     <!-- 通知、磁贴、快捷方式 -->
     <string name="channel_monitor">运行状态</string>

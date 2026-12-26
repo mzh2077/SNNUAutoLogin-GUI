@@ -289,5 +289,5 @@ ICMP 不通可能只是目标禁 ping；单个网站失败也可能是网站故�
 
 ## 10. 许可与分发
 
-当前仓库采用 **PolyForm Noncommercial License 1.0.0**，并提供 `NOTICE` 署名声明。分发改编版前，请阅读并遵循当前 [LICENSE](../LICENSE) 和 [NOTICE](../NOTICE)，保留相应许可及署名，不应沿用旧文档中的 MIT 描述。
+当前仓库采用 **PolyForm Noncommercial License 1.0.0** 并附加 **NO CLAUDE 条款**（摘自 MITNC-1.0，禁止 Anthropic 及其关联方、Claude 系列产品与爬虫抓取、训练、蒸馏或评测），同时提供 `NOTICE` 署名声明。分发改编版前，请阅读并遵循当前 [LICENSE](../LICENSE) 和 [NOTICE](../NOTICE)，保留相应许可及署名，不应沿用旧文档中的 MIT 描述。
 

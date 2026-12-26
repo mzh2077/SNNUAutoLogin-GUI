@@ -102,7 +102,7 @@
   - 在线设备、最近事件默认折叠，点击标题或展开/收起按钮（48dp 触摸目标、带 `contentDescription`）切换；在线设备展开后才读取，事件展开时渲染；设备项可下线、复制/清空日志通过 Snackbar 提示。
 - 设置页 `page_settings.xml`：分为「账号与出口」「通用」「高级」三组，底部为「关于」入口。通用组含掉线自动重连、开机自动启动、锁屏时保持在线、连接提醒开关、通知权限被拒时的说明行与「打开设置」、后台运行引导行及说明；高级组以 `include layout="@layout/page_advanced"` 嵌入。
 - 高级组（`page_advanced.xml`）：在线检查间隔滑块（4–120 秒，带当前秒数）、定时重新认证开关与间隔/单位（关闭时子项隐藏而不是置灰）、同时在线设备监测开关与设备数上限/上次检测/立即检测/网络连通性检测设置（关闭时子项隐藏）、连接规则列表与添加、上移/下移（文本按钮 + 无障碍说明）、编辑、删除、复制规则、粘贴同步；当前接入与匹配说明、SSID 权限不足提示行。
-- 关于页 `page_about.xml`：应用图标、应用名、版本（来自 `PackageManager`，资源格式）、认证门户地址、源代码与问题反馈入口（GitHub/Gitee 外链）、PolyForm Noncommercial 1.0 许可说明、图标致谢（Microsoft Fluent System Icons 学士帽图标，MIT）与非官方声明；链接打开失败用 Snackbar 提示。
+- 关于页 `page_about.xml`：应用图标、应用名、版本（来自 `PackageManager`，资源格式）、认证门户地址、源代码与问题反馈入口（GitHub/Gitee 外链）、PolyForm Noncommercial 1.0 + NO CLAUDE 许可说明、图标致谢（Microsoft Fluent System Icons 学士帽图标，MIT）与非官方声明；链接打开失败用 Snackbar 提示。
 
 ### 2.3 文案、命名与差异
 

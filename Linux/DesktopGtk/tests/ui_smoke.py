@@ -1298,7 +1298,7 @@ def test_about_uses_polyform_and_credits_fluent_icons() -> None:
     assert fields["application_icon"] == S.APP_ID
     assert fields["license"] == S.About.license_name
     assert fields["license_type"] == 2  # Gtk.License.CUSTOM
-    assert "PolyForm Noncommercial 1.0" in fields["comments"]
+    assert "PolyForm Noncommercial 1.0 + NO CLAUDE" in fields["comments"]
     assert "Fluent" in fields["comments"]
 
     about_dialog = win.show_about()

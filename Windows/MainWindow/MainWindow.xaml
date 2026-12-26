@@ -1984,7 +1984,7 @@
                                                 Grid.Column="1"
                                                 VerticalAlignment="Center"
                                                 Style="{StaticResource HintStyle}"
-                                                Text="PolyForm Noncommercial 1.0" />
+                                                Text="PolyForm Noncommercial 1.0 + NO CLAUDE" />
                                         </Grid>
                                     </Border>
                                 </StackPanel>

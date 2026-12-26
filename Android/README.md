@@ -11,7 +11,7 @@ Android 端使用原生控件和 Material 3（Material Components for Android）
 - 前台服务常驻低重要性通知显示当前状态，通知含「重新连接」与「退出后台」操作；「连接提醒」渠道在掉线或认证失败时通知，可在设置页关闭。
 - 监听 Wi-Fi 连接/断开回调并做 2 秒防抖，随后触发重新检测；认证请求通过进程网络绑定优先走 Wi-Fi。
 - 快捷设置磁贴「校园网」点击触发重新登录并显示已连接/未连接；长按桌面图标有「立即连接」快捷方式。
-- 关于页显示版本、认证门户地址、源代码、问题反馈、PolyForm Noncommercial 1.0 许可与图标致谢（Microsoft Fluent System Icons，MIT）。
+- 关于页显示版本、认证门户地址、源代码、问题反馈、PolyForm Noncommercial 1.0 + NO CLAUDE 许可与图标致谢（Microsoft Fluent System Icons，MIT）。
 
 ### 界面预览（演示模式）
 

@@ -357,10 +357,10 @@ class About:
     developer_name = "SNNUAutoLogin contributors"
     comments = (
         "校园网门户自动认证、连接规则与设备数守卫的桌面客户端。\n\n"
-        "许可证：PolyForm Noncommercial 1.0\n"
+        "许可证：PolyForm Noncommercial 1.0 + NO CLAUDE（禁止 Anthropic 及其关联方、Claude 系列产品与爬虫抓取、训练或评测）\n"
         "图标来自 Microsoft Fluent System Icons（MIT License）。"
     )
-    license_name = "PolyForm Noncommercial 1.0"
+    license_name = "PolyForm Noncommercial 1.0 + NO CLAUDE"
     icons_credit = "图标来自 Microsoft Fluent System Icons（MIT License）"
     website = "https://github.com/mzh2077/SNNUAutoLogin-GUI"
     website_label = "项目地址"

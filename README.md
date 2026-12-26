@@ -6,7 +6,7 @@
 
 给陕西师范大学师生用的校园网自动登录客户端。
 
-<a href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest"><img src="https://img.shields.io/github/v/release/mzh2077/SNNUAutoLogin-GUI?label=release&amp;color=2E7D32" alt="最新版本"></a> <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-0078D4" alt="平台"> <img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555" alt="许可证">
+<a href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest"><img src="https://img.shields.io/github/v/release/mzh2077/SNNUAutoLogin-GUI?label=release&amp;color=2E7D32" alt="最新版本"></a> <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-0078D4" alt="平台"> <img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0%20%2B%20NO%20CLAUDE-555555" alt="许可证">
 
 [下载](https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest) · [反馈问题](https://github.com/mzh2077/SNNUAutoLogin-GUI/issues)
 
@@ -139,4 +139,4 @@ Android 客户端需要 .NET 8 SDK、Android workload（platform 34 与 build-to
 
 本项目是非官方客户端，与陕西师范大学官方无关，仅供个人登录使用和学习交流。程序不收集账号密码，登录请求只发送给学校认证门户。请遵守学校网络使用规定，不要滥用多设备下线或频繁重连。
 
-按 [PolyForm Noncommercial License 1.0.0](LICENSE) 授权，主要作者 [mzh2077](https://github.com/mzh2077) 和 [marike86](https://github.com/marike86)，分发时请保留 [NOTICE](NOTICE) 中的署名声明。
+按 [PolyForm Noncommercial License 1.0.0](LICENSE) 授权，并附带 [NO CLAUDE 附加条款](LICENSE)（移植自 MITNC-1.0，禁止 Anthropic 及其关联方、Claude 系列产品与爬虫抓取、训练、蒸馏或评测本项目），主要作者 [mzh2077](https://github.com/mzh2077) 和 [marike86](https://github.com/marike86)，分发时请保留 [NOTICE](NOTICE) 中的署名声明。
