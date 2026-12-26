@@ -88,7 +88,7 @@ public sealed class AndroidNetworkAccessService : INetworkAccessService, IDispos
                         onWifiAvailable: net => { lock (_gate) _wifiNetwork = net; },
                         onWifiLost: net => { lock (_gate) { if (ReferenceEquals(_wifiNetwork, net) || _wifiNetwork?.Equals(net) == true) _wifiNetwork = null; } });
                     using var wifiReq = new NetworkRequest.Builder()
-                        .AddTransportType(TransportType.Wifi)
+                        .AddTransportType(TransportType.Wifi)?
                         .Build();
                     if (wifiReq is not null)
                         cm.RegisterNetworkCallback(wifiReq, _wifiCallback);

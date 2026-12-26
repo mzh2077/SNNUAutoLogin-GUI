@@ -33,7 +33,6 @@ public sealed class AndroidAppRuntime : IDisposable
     private readonly List<LogEntry> _rawLogs = new();
     private readonly PortalClient _portal = new();
     private ScreenReceiver? _screenReceiver;
-    private bool _started;
     private bool _isScreenOff;
     private bool _disposed;
 
@@ -136,7 +135,6 @@ public sealed class AndroidAppRuntime : IDisposable
     public void Start()
     {
         if (_disposed || System.Threading.Interlocked.Exchange(ref _startedFlag, 1) != 0) return;
-        _started = true;
 
         try { Access.StartWatching(); }
         catch (Exception ex) { AddDiagnostic($"Access.StartWatching failed: {ex}"); }
