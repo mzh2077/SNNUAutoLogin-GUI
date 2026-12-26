@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using SNNUAutoLogin.AgentHost;
 using SNNUAutoLogin.Services;
 
 namespace SNNUAutoLogin.Mac;
@@ -9,7 +10,7 @@ namespace SNNUAutoLogin.Mac;
 /// 密码存系统钥匙串（用系统自带的 /usr/bin/security 读写通用密码条目）。
 /// </summary>
 [System.Runtime.Versioning.SupportedOSPlatform("macos")]
-internal sealed class MacCredentials : ICredentialSource
+internal sealed class MacCredentials : IAgentCredentials
 {
     private const string DefaultKey = "default";
     private const string KeychainService = "snnuautologin";

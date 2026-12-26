@@ -6,14 +6,12 @@ on:
     paths:
       - 'Mac/**'
       - 'Shared/**'
-      - 'Windows/Services/**'
       - 'tests/LinuxCoreTests/**'
       - '.github/workflows/macos.yml'
   pull_request:
     paths:
       - 'Mac/**'
       - 'Shared/**'
-      - 'Windows/Services/**'
       - 'tests/LinuxCoreTests/**'
       - '.github/workflows/macos.yml'
   workflow_dispatch:

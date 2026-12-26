@@ -51,10 +51,6 @@ public sealed class SnnuRuntime
         Access = new AndroidNetworkAccess(context);
         if (!demoMode)
             Access.ApplyProcessNetworkBinding();
-        Portal = new PortalClient();
-        Ports = new PortalPortDiscovery(Portal);
-        Profiles = new ConnectionProfileResolver(Store, Access, Ports, allowDefaultRulePassword: true);
-        Probe = new NetworkProbeService();
 
         var dispatcher = new EventDispatcher(
             () => Looper.MyLooper() == Looper.MainLooper,
@@ -69,17 +65,13 @@ public sealed class SnnuRuntime
                 return true;
             });
 
-        Coordinator = new LoginCoordinator(Store, dispatcher, Profiles, Ports, launchedAtStartup: false, client: Portal);
-        Devices = new DeviceManager(dispatcher, Portal, ownsClient: false);
-        Guard = new DeviceGuardService(
+        Engine = new AutoLoginEngine(
             Store,
-            Portal,
-            Probe,
-            () => Profiles.Resolve().Port,
-            RequestGuardReauthentication,
-            text => AddEvent(_context.GetString(Resource.String.event_guard_prefix) + (text ?? "")),
-            CanGuardReauthenticate,
-            Coordinator.TryDisconnectForGuardAsync);
+            Access,
+            dispatcher,
+            allowDefaultRulePassword: true,
+            launchedAtStartup: false,
+            guardLog: text => AddEvent(_context.GetString(Resource.String.event_guard_prefix) + (text ?? "")));
 
         Coordinator.StateChanged += (_, _) => StateChanged?.Invoke();
         Coordinator.CaptchaChanged += () => CaptchaChanged?.Invoke();
@@ -92,28 +84,17 @@ public sealed class SnnuRuntime
             AddEvent(_context.GetString(Resource.String.event_app_start));
     }
 
-    private bool CanGuardReauthenticate()
-    {
-        var profile = Profiles.Resolve();
-        return !Coordinator.HasPendingCaptcha && profile.Account.Length != 0 && profile.Password.Length != 0;
-    }
-
-    private void RequestGuardReauthentication()
-    {
-        Devices.Invalidate();
-        Coordinator.RequestReauthenticate();
-    }
-
     public AndroidCredentials Store { get; }
     public AndroidPreferences Prefs { get; }
     public AndroidNetworkAccess Access { get; }
-    public PortalClient Portal { get; }
-    public PortalPortDiscovery Ports { get; }
-    public ConnectionProfileResolver Profiles { get; }
-    public NetworkProbeService Probe { get; }
-    public LoginCoordinator Coordinator { get; }
-    public DeviceManager Devices { get; }
-    public DeviceGuardService Guard { get; }
+    public AutoLoginEngine Engine { get; }
+    public PortalClient Portal => Engine.Portal;
+    public PortalPortDiscovery Ports => Engine.Ports;
+    public ConnectionProfileResolver Profiles => Engine.Profiles;
+    public NetworkProbeService Probe => Engine.Probe;
+    public LoginCoordinator Coordinator => Engine.Coordinator;
+    public DeviceManager Devices => Engine.Devices;
+    public DeviceGuardService Guard => Engine.Guard;
 
     public event Action? StateChanged;
     public event Action? CaptchaChanged;
@@ -159,16 +140,14 @@ public sealed class SnnuRuntime
     {
         if (DemoMode || _started) return;
         _started = true;
-        Coordinator.Start();
-        Guard.Start();
+        Engine.Start();
     }
 
     /// <summary>通知栏点「退出后台」时暂停定时巡检，直到用户再次打开应用。</summary>
     public void StopBackground()
     {
         _backgroundStopped = true;
-        Coordinator.PeriodicPaused = true;
-        Guard.PeriodicPaused = true;
+        Engine.SetPeriodicPaused(true);
         AddEvent(_context.GetString(Resource.String.event_background_stopped));
     }
 
@@ -176,10 +155,7 @@ public sealed class SnnuRuntime
     {
         if (!_backgroundStopped) return;
         _backgroundStopped = false;
-        Coordinator.PeriodicPaused = false;
-        Guard.PeriodicPaused = false;
-        Coordinator.RequestImmediateCheck();
-        Guard.NotifyNetworkChanged();
+        Engine.SetPeriodicPaused(false);
         AddEvent(_context.GetString(Resource.String.event_background_resumed));
     }
 
@@ -247,12 +223,7 @@ public sealed class SnnuRuntime
         RunOnMain(() =>
         {
             Access.ApplyProcessNetworkBinding();
-            Access.Invalidate();
-            Ports.Invalidate();
-            Profiles.SetDiscoveredPort(0);
-            Devices.Invalidate();
-            Coordinator.InvalidateNetwork();
-            Guard.NotifyNetworkChanged();
+            Engine.NotifyNetworkChanged();
             AddEvent(_context.GetString(Resource.String.event_network_changed));
         });
     }

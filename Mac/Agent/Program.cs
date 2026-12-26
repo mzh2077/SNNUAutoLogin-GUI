@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using SNNUAutoLogin.AgentHost;
 using SNNUAutoLogin.Mac;
 
 var arguments = args;

@@ -1,4 +1,5 @@
 using System.Net.NetworkInformation;
+using SNNUAutoLogin.AgentHost;
 using SNNUAutoLogin.Services;
 
 namespace SNNUAutoLogin.Mac;
@@ -8,7 +9,7 @@ namespace SNNUAutoLogin.Mac;
 /// SSID 在 macOS 10.15 以后受定位权限限制，取不到时只当作「不可靠」，
 /// 让规则匹配退回无线任意或默认账号。
 /// </summary>
-internal sealed class MacNetworkAccess : INetworkAccessService
+internal sealed class MacNetworkAccess : IAgentNetworkAccess
 {
     private sealed record Route(string Interface = "", string Port = "", string Ssid = "",
         NetworkAccessKind Kind = NetworkAccessKind.Unknown, bool Reliable = false);

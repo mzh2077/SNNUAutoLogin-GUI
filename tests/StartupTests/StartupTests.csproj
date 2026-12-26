@@ -9,7 +9,8 @@
     <Compile Include="../../Shared/Platform.cs" Link="Platform.cs" />
     <Compile Include="../../Windows/Services/ReleaseUpdateCheck.cs" Link="ReleaseUpdateCheck.cs" />
     <Compile Include="../../Windows/Services/StartupManager.cs" Link="StartupManager.cs" />
-    <Compile Include="../../Windows/Services/LoginCoordinator.cs" Link="LoginCoordinator.cs" />
-    <Compile Include="../../Windows/Services/OperationLifetime.cs" Link="OperationLifetime.cs" />
+    <Compile Include="../../Shared/Services/PortalAccount.cs" Link="PortalAccount.cs" />
+    <Compile Include="../../Shared/Services/LoginCoordinator.cs" Link="LoginCoordinator.cs" />
+    <Compile Include="../../Shared/Services/OperationLifetime.cs" Link="OperationLifetime.cs" />
   </ItemGroup>
 </Project>

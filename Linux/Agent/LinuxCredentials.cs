@@ -1,11 +1,12 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using SNNUAutoLogin.AgentHost;
 using SNNUAutoLogin.Services;
 
 namespace SNNUAutoLogin.Linux;
 
 [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-internal sealed class LinuxCredentials : ICredentialSource
+internal sealed class LinuxCredentials : IAgentCredentials
 {
     private const string DefaultKey = "default";
     private static string SettingsPath => Path.Combine(AgentPaths.ConfigDirectory, "settings.json");

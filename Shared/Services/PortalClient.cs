@@ -82,25 +82,8 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
     /// 不带后缀（或 @campus / @edu / 空后缀）= 校园网直连，@unicom = 联通，@mobile = 移动，@telecom = 电信；
     /// 未登录或门户未返回账号时回退到默认/配置出口。
     /// </summary>
-    public static Operator ResolveOperatorFromPortalAccount(string? account, Operator fallback)
-    {
-        if (string.IsNullOrWhiteSpace(account))
-            return fallback;
-
-        string trimmed = account.Trim();
-        int at = trimmed.IndexOf('@');
-        if (at < 0)
-            return Operator.Campus;
-
-        return trimmed[(at + 1)..].Trim().ToLowerInvariant() switch
-        {
-            "" or "campus" or "edu" => Operator.Campus,
-            "unicom" => Operator.Unicom,
-            "mobile" => Operator.Mobile,
-            "telecom" => Operator.Telecom,
-            _ => fallback
-        };
-    }
+    public static Operator ResolveOperatorFromPortalAccount(string? account, Operator fallback) =>
+        PortalAccount.ResolveFromPortalOnlineAccount(account, fallback);
 
     /// <summary>指定端口下的门户根地址。</summary>
     private static string RootFor(int port) => $"http://{PortalHost}:{port}/snnuportal/";
@@ -489,27 +472,9 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         if (string.IsNullOrWhiteSpace(account)) return LoginResult.Fail("账号不能为空");
         if (string.IsNullOrEmpty(password)) return LoginResult.Fail("密码不能为空");
 
-        account = account.Trim();
-
         // 账号自带 @mobile / @unicom / @telecom 后缀时，用后缀覆盖出口设置
-        var yys = op switch
-        {
-            Operator.Mobile => "mobile",
-            Operator.Unicom => "unicom",
-            Operator.Telecom => "telecom",
-            _ => ""
-        };
-
-        var at = account.IndexOf('@');
-        if (at > 0)
-        {
-            var suffix = account[(at + 1)..].Trim().ToLowerInvariant();
-            if (suffix is "mobile" or "unicom" or "telecom" or "campus" or "edu")
-            {
-                account = account[..at];
-                yys = suffix is "campus" or "edu" ? "" : suffix;
-            }
-        }
+        (account, var resolvedOperator) = PortalAccount.ParseConfigured(account, op);
+        var yys = PortalAccount.ToFormValue(resolvedOperator);
 
         // 先探测：已在线则直接返回（强制重登时跳过，走完整登录流程）
         if (!force && string.IsNullOrWhiteSpace(captcha))

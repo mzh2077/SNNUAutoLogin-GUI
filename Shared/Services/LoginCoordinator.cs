@@ -79,12 +79,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         get
         {
             var profile = CurrentProfile();
-            int at = profile.Account.IndexOf('@');
-            return at < 0 ? profile.Operator : profile.Account[(at + 1)..].Trim().ToLowerInvariant() switch
-            {
-                "mobile" => Operator.Mobile, "unicom" => Operator.Unicom, "telecom" => Operator.Telecom,
-                "campus" or "edu" => Operator.Campus, _ => profile.Operator
-            };
+            return PortalAccount.ParseConfigured(profile.Account, profile.Operator).Operator;
         }
     }
 
@@ -613,12 +608,11 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             var source = _resolver?.Resolve() ?? DefaultProfile();
             if (switchOutlet is { } selected)
             {
-                string accountWithoutSuffix = profile.Account;
-                int separator = accountWithoutSuffix.IndexOf('@');
-                if (separator > 0 && accountWithoutSuffix[(separator + 1)..].Trim().ToLowerInvariant()
-                    is "mobile" or "unicom" or "telecom" or "campus" or "edu")
-                    accountWithoutSuffix = accountWithoutSuffix[..separator];
-                profile = profile with { Account = accountWithoutSuffix, Operator = selected };
+                profile = profile with
+                {
+                    Account = PortalAccount.StripKnownSuffix(profile.Account),
+                    Operator = selected
+                };
             }
             int port = profile.Port;
 

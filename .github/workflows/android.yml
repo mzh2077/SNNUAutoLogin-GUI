@@ -5,14 +5,12 @@ on:
     paths:
       - 'Android/**'
       - 'Shared/**'
-      - 'Windows/Services/**'
       - 'Windows/SNNUAutoLogin.csproj'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
       - 'Android/**'
       - 'Shared/**'
-      - 'Windows/Services/**'
       - 'Windows/SNNUAutoLogin.csproj'
       - '.github/workflows/android.yml'
   workflow_dispatch:

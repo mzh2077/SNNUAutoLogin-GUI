@@ -45,8 +45,9 @@ public sealed class AppRuntime : IAsyncDisposable
     public CredentialStore Store { get; } = new();
     internal bool IsUiTest { get; }
     public ThemeColors Theme { get; }
-    public LoginCoordinator Coordinator { get; }
-    public DeviceManager Devices { get; }
+    public AutoLoginEngine Engine { get; }
+    public LoginCoordinator Coordinator => Engine.Coordinator;
+    public DeviceManager Devices => Engine.Devices;
     public DispatcherQueue Dispatcher { get; }
     public TrayIcon? Tray { get; private set; }
 
@@ -54,19 +55,16 @@ public sealed class AppRuntime : IAsyncDisposable
     public NetworkAccessService Access { get; }
 
     /// <summary>生效档案解析（连接规则 → 账号 / 密码 / 出口）。</summary>
-    public ConnectionProfileResolver Profiles { get; }
+    public ConnectionProfileResolver Profiles => Engine.Profiles;
 
     /// <summary>门户接入端口发现者：端口由服务端分配，程序自己问门户要。</summary>
-    public PortalPortDiscovery Ports { get; }
+    public PortalPortDiscovery Ports => Engine.Ports;
 
     /// <summary>独立外网探测。</summary>
-    public NetworkProbeService Probe { get; }
+    public NetworkProbeService Probe => Engine.Probe;
 
     /// <summary>同时在线设备监测。</summary>
-    public DeviceGuardService Guard { get; }
-
-    /// <summary>全程序共用一个门户客户端：省 HTTP 连接池，也保证同一端口的会话是同一份。</summary>
-    private readonly PortalClient _portal = new();
+    public DeviceGuardService Guard => Engine.Guard;
 
     /// <summary>旧版本「网络加速」在系统 hosts 里留下的标记块是否还在。</summary>
     public bool HasLegacyHosts { get; private set; }
@@ -140,32 +138,20 @@ public sealed class AppRuntime : IAsyncDisposable
         Theme = new ThemeColors(dispatcher);
 
         Access = new NetworkAccessService();
-        Probe = new NetworkProbeService();
-
-        // 接入端口是门户按线路分配的，程序自己问门户要 —— 不让用户从下拉框里挑
-        Ports = new PortalPortDiscovery(_portal);
-
-        Profiles = new ConnectionProfileResolver(Store, Access, Ports);
 
         var eventDispatcher = new EventDispatcher(() => dispatcher.HasThreadAccess, action => dispatcher.TryEnqueue(() => SafeInvoke("EVENT", action)));
-        Coordinator = new LoginCoordinator(Store, eventDispatcher, Profiles, Ports, launchedAtStartup, client: _portal);
+        Engine = new AutoLoginEngine(
+            Store,
+            Access,
+            eventDispatcher,
+            allowDefaultRulePassword: true,
+            launchedAtStartup: launchedAtStartup,
+            guardLog: AddLog);
+
         Coordinator.StateChanged += OnStateChanged;
         Coordinator.Log += AddLog;
         // The shared portal has one diagnostic subscription below, including login requests.
-        _portal.Diagnostics += AddDiagnostic;
-
-        // 门户客户端是共用的，所以这里不让 DeviceManager 负责释放它
-        Devices = new DeviceManager(eventDispatcher, _portal, ownsClient: false);
-
-        Guard = new DeviceGuardService(
-            Store,
-            _portal,
-            Probe,
-            () => Profiles.Resolve().Port,
-            RequestGuardReauthentication,
-            AddLog,
-            CanGuardReauthenticate,
-            Coordinator.TryDisconnectForGuardAsync);
+        Engine.Portal.Diagnostics += AddDiagnostic;
 
         HasLegacyHosts = HostsCleanup.HasLegacyBlock();
         LegacyHostsEntries = HasLegacyHosts ? HostsCleanup.CountLegacyEntries() : 0;
@@ -440,15 +426,9 @@ public sealed class AppRuntime : IAsyncDisposable
 
         // 关掉「锁屏保持」时，人不在就不发任何主动网络请求。网络变化、系统唤醒仍会触发单轮检测，
         // 不影响回来之后的重连。
-        bool wasPaused = Coordinator.PeriodicPaused;
         bool pause = away && !keep;
-        Coordinator.PeriodicPaused = pause;
-        Guard.PeriodicPaused = pause;
-
-        if (wasPaused && !pause)
+        if (Engine.SetPeriodicPaused(pause))
         {
-            Coordinator.RequestImmediateCheck();
-            Guard.NotifyNetworkChanged();
             _wifiAuto?.TriggerCheck(triggerScan: true);
         }
     }
@@ -531,24 +511,8 @@ public sealed class AppRuntime : IAsyncDisposable
     private void OnNetworkChanged(string? logMessage, bool triggerWifiScan)
     {
         if (!string.IsNullOrEmpty(logMessage)) AddLog(logMessage);
-        Access.Invalidate();
-        Ports.Invalidate();
-        Devices.Invalidate();
-        Coordinator.InvalidateNetwork();
-        Guard.NotifyNetworkChanged();
+        Engine.NotifyNetworkChanged();
         if (triggerWifiScan) _wifiAuto?.TriggerCheck(triggerScan: true);
-    }
-
-    private bool CanGuardReauthenticate()
-    {
-        var profile = Profiles.Resolve();
-        return !Coordinator.HasPendingCaptcha && profile.Account.Length != 0 && profile.Password.Length != 0;
-    }
-
-    private void RequestGuardReauthentication()
-    {
-        Devices.Invalidate();
-        Coordinator.RequestReauthenticate();
     }
 
     /// <summary>开发自检：模拟一次锁屏 / 解锁，走真实事件的同一处理路径。</summary>
@@ -800,15 +764,11 @@ public sealed class AppRuntime : IAsyncDisposable
 
         try
         {
-            await Task.WhenAll(Guard.DisposeAsync().AsTask(),
-                Coordinator.DisposeAsync().AsTask(), Devices.DisposeAsync().AsTask());
+            await Engine.DisposeAsync();
         }
         finally
         {
             _stayAwake.Dispose();
-            Ports.Dispose();
-            Probe.Dispose();
-            _portal.Dispose();
             Theme.Dispose();
         }
     }

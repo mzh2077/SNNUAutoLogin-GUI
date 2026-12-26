@@ -2,11 +2,12 @@ using System.Diagnostics;
 using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.Json;
+using SNNUAutoLogin.AgentHost;
 using SNNUAutoLogin.Services;
 
 namespace SNNUAutoLogin.Linux;
 
-internal sealed class LinuxNetworkAccess : INetworkAccessService
+internal sealed class LinuxNetworkAccess : IAgentNetworkAccess
 {
     private sealed record Route(string Interface = "", string Source = "", string Ssid = "",
         NetworkAccessKind Kind = NetworkAccessKind.Unknown, bool Reliable = false);

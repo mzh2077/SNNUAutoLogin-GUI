@@ -1,0 +1,141 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace SNNUAutoLogin.Services;
+
+/// <summary>
+/// 跨平台核心运行时引擎：统一组装并协调门户客户端、端口发现、连接规则解析、
+/// 外网探测、登录协调器、在线设备管理与同时在线设备监测。
+/// 各平台宿主（Windows / Android / Linux / macOS）只需提供平台适配器，
+/// 不再各自维护重复的服务连线与网络切换联动。
+/// </summary>
+public sealed class AutoLoginEngine : IAsyncDisposable
+{
+    private readonly INetworkAccessService _access;
+    private int _networkEpoch;
+    private bool _disposed;
+
+    public PortalClient Portal { get; }
+    public PortalPortDiscovery Ports { get; }
+    public ConnectionProfileResolver Profiles { get; }
+    public NetworkProbeService Probe { get; }
+    public LoginCoordinator Coordinator { get; }
+    public DeviceManager Devices { get; }
+    public DeviceGuardService Guard { get; }
+
+    /// <summary>全局网络版本号：每次网络变化或守卫重认证时单调递增。</summary>
+    public int NetworkEpoch => Volatile.Read(ref _networkEpoch);
+
+    public AutoLoginEngine(
+        ICredentialSource store,
+        INetworkAccessService access,
+        IEventDispatcher dispatcher,
+        bool allowDefaultRulePassword = true,
+        bool launchedAtStartup = false,
+        Action<string>? guardLog = null,
+        PortalClient? portal = null)
+    {
+        _access = access;
+        Portal = portal ?? new PortalClient();
+        Ports = new PortalPortDiscovery(Portal);
+        Profiles = new ConnectionProfileResolver(store, access, Ports, allowDefaultRulePassword);
+        Probe = new NetworkProbeService();
+        Coordinator = new LoginCoordinator(store, dispatcher, Profiles, Ports, launchedAtStartup, client: Portal);
+        Devices = new DeviceManager(dispatcher, Portal, ownsClient: false);
+        Guard = new DeviceGuardService(
+            store,
+            Portal,
+            Probe,
+            () => Profiles.Resolve().Port,
+            RequestGuardReauthentication,
+            guardLog ?? (_ => { }),
+            CanGuardReauthenticate,
+            Coordinator.TryDisconnectForGuardAsync);
+    }
+
+    public void Start()
+    {
+        if (_disposed) return;
+        Coordinator.Start();
+        Guard.Start();
+    }
+
+    /// <summary>当前是否具备守卫重新认证的前置条件（无待输入验证码，且生效档案含账号与密码）。</summary>
+    public bool CanGuardReauthenticate()
+    {
+        var profile = Profiles.Resolve();
+        return !Coordinator.HasPendingCaptcha && profile.Account.Length != 0 && profile.Password.Length != 0;
+    }
+
+    /// <summary>
+    /// 统一的网络变化入口：推进网络版本、按顺序失效缓存并唤醒巡检与守卫。
+    /// 若宿主刚主动刷新过接入信息（例如 Linux/macOS 的路由监听），传 <paramref name="invalidateAccess"/>=false 避免清空刚采样的路由。
+    /// </summary>
+    public void NotifyNetworkChanged(bool invalidateAccess = true)
+    {
+        if (_disposed) return;
+        Interlocked.Increment(ref _networkEpoch);
+        if (invalidateAccess) _access.Invalidate();
+        Ports.Invalidate();
+        Devices.Invalidate();
+        Coordinator.InvalidateNetwork();
+        Guard.NotifyNetworkChanged();
+    }
+
+    /// <summary>系统从睡眠恢复：与网络切换一致，作废睡前缓存与待处理验证码并立即重新认证。</summary>
+    public void OnSystemResumed(bool invalidateAccess = true) => NotifyNetworkChanged(invalidateAccess);
+
+    /// <summary>切换周期巡检与守卫的暂停状态；返回 true 表示刚从暂停恢复并已触发即时检测。</summary>
+    public bool SetPeriodicPaused(bool paused)
+    {
+        if (_disposed) return false;
+        bool wasPaused = Coordinator.PeriodicPaused;
+        Coordinator.PeriodicPaused = paused;
+        Guard.PeriodicPaused = paused;
+
+        if (wasPaused && !paused)
+        {
+            Coordinator.RequestImmediateCheck();
+            Guard.NotifyNetworkChanged();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>设置保存后统一通知协调器与守卫重新生效。</summary>
+    public void OnSettingsSaved()
+    {
+        if (_disposed) return;
+        Coordinator.InvalidateNetwork();
+        _ = Guard.EvaluateAsync();
+    }
+
+    private void RequestGuardReauthentication()
+    {
+        Devices.Invalidate();
+        Interlocked.Increment(ref _networkEpoch);
+        Coordinator.RequestReauthenticate();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        try
+        {
+            await Task.WhenAll(
+                Guard.DisposeAsync().AsTask(),
+                Coordinator.DisposeAsync().AsTask(),
+                Devices.DisposeAsync().AsTask()).ConfigureAwait(false);
+        }
+        finally
+        {
+            Ports.Dispose();
+            Probe.Dispose();
+            Portal.Dispose();
+        }
+    }
+}

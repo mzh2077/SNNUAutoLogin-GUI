@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SNNUAutoLogin.AgentHost;
 using SNNUAutoLogin.Services;
 
 namespace SNNUAutoLogin.Linux;

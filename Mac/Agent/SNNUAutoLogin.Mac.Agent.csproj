@@ -11,6 +11,6 @@
     <AssemblyVersion>2.1.1.0</AssemblyVersion>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../Shared/SNNUAutoLogin.Core.csproj" />
+    <ProjectReference Include="../../Shared/AgentHost/SNNUAutoLogin.AgentHost.csproj" />
   </ItemGroup>
 </Project>

@@ -2,22 +2,12 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
+    <DefaultItemExcludes>$(DefaultItemExcludes);AgentHost/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="SNNUAutoLogin" />
+    <InternalsVisibleTo Include="SNNUAutoLogin.AgentHost" />
     <InternalsVisibleTo Include="LinuxCoreTests" />
     <InternalsVisibleTo Include="PortalDiagnosticsTests" />
-    <Compile Include="../Windows/Services/PortalClient.cs" Link="PortalClient.cs" />
-    <Compile Include="../Windows/Services/PortalPortDiscovery.cs" Link="PortalPortDiscovery.cs" />
-    <Compile Include="../Windows/Services/ConnectionProfileResolver.cs" Link="ConnectionProfileResolver.cs" />
-    <Compile Include="../Windows/Services/ConnectionRules.cs" Link="ConnectionRules.cs" />
-    <!-- Shared 目录下的文件由 SDK 默认 glob 收录，这里不要再显式 Include，否则会重复编译（CS2002）。 -->
-    <Compile Include="../Windows/Services/DeviceListParser.cs" Link="DeviceListParser.cs" />
-    <Compile Include="../Windows/Services/IOnlineDevicePortal.cs" Link="IOnlineDevicePortal.cs" />
-    <Compile Include="../Windows/Services/DeviceManager.cs" Link="DeviceManager.cs" />
-    <Compile Include="../Windows/Services/DeviceGuardService.cs" Link="DeviceGuardService.cs" />
-    <Compile Include="../Windows/Services/NetworkProbeService.cs" Link="NetworkProbeService.cs" />
-    <Compile Include="../Windows/Services/LoginCoordinator.cs" Link="LoginCoordinator.cs" />
-    <Compile Include="../Windows/Services/OperationLifetime.cs" Link="OperationLifetime.cs" />
   </ItemGroup>
 </Project>
