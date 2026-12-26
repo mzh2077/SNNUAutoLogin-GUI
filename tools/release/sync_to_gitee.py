@@ -14,6 +14,7 @@
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -56,7 +57,7 @@ def gh_api(path):
     return json.load(_opener.open(req, timeout=60))
 
 
-def gitee_api(method, path, params=None, form=None, timeout=120):
+def gitee_api(method, path, params=None, form=None, timeout=120, retries=4):
     tok = os.environ.get("GITEE_TOKEN")
     params = dict(params or {})
     if tok:
@@ -77,13 +78,33 @@ def gitee_api(method, path, params=None, form=None, timeout=120):
         else:
             data = json.dumps(params).encode()
             headers["Content-Type"] = "application/json;charset=UTF-8"
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)
-    try:
-        raw = _opener.open(req, timeout=timeout).read()
-        return json.loads(raw) if raw.strip() else {}
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:400]
-        raise RuntimeError("Gitee %s %s -> HTTP %d: %s" % (method, path, e.code, detail))
+
+    last_err = None
+    for attempt in range(1, max(1, retries) + 1):
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            raw = _opener.open(req, timeout=timeout).read()
+            return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:400]
+            if e.code in (429, 500, 502, 503, 504) and attempt < retries:
+                wait = 5 * attempt
+                log("        Gitee %s %s -> HTTP %d（第 %d/%d 次），%ds 后重试..." % (
+                    method, path, e.code, attempt, retries, wait))
+                time.sleep(wait)
+                last_err = RuntimeError("Gitee %s %s -> HTTP %d: %s" % (method, path, e.code, detail))
+                continue
+            raise RuntimeError("Gitee %s %s -> HTTP %d: %s" % (method, path, e.code, detail))
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+            last_err = e
+            if attempt < retries:
+                wait = 5 * attempt
+                log("        Gitee %s %s 网络超时/中断（第 %d/%d 次）：%s，%ds 后重试..." % (
+                    method, path, attempt, retries, e, wait))
+                time.sleep(wait)
+                continue
+            raise RuntimeError("Gitee %s %s 多次重试仍失败: %s" % (method, path, e)) from e
+    raise last_err
 
 
 def _multipart(fields):
