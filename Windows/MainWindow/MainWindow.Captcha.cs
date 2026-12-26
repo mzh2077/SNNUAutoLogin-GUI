@@ -218,11 +218,8 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void OnRefreshMenuClicked(object sender, RoutedEventArgs e)
-    {
-        try { await OnRefreshClicked(); }
-        catch (Exception ex) { _rt.AddDiagnostic("REFRESH-MENU " + ex); }
-    }
+    private void OnRefreshMenuClicked(object sender, RoutedEventArgs e) =>
+        Safe.FireAndForget(OnRefreshClicked, ex => _rt.AddDiagnostic("REFRESH-MENU " + ex), "MainWindow.RefreshMenu");
 
     /// <summary>密码小眼睛：切换明文/密文，图标跟着换。</summary>
     private void OnPwdRevealClicked(object sender, RoutedEventArgs e)

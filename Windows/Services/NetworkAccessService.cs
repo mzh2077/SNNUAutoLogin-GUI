@@ -237,7 +237,10 @@ public sealed class NetworkAccessService : INetworkAccessService
                 return true;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[NetworkAccess] HasUsableIpv4({ni.Name}): {ex.Message}");
+        }
         return false;
     }
 
@@ -257,7 +260,10 @@ public sealed class NetworkAccessService : INetworkAccessService
                 return true;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[NetworkAccess] HasDefaultGateway({ni.Name}): {ex.Message}");
+        }
         return false;
     }
 
@@ -281,7 +287,10 @@ public sealed class NetworkAccessService : INetworkAccessService
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[NetworkAccess] ChooseByRoute: {ex.Message}");
+        }
 
         // 退化路径：按 IPv4 接口实际路由度量择优（度量越小越优先）
         NetworkInterface? fallback = null;
@@ -300,7 +309,10 @@ public sealed class NetworkAccessService : INetworkAccessService
                     fallback = ni;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[NetworkAccess] GetInterfaceMetric({ni.Name}): {ex.Message}");
+            }
         }
 
         return fallback ?? candidates[0];

@@ -211,11 +211,13 @@ public sealed class SessionGuard : IDisposable
 
                     if (code is PBT_APMRESUMEAUTOMATIC or PBT_APMRESUMESUSPEND)
                     {
-                        try { Resumed?.Invoke(); } catch { }
+                        try { Resumed?.Invoke(); }
+                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[SessionGuard] Resumed handler failed: {ex}"); }
                     }
                     else if (code == PBT_APMSUSPEND)
                     {
-                        try { Suspended?.Invoke(); } catch { }
+                        try { Suspended?.Invoke(); }
+                        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[SessionGuard] Suspended handler failed: {ex}"); }
                     }
                     else if (code == PBT_POWERSETTINGCHANGE && lParam != IntPtr.Zero)
                     {
@@ -258,7 +260,8 @@ public sealed class SessionGuard : IDisposable
         if (_locked == locked) return;
         _locked = locked;
 
-        try { LockChanged?.Invoke(locked); } catch { }
+        try { LockChanged?.Invoke(locked); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[SessionGuard] LockChanged handler failed: {ex}"); }
     }
 
     private void RaiseDisplay(bool off)
@@ -266,7 +269,8 @@ public sealed class SessionGuard : IDisposable
         if (_displayOff == off) return;
         _displayOff = off;
 
-        try { DisplayChanged?.Invoke(off); } catch { }
+        try { DisplayChanged?.Invoke(off); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[SessionGuard] DisplayChanged handler failed: {ex}"); }
     }
 
     /// <summary>开发自检：把锁屏/解锁消息投给自己的窗口，走与真实事件完全相同的处理路径。</summary>

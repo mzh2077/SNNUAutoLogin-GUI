@@ -164,11 +164,8 @@ public sealed partial class MainWindow
         await RefreshDevicesAsync();
     }
 
-    private async void OnDevicesRefreshClicked(object sender, RoutedEventArgs e)
-    {
-        try { await RefreshDevicesAsync(); }
-        catch (Exception ex) { _rt.AddDiagnostic("DEV-REFRESH " + ex); }
-    }
+    private void OnDevicesRefreshClicked(object sender, RoutedEventArgs e) =>
+        Safe.FireAndForget(() => RefreshDevicesAsync(), ex => _rt.AddDiagnostic("DEV-REFRESH " + ex), "MainWindow.DevicesRefresh");
 
     /// <summary>
     /// 拉一次在线设备列表。

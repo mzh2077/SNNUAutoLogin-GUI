@@ -363,7 +363,11 @@ public sealed class CredentialStore : ICredentialSource
                 else if (!hadSecret && File.Exists(SecretPath))
                     File.Delete(SecretPath);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // 仅记录异常类型与消息，不包含任何凭据内容
+                System.Diagnostics.Debug.WriteLine($"[CredentialStore] rollback failed: {ex.GetType().Name}: {ex.Message}");
+            }
             ResetPasswordCache();
             return false;
         }

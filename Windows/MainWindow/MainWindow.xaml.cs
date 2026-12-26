@@ -1644,7 +1644,8 @@ public sealed partial class MainWindow : Window
         };
         RawLogExpander.Expanding += (_, _) => FillRawLogs();
 
-        LegacyCleanBtn.Click += (_, _) => OnLegacyCleanClicked();
+        LegacyCleanBtn.Click += (_, _) =>
+            Safe.FireAndForget(OnLegacyCleanClickedAsync, ex => _rt.AddDiagnostic("LEGACY-CLEAN " + ex), "MainWindow.LegacyClean");
         LegacyDismissBtn.Click += (_, _) =>
         {
             _legacyDismissed = true;
@@ -2086,7 +2087,7 @@ public sealed partial class MainWindow : Window
             Fx.Reveal(LegacyHostsBar, 6f, Fx.NormalMs);
     }
 
-    private async void OnLegacyCleanClicked()
+    private async Task OnLegacyCleanClickedAsync()
     {
         if (!_uiBuilt || _legacyCleaning) return;
 

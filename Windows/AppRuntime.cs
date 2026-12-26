@@ -620,11 +620,17 @@ public sealed class AppRuntime : IAsyncDisposable
                         await Task.Delay(250).ConfigureAwait(false);
                         FlushTrace();
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"[AppRuntime] delayed trace flush failed: {ex.Message}");
+                    }
                 });
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[AppRuntime] trace enqueue failed: {ex.Message}");
+        }
     }
 
     internal static void FlushTrace()
@@ -641,7 +647,10 @@ public sealed class AppRuntime : IAsyncDisposable
                 AppendTraceChunkToDisk(chunk);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[AppRuntime] FlushTrace failed: {ex.Message}");
+        }
     }
 
     private static void AppendTraceChunkToDisk(string chunk)
@@ -685,7 +694,7 @@ public sealed class AppRuntime : IAsyncDisposable
             LegacyHostsEntries = 0;
             Dispatcher.TryEnqueue(() =>
             {
-                try { LegacyHostsChanged?.Invoke(); } catch { }
+                Safe.Try(() => LegacyHostsChanged?.Invoke(), context: "AppRuntime.LegacyHostsChanged");
             });
         }
 
@@ -714,11 +723,14 @@ public sealed class AppRuntime : IAsyncDisposable
         if (ReferenceEquals(_window, window)) _window = null;
     }
 
-    public async void Exit(string reason = "unspecified")
+    public void Exit(string reason = "unspecified") =>
+        Safe.FireAndForget(ExitAsync(reason), ex => AddDiagnostic("LIFECYCLE Exit unhandled " + ex), "AppRuntime.Exit");
+
+    public async Task ExitAsync(string reason = "unspecified")
     {
         if (Exiting) return;
         AddDiagnostic($"LIFECYCLE Exit requested reason={reason} pid={Environment.ProcessId}");
-        try { _window?.PersistToStore(); } catch { }
+        Safe.Try(() => _window?.PersistToStore(), ex => AddDiagnostic("LIFECYCLE PersistToStore failed: " + ex.Message), "AppRuntime.Exit.Persist");
         Exiting = true;
         try
         {
@@ -732,7 +744,7 @@ public sealed class AppRuntime : IAsyncDisposable
         {
             ShutdownComplete = true;
             FlushTrace();
-            try { Application.Current.Exit(); } catch { }
+            Safe.Try(() => Application.Current.Exit(), context: "AppRuntime.Exit.ApplicationExit");
         }
     }
 

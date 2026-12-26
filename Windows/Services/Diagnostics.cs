@@ -10,6 +10,7 @@ namespace SNNUAutoLogin.Services;
 /// <summary>命令行自检：只读地探测 Portal 可达性与当前出口认证状态，用于排障。</summary>
 public static class Diagnostics
 {
+    // CLI 诊断入口在无 UI SynchronizationContext 的控制台/后台线程执行，同步等待不会触发 UI 死锁。
     public static string Run()
     {
         var sb = new StringBuilder();

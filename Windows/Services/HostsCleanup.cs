@@ -221,9 +221,12 @@ public static class HostsCleanup
             FlushDnsCache();
             return true;
         }
-        catch
+        catch (Exception ex)
         {
-            try { File.Delete(tmp); } catch { }
+            System.Diagnostics.Debug.WriteLine($"[HostsCleanup] write failed: {ex.GetType().Name}: {ex.Message}");
+            try { File.Delete(tmp); }
+            catch (IOException delEx) { System.Diagnostics.Debug.WriteLine($"[HostsCleanup] cleanup tmp failed: {delEx.Message}"); }
+            catch (UnauthorizedAccessException delEx) { System.Diagnostics.Debug.WriteLine($"[HostsCleanup] cleanup tmp denied: {delEx.Message}"); }
             return false;
         }
     }
@@ -233,7 +236,8 @@ public static class HostsCleanup
 
     private static void FlushDnsCache()
     {
-        try { DnsFlushResolverCache(); } catch { }
+        try { DnsFlushResolverCache(); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[HostsCleanup] DnsFlushResolverCache failed: {ex.Message}"); }
     }
 
     // ────────────────────────── 开发自检 ──────────────────────────
