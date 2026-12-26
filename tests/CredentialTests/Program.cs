@@ -219,8 +219,3 @@ try
     Console.WriteLine($"{checks} credential checks passed.");
 }
 finally { Directory.Delete(root, true); }
-
-namespace SNNUAutoLogin.Services
-{
-    public enum Operator { Campus, Mobile, Unicom, Telecom }
-}

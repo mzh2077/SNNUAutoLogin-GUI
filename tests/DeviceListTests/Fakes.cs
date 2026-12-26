@@ -60,5 +60,3 @@ namespace SNNUAutoLogin.Services
         public void Dispose() => Disposed = true;
     }
 }
-
-namespace SNNUAutoLogin.Services { public sealed class AppSettings { } }

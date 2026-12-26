@@ -16,6 +16,7 @@ __pycache__/
 *.user
 *.suo
 .vs/
+Directory.Build.local.props
 
 # 日志与临时文件
 *.log

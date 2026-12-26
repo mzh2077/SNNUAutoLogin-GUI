@@ -8,6 +8,9 @@
     <InternalsVisibleTo Include="SNNUAutoLogin" />
     <InternalsVisibleTo Include="SNNUAutoLogin.AgentHost" />
     <InternalsVisibleTo Include="AgentHostTests" />
+    <InternalsVisibleTo Include="CredentialTests" />
+    <InternalsVisibleTo Include="DeviceListTests" />
+    <InternalsVisibleTo Include="GuardTests" />
     <InternalsVisibleTo Include="LinuxCoreTests" />
     <InternalsVisibleTo Include="PortalDiagnosticsTests" />
   </ItemGroup>
