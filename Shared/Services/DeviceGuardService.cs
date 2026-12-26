@@ -92,6 +92,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private readonly Action<string> _log;
     private readonly Func<bool> _canEvaluate;
     private readonly Func<int, CancellationToken, Task<bool?>>? _disconnect;
+    private readonly TimeProvider _time;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _stateGate = new();
@@ -146,7 +147,8 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         Func<int> effectivePort,
         Action requestReauthenticate,
         Action<string> log, Func<bool>? canEvaluate = null,
-        Func<int, CancellationToken, Task<bool?>>? disconnect = null)
+        Func<int, CancellationToken, Task<bool?>>? disconnect = null,
+        TimeProvider? timeProvider = null)
     {
         _store = store;
         _portal = portal;
@@ -156,6 +158,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         _log = log;
         _canEvaluate = canEvaluate ?? (() => true);
         _disconnect = disconnect;
+        _time = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>当前状态快照。</summary>
@@ -221,7 +224,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         // 启动后先等一小会儿，别和刚起来的巡检抢门户
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(10), _time, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { return; }
 
@@ -244,7 +247,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
 
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(GuardIntervalSeconds), ct).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(GuardIntervalSeconds), _time, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { return; }
         }
@@ -566,7 +569,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
             return false;
         }
 
-        var until = DateTime.Now.AddSeconds(GuardCooldownSeconds);
+        var until = _time.GetLocalNow().DateTime.AddSeconds(GuardCooldownSeconds);
         SetCooldown(until);
         SetState(DeviceGuardState.Cooldown, DescribeCooldown());
 
@@ -617,7 +620,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     {
         lock (_stateGate)
         {
-            return _nextAllowedAt is not null && DateTime.Now < _nextAllowedAt.Value;
+            return _nextAllowedAt is not null && _time.GetLocalNow().DateTime < _nextAllowedAt.Value;
         }
     }
 
@@ -626,7 +629,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         lock (_stateGate)
         {
             if (_nextAllowedAt is null) return "冷却中";
-            int left = (int)Math.Ceiling((_nextAllowedAt.Value - DateTime.Now).TotalSeconds);
+            int left = (int)Math.Ceiling((_nextAllowedAt.Value - _time.GetLocalNow().DateTime).TotalSeconds);
             return left > 0 ? $"冷却中，{left} 秒后重新检测" : "冷却中";
         }
     }
@@ -699,7 +702,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         lock (_stateGate)
         {
             if (networkVersion != Volatile.Read(ref _networkVersion)) return;
-            _lastProbeAt = DateTime.Now;
+            _lastProbeAt = _time.GetLocalNow().DateTime;
             _lastProbeOk = ok;
             _lastMessage = message;
         }

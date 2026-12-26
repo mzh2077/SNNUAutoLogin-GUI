@@ -194,9 +194,62 @@ void Check(bool condition, string name)
     Check(fixture.Disconnects == 1, "conflict: guard disconnects cleanly after manual login finishes");
 }
 
-Console.WriteLine($"All {passed} AgentHost contract & conflict checks passed.");
+// ────────────────────────── 3. TimeProvider 确定性时间测试 ──────────────────────────
+{
+    var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 26, 10, 0, 0, TimeSpan.FromHours(8)));
+    var creds = new FakeAgentCredentials();
+    creds.Settings.Account = "20201234";
+    creds.Settings.AutoReconnect = true;
+    creds.Settings.ReauthenticateIntervalHours = 2;
+    creds.Settings.DeviceGuardEnabled = true;
+    await creds.SetPasswordAsync("default", "secret", save: false, CancellationToken.None);
+
+    var fixture = new MockPortalFixture { RequireCaptcha = false };
+    await using var engine = new AutoLoginEngine(
+        creds, new FakeAgentNetworkAccess(), EventDispatcher.Inline,
+        allowDefaultRulePassword: false, portal: new PortalClient(fixture.Transport), timeProvider: clock);
+
+    // 首次登录建立在线状态
+    await engine.Coordinator.ManualConnectAsync();
+    Check(engine.Coordinator.State == ConnState.Online, "time: initial login succeeds");
+
+    // 推进 1 小时 59 分：定时重认证尚未到期，不触发断开
+    clock.Advance(TimeSpan.FromMinutes(119));
+    await engine.Coordinator.RefreshAsync();
+    Check(fixture.Disconnects == 0, "time: periodic reauth does not fire before interval");
+
+    // 再推进 2 分钟（总计 2 小时 1 分）：定时重认证触发断开并重新认证
+    clock.Advance(TimeSpan.FromMinutes(2));
+    await engine.Coordinator.RefreshAsync();
+    Check(fixture.Disconnects == 1 && engine.Coordinator.State == ConnState.Online,
+        "time: periodic reauth fires deterministically when TimeProvider advances");
+
+    // 守卫处置进入 600s 冷却：599s 时仍在冷却，推进到 601s 后立即解除冷却
+    bool disposed = await engine.Guard.DisposeNowAsync();
+    Check(disposed && engine.Guard.Status.State == DeviceGuardState.Cooldown,
+        "time: guard enters 600s cooldown after disposal");
+
+    clock.Advance(TimeSpan.FromSeconds(599));
+    await engine.Guard.EvaluateAsync();
+    Check(engine.Guard.Status.State == DeviceGuardState.Cooldown,
+        "time: guard stays in cooldown at 599s");
+
+    clock.Advance(TimeSpan.FromSeconds(2));
+    await engine.Guard.EvaluateAsync();
+    Check(engine.Guard.Status.State != DeviceGuardState.Cooldown,
+        "time: guard exits cooldown deterministically after 601s");
+}
+
+Console.WriteLine($"All {passed} AgentHost contract, conflict & time checks passed.");
 
 // ────────────────────────── Test Doubles ──────────────────────────
+
+sealed class ManualTimeProvider(DateTimeOffset startUtc) : TimeProvider
+{
+    private DateTimeOffset _now = startUtc;
+    public override DateTimeOffset GetUtcNow() => _now;
+    public void Advance(TimeSpan delta) => _now = _now.Add(delta);
+}
 
 sealed class FakePlatformAgent : IPlatformAgent
 {

@@ -28,6 +28,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private readonly bool _ownsClient;
     private readonly ICredentialSource _store;
     private readonly IEventDispatcher _dispatcher;
+    private readonly TimeProvider _time;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     private readonly OperationLifetime _operations = new();
@@ -48,13 +49,13 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
 
     /// <summary>有守卫要求强制重新认证：下一轮不能走「已在线」的快捷路径。</summary>
     private int _forceRelogin;
-    private DateTimeOffset _periodicAnchor = DateTimeOffset.UtcNow;
+    private DateTimeOffset _periodicAnchor;
     private int _periodicHours;
 
     private bool PeriodicReauthenticationDue()
     {
         int hours = Math.Clamp(_store.Settings.ReauthenticateIntervalHours, 0, 8760);
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         if (hours != _periodicHours)
         {
             _periodicHours = hours;
@@ -141,13 +142,17 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         IEventDispatcher dispatcher,
         IConnectionProfileResolver? resolver,
         IPortalPortDiscovery? ports,
-        bool launchedAtStartup = false, PortalClient? client = null)
+        bool launchedAtStartup = false, PortalClient? client = null,
+        TimeProvider? timeProvider = null)
     {
         _client = client ?? new PortalClient();
         _client.Diagnostics += ForwardDiagnostic;
         _ownsClient = client is null;
         _store = store;
         _dispatcher = dispatcher;
+        _time = timeProvider ?? TimeProvider.System;
+        _periodicHours = Math.Clamp(store.Settings.ReauthenticateIntervalHours, 0, 8760);
+        _periodicAnchor = _time.GetUtcNow();
         _resolver = resolver;
         _ports = ports;
         _startupLoginPending = launchedAtStartup && store.Settings.AutoStart;
@@ -354,7 +359,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         using var sleepCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
-            var delayTask = Task.Delay(delay, sleepCts.Token);
+            var delayTask = Task.Delay(delay, _time, sleepCts.Token);
             var done = await Task.WhenAny(delayTask, tcs.Task).ConfigureAwait(false);
 
             bool woken = done == tcs.Task;
@@ -471,7 +476,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             RestoreForce();
             return (true, false);
         }
-        LastCheckAt = DateTime.Now;
+        LastCheckAt = _time.GetLocalNow().DateTime;
 
         if (status.Success && !force)
         {
@@ -557,7 +562,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         {
             ClearCaptcha();
             _startupLoginPending = false;
-            _periodicAnchor = DateTimeOffset.UtcNow;
+            _periodicAnchor = _time.GetUtcNow();
             _portalDown = false;
             SetState(ConnState.Online, r);
             LogLine($"登录成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
@@ -664,7 +669,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 _failures = 0;
                 _portalDown = false;
                 ClearCaptcha();
-                _periodicAnchor = DateTimeOffset.UtcNow;
+                _periodicAnchor = _time.GetUtcNow();
                 SetState(ConnState.Online, r);
                 LogLine(r.AlreadyOnline ? "当前已在线" : $"登录成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
             }
@@ -781,7 +786,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 _failures = 0;
                 _portalDown = false;
                 ClearCaptcha();
-                _periodicAnchor = DateTimeOffset.UtcNow;
+                _periodicAnchor = _time.GetUtcNow();
                 SetState(ConnState.Online, r);
                 LogLine($"登录成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
                 return r;
@@ -957,7 +962,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             if (!status.Success && status.Message != "未认证")
                 return $"刷新失败：{status.Message}";
 
-            LastCheckAt = DateTime.Now;
+            LastCheckAt = _time.GetLocalNow().DateTime;
             _portalDown = false;
             SetState(status.Success ? ConnState.Online : ConnState.Offline, status);
             return null;

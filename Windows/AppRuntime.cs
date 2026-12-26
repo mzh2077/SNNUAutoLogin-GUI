@@ -78,16 +78,7 @@ public sealed class AppRuntime : IAsyncDisposable
     public bool PortalDown => Coordinator.PortalDown;
 
     /// <summary>下一次巡检预计在第几秒后（0 表示正在巡检或已暂停）。</summary>
-    public int SecondsUntilNextCheck
-    {
-        get
-        {
-            if (Coordinator.LastCheckAt is not { } at) return 0;
-            var elapsed = (DateTime.Now - at).TotalSeconds;
-            int left = (int)Math.Ceiling(Coordinator.CurrentDelaySeconds - elapsed);
-            return Math.Clamp(left, 0, 999);
-        }
-    }
+    public int SecondsUntilNextCheck => Engine.SecondsUntilNextCheck;
 
     /// <summary>状态中文标题（托盘提示与窗口共用）。</summary>
     public string StateLabel { get; private set; } = "待机";

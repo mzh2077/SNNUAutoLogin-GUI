@@ -13,6 +13,7 @@ namespace SNNUAutoLogin.Services;
 public sealed class AutoLoginEngine : IAsyncDisposable
 {
     private readonly INetworkAccessService _access;
+    private readonly TimeProvider _time;
     private int _networkEpoch;
     private bool _disposed;
 
@@ -27,6 +28,18 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     /// <summary>全局网络版本号：每次网络变化或守卫重认证时单调递增。</summary>
     public int NetworkEpoch => Volatile.Read(ref _networkEpoch);
 
+    /// <summary>下一次巡检预计在第几秒后（0 表示正在巡检或已暂停）。</summary>
+    public int SecondsUntilNextCheck
+    {
+        get
+        {
+            if (Coordinator.LastCheckAt is not { } at) return 0;
+            var elapsed = (_time.GetLocalNow().DateTime - at).TotalSeconds;
+            int left = (int)Math.Ceiling(Coordinator.CurrentDelaySeconds - elapsed);
+            return Math.Clamp(left, 0, 999);
+        }
+    }
+
     public AutoLoginEngine(
         ICredentialSource store,
         INetworkAccessService access,
@@ -34,14 +47,16 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         bool allowDefaultRulePassword = true,
         bool launchedAtStartup = false,
         Action<string>? guardLog = null,
-        PortalClient? portal = null)
+        PortalClient? portal = null,
+        TimeProvider? timeProvider = null)
     {
         _access = access;
+        _time = timeProvider ?? TimeProvider.System;
         Portal = portal ?? new PortalClient();
         Ports = new PortalPortDiscovery(Portal);
         Profiles = new ConnectionProfileResolver(store, access, Ports, allowDefaultRulePassword);
         Probe = new NetworkProbeService();
-        Coordinator = new LoginCoordinator(store, dispatcher, Profiles, Ports, launchedAtStartup, client: Portal);
+        Coordinator = new LoginCoordinator(store, dispatcher, Profiles, Ports, launchedAtStartup, client: Portal, timeProvider: _time);
         Devices = new DeviceManager(dispatcher, Portal, ownsClient: false);
         Guard = new DeviceGuardService(
             store,
@@ -51,7 +66,8 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             RequestGuardReauthentication,
             guardLog ?? (_ => { }),
             CanGuardReauthenticate,
-            Coordinator.TryDisconnectForGuardAsync);
+            Coordinator.TryDisconnectForGuardAsync,
+            timeProvider: _time);
     }
 
     public void Start()

@@ -36,5 +36,47 @@ public sealed class AppSettings
 
     /// <summary>连接规则集合。默认空。</summary>
     public List<ConnectionRule> ConnectionRules { get; set; } = new();
+
+    /// <summary>生成独立的深拷贝快照，避免后台巡检与 UI 编辑共享同一可变集合。</summary>
+    public AppSettings Clone()
+    {
+        var rules = new List<ConnectionRule>(ConnectionRules?.Count ?? 0);
+        if (ConnectionRules is not null)
+        {
+            foreach (var r in ConnectionRules)
+            {
+                if (r is null) continue;
+                rules.Add(new ConnectionRule
+                {
+                    Id = r.Id,
+                    Enabled = r.Enabled,
+                    MatchType = r.MatchType,
+                    Ssid = r.Ssid,
+                    Account = r.Account,
+                    Operator = r.Operator,
+                    PasswordRef = r.PasswordRef
+                });
+            }
+        }
+
+        return new AppSettings
+        {
+            Account = Account,
+            Operator = Operator,
+            AutoStart = AutoStart,
+            AutoReconnect = AutoReconnect,
+            MinimizeToTray = MinimizeToTray,
+            KeepAliveOnLock = KeepAliveOnLock,
+            CheckIntervalSeconds = CheckIntervalSeconds,
+            ReauthenticateIntervalHours = ReauthenticateIntervalHours,
+            DeviceGuardEnabled = DeviceGuardEnabled,
+            DeviceGuardThreshold = DeviceGuardThreshold,
+            DeviceGuardProbeTarget = DeviceGuardProbeTarget,
+            DeviceGuardExternalProbeTarget = DeviceGuardExternalProbeTarget,
+            DeviceGuardProbeTimeoutSeconds = DeviceGuardProbeTimeoutSeconds,
+            DefaultPort = DefaultPort,
+            ConnectionRules = rules
+        };
+    }
 }
 

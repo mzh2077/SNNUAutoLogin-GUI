@@ -125,16 +125,7 @@ public sealed class SnnuRuntime
         }
     }
 
-    public int SecondsUntilNextCheck
-    {
-        get
-        {
-            if (Coordinator.LastCheckAt is not { } at) return 0;
-            var elapsed = (DateTime.Now - at).TotalSeconds;
-            int left = (int)Math.Ceiling(Coordinator.CurrentDelaySeconds - elapsed);
-            return Math.Clamp(left, 0, 999);
-        }
-    }
+    public int SecondsUntilNextCheck => Engine.SecondsUntilNextCheck;
 
     public void Start()
     {

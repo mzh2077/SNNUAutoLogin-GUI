@@ -64,7 +64,21 @@ public sealed class CredentialStore : ICredentialSource
     /// <summary>加载期间的提示（迁移失败等），由调用方读取后写进日志。</summary>
     public string LastNotice { get; private set; } = "";
 
-    public AppSettings Settings { get; private set; } = new();
+    private AppSettings _settings = new();
+    public AppSettings Settings
+    {
+        get => System.Threading.Volatile.Read(ref _settings);
+        private set => System.Threading.Volatile.Write(ref _settings, value);
+    }
+
+    /// <summary>以不可变快照方式原子发布新设置并落盘。</summary>
+    public void UpdateSettings(Action<AppSettings> mutate)
+    {
+        var next = Settings.Clone();
+        mutate(next);
+        Settings = next;
+        Save();
+    }
 
     public void Load()
     {
