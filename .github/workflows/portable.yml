@@ -4,10 +4,13 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/portable.yml'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
       - 'Windows/**'
       - 'Shared/**'
       - 'installer/**'
       - 'tools/**'
+      - 'tests/AgentHostTests/**'
       - 'tests/StartupTests/**'
       - 'tests/CredentialTests/**'
       - 'tests/DeviceListTests/**'
@@ -17,10 +20,13 @@ on:
   pull_request:
     paths:
       - '.github/workflows/portable.yml'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
       - 'Windows/**'
       - 'Shared/**'
       - 'installer/**'
       - 'tools/**'
+      - 'tests/AgentHostTests/**'
       - 'tests/StartupTests/**'
       - 'tests/CredentialTests/**'
       - 'tests/DeviceListTests/**'
@@ -38,6 +44,10 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 8.0.x
+      - name: Cross-platform version consistency check
+        run: python tools/release/check_versions.py
+      - name: AgentHost contract and concurrency conflict tests
+        run: dotnet run --project tests/AgentHostTests -c Release
       - name: Startup registration and login regression tests
         run: dotnet run --project tests/StartupTests -c Release -- --registry-integration
       - name: Credential persistence regression tests

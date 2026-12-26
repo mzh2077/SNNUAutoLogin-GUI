@@ -39,6 +39,6 @@
     <Compile Include="../../Windows/Services/CredentialStore.cs" Link="CredentialStore.cs" />
     <Compile Include="../../Shared/Services/DeviceListParser.cs" Link="DeviceListParser.cs" />
     <Compile Include="../../Shared/Services/IOnlineDevicePortal.cs" Link="IOnlineDevicePortal.cs" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
   </ItemGroup>
 </Project>

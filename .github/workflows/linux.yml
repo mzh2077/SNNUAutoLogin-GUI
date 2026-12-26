@@ -33,6 +33,8 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
+      - run: python3 tools/release/check_versions.py
+      - run: dotnet run --project tests/AgentHostTests -c Release
       - run: dotnet run --project tests/LinuxCoreTests -c Release
       # 桌面端是 Python，协议层和窗口逻辑都能在没有图形环境的机器上测。
       - name: Desktop client tests
@@ -51,7 +53,7 @@ jobs:
         run: |
           version="${INPUT_VERSION:-}"
           if [ -z "$version" ]; then
-            version="$(grep -oP '(?<=<Version>)[^<]+' Windows/SNNUAutoLogin.csproj | head -n 1)"
+            version="$(grep -oP '(?<=<SnnuVersion>)[^<]+' Directory.Build.props | head -n 1)"
           fi
           if [[ -z "$version" || ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([~-][A-Za-z0-9.]+)?$ ]]; then
             echo "Invalid or empty version: $version" >&2

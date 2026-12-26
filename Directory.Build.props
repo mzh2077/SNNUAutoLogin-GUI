@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <!-- 单一版本源：Windows、macOS 及 CI 发布脚本统一从这里派生版本号 -->
+    <SnnuVersion>2.1.1</SnnuVersion>
+    <SnnuVersionFull>$(SnnuVersion).0</SnnuVersionFull>
+
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+</Project>

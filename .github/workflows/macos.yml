@@ -4,12 +4,16 @@ on:
   push:
     branches: [main]
     paths:
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
       - 'Mac/**'
       - 'Shared/**'
       - 'tests/LinuxCoreTests/**'
       - '.github/workflows/macos.yml'
   pull_request:
     paths:
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
       - 'Mac/**'
       - 'Shared/**'
       - 'tests/LinuxCoreTests/**'
@@ -44,7 +48,7 @@ jobs:
         run: |
           version="${INPUT_VERSION:-}"
           if [[ -z "$version" ]]; then
-            version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Windows/SNNUAutoLogin.csproj | head -1)"
+            version="$(sed -n 's:.*<SnnuVersion>\(.*\)</SnnuVersion>.*:\1:p' Directory.Build.props | head -1)"
           fi
           if [[ -z "$version" || ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([~-][A-Za-z0-9.]+)?$ ]]; then
             echo "Invalid or empty version: $version" >&2

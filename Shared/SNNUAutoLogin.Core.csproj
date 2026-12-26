@@ -7,6 +7,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="SNNUAutoLogin" />
     <InternalsVisibleTo Include="SNNUAutoLogin.AgentHost" />
+    <InternalsVisibleTo Include="AgentHostTests" />
     <InternalsVisibleTo Include="LinuxCoreTests" />
     <InternalsVisibleTo Include="PortalDiagnosticsTests" />
   </ItemGroup>

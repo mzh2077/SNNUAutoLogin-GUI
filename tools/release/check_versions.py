@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""只读检查各平台版本号是否与 Windows/SNNUAutoLogin.csproj 中的 <Version> 一致。
+"""只读检查各平台版本号是否与 Directory.Build.props 中的 <SnnuVersion> 一致。
 
 用法：
     python tools/release/check_versions.py
@@ -38,14 +38,21 @@ def main():
     def add(label, actual, expected):
         checks.append((label, str(actual), str(expected), str(actual) == str(expected)))
 
-    win_rel = "Windows/SNNUAutoLogin.csproj"
-    win = read(win_rel)
-    base = first(r"<Version>([^<]+)</Version>", win, win_rel)
+    props_rel = "Directory.Build.props"
+    props = read(props_rel)
+    base = first(r"<SnnuVersion>([^<]+)</SnnuVersion>", props, props_rel)
     full = base + ".0" if base.count(".") == 2 else base
 
-    add(f"{win_rel}: Version", base, base)
-    add(f"{win_rel}: FileVersion", first(r"<FileVersion>([^<]+)</FileVersion>", win, win_rel), full)
-    add(f"{win_rel}: AssemblyVersion", first(r"<AssemblyVersion>([^<]+)</AssemblyVersion>", win, win_rel), full)
+    add(f"{props_rel}: SnnuVersion", base, base)
+
+    def resolve_msbuild_ver(raw):
+        return raw.replace("$(SnnuVersionFull)", full).replace("$(SnnuVersion)", base)
+
+    win_rel = "Windows/SNNUAutoLogin.csproj"
+    win = read(win_rel)
+    add(f"{win_rel}: Version", resolve_msbuild_ver(first(r"<Version>([^<]+)</Version>", win, win_rel)), base)
+    add(f"{win_rel}: FileVersion", resolve_msbuild_ver(first(r"<FileVersion>([^<]+)</FileVersion>", win, win_rel)), full)
+    add(f"{win_rel}: AssemblyVersion", resolve_msbuild_ver(first(r"<AssemblyVersion>([^<]+)</AssemblyVersion>", win, win_rel)), full)
 
     iss_rel = "installer/SNNUAutoLogin.iss"
     iss = read(iss_rel)
@@ -54,9 +61,9 @@ def main():
 
     mac_rel = "Mac/Agent/SNNUAutoLogin.Mac.Agent.csproj"
     mac = read(mac_rel)
-    add(f"{mac_rel}: Version", first(r"<Version>([^<]+)</Version>", mac, mac_rel), base)
-    add(f"{mac_rel}: FileVersion", first(r"<FileVersion>([^<]+)</FileVersion>", mac, mac_rel), full)
-    add(f"{mac_rel}: AssemblyVersion", first(r"<AssemblyVersion>([^<]+)</AssemblyVersion>", mac, mac_rel), full)
+    add(f"{mac_rel}: Version", resolve_msbuild_ver(first(r"<Version>([^<]+)</Version>", mac, mac_rel)), base)
+    add(f"{mac_rel}: FileVersion", resolve_msbuild_ver(first(r"<FileVersion>([^<]+)</FileVersion>", mac, mac_rel)), full)
+    add(f"{mac_rel}: AssemblyVersion", resolve_msbuild_ver(first(r"<AssemblyVersion>([^<]+)</AssemblyVersion>", mac, mac_rel)), full)
 
     plist_rel = "Mac/packaging/Info.plist"
     plist = read(plist_rel)

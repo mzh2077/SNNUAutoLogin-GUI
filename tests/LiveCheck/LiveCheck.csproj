@@ -43,6 +43,6 @@
     <Compile Include="../../Shared/Services/PortalAccount.cs" Link="PortalAccount.cs" />
     <Compile Include="../../Shared/Services/PortalClient.cs" Link="PortalClient.cs" />
     <Compile Include="../../Shared/PortalRequestHandler.cs" Link="PortalRequestHandler.cs" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" />
   </ItemGroup>
 </Project>

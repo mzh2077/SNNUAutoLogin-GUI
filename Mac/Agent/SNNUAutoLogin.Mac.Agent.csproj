@@ -6,9 +6,9 @@
     <RootNamespace>SNNUAutoLogin.Mac</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>2.1.1</Version>
-    <FileVersion>2.1.1.0</FileVersion>
-    <AssemblyVersion>2.1.1.0</AssemblyVersion>
+    <Version>$(SnnuVersion)</Version>
+    <FileVersion>$(SnnuVersionFull)</FileVersion>
+    <AssemblyVersion>$(SnnuVersionFull)</AssemblyVersion>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Shared/AgentHost/SNNUAutoLogin.AgentHost.csproj" />
