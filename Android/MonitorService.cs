@@ -254,7 +254,7 @@ public sealed class MonitorService : Service
                     ScheduleNetworkCheck,
                     (net, caps) => _runtime?.Access.UpdateTrackedWifi(net, caps),
                     net => _runtime?.Access.ClearTrackedWifi(net),
-                    ConnectivityManager.NetworkCallback.FlagIncludeLocationInfo)
+                    NetworkCallbackFlags.IncludeLocationInfo)
                 : new NetworkWatcher(
                     ScheduleNetworkCheck,
                     (net, caps) => _runtime?.Access.UpdateTrackedWifi(net, caps),
@@ -382,7 +382,7 @@ public sealed class MonitorService : Service
             Action changed,
             Action<Network, NetworkCapabilities?> onAvailable,
             Action<Network> onLost,
-            int flags) : base(flags)
+            NetworkCallbackFlags flags) : base((int)flags)
         {
             _changed = changed;
             _onAvailable = onAvailable;

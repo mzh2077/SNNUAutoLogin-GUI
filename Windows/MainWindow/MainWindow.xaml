@@ -17,6 +17,24 @@
     -->
     <Grid x:Name="Root" IsTabStop="True">
         <Grid.Resources>
+            <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                    <ResourceDictionary x:Key="Light">
+                        <SolidColorBrush x:Key="TextControlBorderBrush" Color="{ThemeResource ControlStrokeColorDefault}" />
+                        <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="{ThemeResource ControlStrokeColorSecondary}" />
+                        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="{ThemeResource SystemAccentColor}" />
+                        <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="{ThemeResource ControlStrokeColorDefault}" />
+                        <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="{ThemeResource ControlStrokeColorSecondary}" />
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="Dark">
+                        <SolidColorBrush x:Key="TextControlBorderBrush" Color="{ThemeResource ControlStrokeColorDefault}" />
+                        <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="{ThemeResource ControlStrokeColorSecondary}" />
+                        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="{ThemeResource SystemAccentColor}" />
+                        <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="{ThemeResource ControlStrokeColorDefault}" />
+                        <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="{ThemeResource ControlStrokeColorSecondary}" />
+                    </ResourceDictionary>
+                </ResourceDictionary.ThemeDictionaries>
+
             <local:BoolToVisibilityConverter x:Key="BoolToVisibility" />
 
             <!--  ══ 间距与尺寸 ══  -->
@@ -201,7 +219,7 @@
             <Style x:Key="ErrorTextStyle" TargetType="TextBlock" BasedOn="{StaticResource HintStyle}">
                 <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
             </Style>
-
+            </ResourceDictionary>
         </Grid.Resources>
 
         <Grid.RowDefinitions>
