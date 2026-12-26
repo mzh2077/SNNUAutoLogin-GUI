@@ -100,6 +100,9 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
     /// </summary>
     private readonly ConcurrentDictionary<int, Lazy<HttpClient>> _clients = new();
 
+    /// <summary>端口发现专用的无 Cookie HttpClient：复用连接池，避免每次探测新建套接字。</summary>
+    private readonly Lazy<HttpClient> _discoveryClient;
+
     /// <summary>最近一次用过会话的端口：强制下线要走同一份 Cookie。</summary>
     private int _sessionPort = 8603;
 
@@ -124,11 +127,31 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
 
     private readonly Func<int, HttpMessageHandler>? _testTransport;
 
-    public PortalClient() { }
+    public PortalClient()
+    {
+        _discoveryClient = new Lazy<HttpClient>(CreateDiscoveryClient, true);
+    }
+
     public event Action<string>? Diagnostics;
     private void Note(string message) { try { Diagnostics?.Invoke(message); } catch { } }
 
-    internal PortalClient(Func<int, HttpMessageHandler> transport) => _testTransport = transport;
+    internal PortalClient(Func<int, HttpMessageHandler> transport)
+    {
+        _testTransport = transport;
+        _discoveryClient = new Lazy<HttpClient>(CreateDiscoveryClient, true);
+    }
+
+    private HttpClient CreateDiscoveryClient()
+    {
+        var handler = _testTransport?.Invoke(80) ?? PhysicalNetworkSelector.ConfigureHandler(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            ConnectTimeout = TimeSpan.FromSeconds(6),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        });
+        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+    }
 
     /// <summary>取（或惰性创建）某个端口专属的 HttpClient。</summary>
     private HttpClient ClientFor(int port)
@@ -191,17 +214,8 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
     {
         try
         {
-            // 走一个不带端口的临时客户端：这里只需要读那段跳转 JS，
-            // 不需要（也不应该）建立门户会话 —— 真正的会话在业务端口上建立。
-            using var handler = _testTransport?.Invoke(80) ?? PhysicalNetworkSelector.ConfigureHandler(new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                UseCookies = false,
-                ConnectTimeout = TimeSpan.FromSeconds(6)
-            });
-            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
-
-            using var resp = await http.GetAsync(DiscoveryUrl, ct).ConfigureAwait(false);
+            // 复用不带端口的无 Cookie 客户端：只读跳转 JS，不在门户业务端口建立会话。
+            using var resp = await _discoveryClient.Value.GetAsync(DiscoveryUrl, ct).ConfigureAwait(false);
             Note($"PORT discovery {DiscoveryUrl} HTTP {(int)resp.StatusCode}");
             var html = await ReadHtmlAsync(resp, ct).ConfigureAwait(false);
 
@@ -920,13 +934,16 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
 
     public void Dispose()
     {
+        if (_discoveryClient.IsValueCreated)
+        {
+            Safe.Try(() => _discoveryClient.Value.Dispose(), context: "PortalClient.Dispose.Discovery");
+        }
         foreach (var lazy in _clients.Values)
         {
-            try
+            if (lazy.IsValueCreated)
             {
-                if (lazy.IsValueCreated) lazy.Value.Dispose();
+                Safe.Try(() => lazy.Value.Dispose(), context: "PortalClient.Dispose.Client");
             }
-            catch { }
         }
         _clients.Clear();
     }

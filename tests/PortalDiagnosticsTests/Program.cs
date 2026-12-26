@@ -148,6 +148,23 @@ using (var client = new PortalClient(bootstrap.CreateTransport))
     Check(list.Success && list.Devices.Count == 1 && list.Devices[0].DeviceName == "中文电脑",
         "device query bootstraps session via /login and parses unquoted iframe/tbody with GB18030");
 }
+
+// 3. 端口发现复用同一个无 Cookie 的 HttpClient，不在每次探测时重建 handler
+{
+    int createdPort80 = 0;
+    using var client = new PortalClient(port =>
+    {
+        if (port == 80) createdPort80++;
+        return new Transport((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("<script>window.location='http://202.117.144.205:8602/snnuportal/login.jsp'</script>")
+        }));
+    });
+    var p1 = await client.DiscoverAssignedPortAsync();
+    var p2 = await client.DiscoverAssignedPortAsync();
+    Check(p1 == 8602 && p2 == 8602 && createdPort80 == 1,
+        "port discovery reuses a single cookie-less HttpClient across calls");
+}
 Console.WriteLine($"{count} diagnostics checks passed.");
 
 sealed class Credentials : ICredentialSource
