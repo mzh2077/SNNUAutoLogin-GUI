@@ -36,9 +36,19 @@ public sealed partial class MainWindow : Window
 
     private readonly AppRuntime _rt;
     private readonly ThemeColors _theme;
+    private readonly LogsViewModel _logsVm = new();
+    private readonly DeviceSummaryViewModel _deviceSummaryVm = new();
     private readonly ObservableCollection<LogEntry> Logs = new();
     private readonly ObservableCollection<LogEntry> RawLogs = new();
-    private readonly ObservableCollection<UiLog> Events = new();
+    private ObservableCollection<UiLog> Events => _logsVm.Events;
+
+    private Expander LogCard => LogsView.LogCard;
+    private TextBlock LogBadge => LogsView.LogBadge;
+    private HyperlinkButton LogCopyBtn => LogsView.LogCopyBtn;
+    private HyperlinkButton LogClearBtn => LogsView.LogClearBtn;
+    private ScrollViewer LogScroll => LogsView.LogScroll;
+    private ItemsControl LogEvents => LogsView.LogEvents;
+    private TextBlock LogEmptyText => LogsView.LogEmptyText;
     private readonly List<UiLog> _eventSource = new(MaxEvents + 2);
     private readonly Queue<LogEntry> _pendingLogs = new();
     private readonly Queue<LogEntry> _pendingRawLogs = new();
@@ -2277,49 +2287,6 @@ internal static class BrushCache
         Cache[key] = b;
         return b;
     }
-}
-
-/// <summary>
-/// 运行日志里的一条「事件」：已经翻译成人话，重复出现只加计数。
-/// 原始日志仍然完整地躺在设置页的「原始调试日志」里。
-/// </summary>
-public sealed class UiLog : System.ComponentModel.INotifyPropertyChanged
-{
-    private string _time = "";
-    private int _count = 1;
-
-    public DateTime At { get; init; }
-    public string Text { get; init; } = "";
-
-    public string Time
-    {
-        get => _time;
-        set
-        {
-            if (_time == value) return;
-            _time = value;
-            Raise(nameof(Time));
-        }
-    }
-
-    public int Count
-    {
-        get => _count;
-        set
-        {
-            if (_count == value) return;
-            _count = value;
-            Raise(nameof(Count));
-            Raise(nameof(CountText));
-        }
-    }
-
-    public string CountText => _count > 1 ? $"重复 {_count} 次" : "";
-
-    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
-
-    private void Raise(string name) =>
-        PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(name));
 }
 
 

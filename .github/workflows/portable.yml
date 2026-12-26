@@ -17,6 +17,7 @@ on:
       - 'tests/GuardTests/**'
       - 'tests/WindowBehaviorTests/**'
       - 'tests/PortalDiagnosticsTests/**'
+      - 'tests/ViewModelTests/**'
   pull_request:
     paths:
       - '.github/workflows/portable.yml'
@@ -33,6 +34,7 @@ on:
       - 'tests/GuardTests/**'
       - 'tests/WindowBehaviorTests/**'
       - 'tests/PortalDiagnosticsTests/**'
+      - 'tests/ViewModelTests/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -66,6 +68,8 @@ jobs:
         run: dotnet test tests/WindowBehaviorTests -c Release --logger "trx;LogFileName=WindowBehaviorTests.trx"
       - name: Portal diagnostics regression tests
         run: dotnet test tests/PortalDiagnosticsTests -c Release --logger "trx;LogFileName=PortalDiagnosticsTests.trx"
+      - name: ViewModel unit tests
+        run: dotnet test tests/ViewModelTests -c Release --logger "trx;LogFileName=ViewModelTests.trx"
       - name: Build Windows installer
         shell: pwsh
         run: ./tools/release/build_release.ps1

@@ -161,6 +161,7 @@
     <ProjectReference Include="../Shared/SNNUAutoLogin.Core.csproj" />
     <PackageReference Include="Microsoft.WindowsAppSDK" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <PackageReference Include="System.Text.Encoding.CodePages" />
     <!-- System.Net.Http 在运行期要加载它，publish 不会自动带（2.0.7 首包就这么崩在启动阶段） -->

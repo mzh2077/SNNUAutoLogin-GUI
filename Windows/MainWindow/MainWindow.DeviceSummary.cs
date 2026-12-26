@@ -5,14 +5,11 @@ namespace SNNUAutoLogin;
 
 public sealed partial class MainWindow
 {
-    private int ReadGuardThreshold()
-    {
-        if (int.TryParse(DeviceGuardThresholdBox.Text, out int typed))
-            return Math.Clamp(typed, 1, 50);
-        return double.IsFinite(DeviceGuardThresholdBox.Value)
-            ? (int)Math.Clamp(Math.Round(DeviceGuardThresholdBox.Value), 1, 50)
-            : _rt.Store.Settings.DeviceGuardThreshold;
-    }
+    private int ReadGuardThreshold() =>
+        DeviceSummaryViewModel.ClampThreshold(
+            DeviceGuardThresholdBox.Text,
+            DeviceGuardThresholdBox.Value,
+            _rt.Store.Settings.DeviceGuardThreshold);
 
     private void UpdateGuardSummarySettings()
     {
@@ -27,19 +24,13 @@ public sealed partial class MainWindow
     {
         if (!_uiBuilt) return;
         var settings = _rt.Store.Settings;
-        DeviceSummary.Text = DescribeDevices(_rt.Devices.State, _rt.Devices.Devices.Count,
-            settings.DeviceGuardEnabled, settings.DeviceGuardThreshold);
+        DeviceSummary.Text = _deviceSummaryVm.Update(
+            _rt.Devices.State,
+            _rt.Devices.Devices.Count,
+            settings.DeviceGuardEnabled,
+            settings.DeviceGuardThreshold);
     }
 
-    private static string DescribeDevices(DeviceListState state, int count, bool enabled, int threshold)
-    {
-        if (state == DeviceListState.Idle) return "在线设备：尚未读取";
-        if (count == 0) return state switch
-        {
-            DeviceListState.Loading => "在线设备：正在读取…",
-            DeviceListState.Failed => "在线设备暂时读不到",
-            _ => "在线设备：当前没有设备"
-        };
-        return enabled ? $"当前 {count} 台设备在线 · 守卫阈值 {threshold} 台" : $"当前 {count} 台设备在线";
-    }
+    private static string DescribeDevices(DeviceListState state, int count, bool enabled, int threshold) =>
+        DeviceSummaryViewModel.Describe(state, count, enabled, threshold);
 }

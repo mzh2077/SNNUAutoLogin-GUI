@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SNNUAutoLogin"
+    xmlns:views="using:SNNUAutoLogin.Views"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
@@ -917,93 +918,8 @@
                                 </StackPanel>
                             </Expander>
 
-                            <!--  ────── 最近事件  ──────  -->
-                            <Expander
-                                x:Name="LogCard"
-                                Style="{StaticResource SettingsExpanderStyle}"
-                                IsExpanded="False">
-                                <Expander.Header>
-                                    <Grid Padding="4,8,4,8" ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-
-                                        <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE8FD;" />
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            VerticalAlignment="Center"
-                                            FontSize="14"
-                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                            Text="最近事件" />
-                                        <TextBlock
-                                            x:Name="LogBadge"
-                                            Grid.Column="2"
-                                            VerticalAlignment="Center"
-                                            Style="{StaticResource HintStyle}"
-                                            Text="0 条" />
-                                    </Grid>
-                                </Expander.Header>
-
-                                <StackPanel Padding="16,0,16,8" Spacing="4">
-                                    <StackPanel
-                                        Margin="0,0,0,4"
-                                        HorizontalAlignment="Right"
-                                        Orientation="Horizontal"
-                                        Spacing="12">
-                                        <HyperlinkButton
-                                            x:Name="LogCopyBtn"
-                                            Style="{StaticResource InlineLinkStyle}"
-                                            Content="复制" />
-                                        <HyperlinkButton
-                                            x:Name="LogClearBtn"
-                                            Style="{StaticResource InlineLinkStyle}"
-                                            Content="清空" />
-                                    </StackPanel>
-
-                                    <ScrollViewer
-                                        x:Name="LogScroll"
-                                        MaxHeight="200"
-                                        HorizontalScrollBarVisibility="Disabled"
-                                        VerticalScrollBarVisibility="Auto">
-                                        <ItemsControl x:Name="LogEvents">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Grid Padding="0,6" ColumnSpacing="8">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="50" />
-                                                            <ColumnDefinition Width="*" />
-                                                        </Grid.ColumnDefinitions>
-
-                                                        <TextBlock
-                                                            FontSize="11"
-                                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                            Text="{Binding Time}" />
-
-                                                        <StackPanel Grid.Column="1" Spacing="1">
-                                                            <TextBlock
-                                                                FontSize="12"
-                                                                Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                                                Text="{Binding Text}"
-                                                                TextWrapping="Wrap" />
-                                                            <TextBlock
-                                                                FontSize="11"
-                                                                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                                                Text="{Binding CountText}" />
-                                                        </StackPanel>
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </ScrollViewer>
-
-                                    <TextBlock
-                                        x:Name="LogEmptyText"
-                                        Style="{StaticResource HintStyle}"
-                                        Text="掉线、重连、失败会记录在这里" />
-                                </StackPanel>
-                            </Expander>
+                            <!--  ────── 最近事件（独立 UserControl） ──────  -->
+                            <views:LogsPanel x:Name="LogsView" />
 
                         </StackPanel>
                     </Grid>

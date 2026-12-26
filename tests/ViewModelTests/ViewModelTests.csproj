@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <IsTestProject>true</IsTestProject>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Shared/SNNUAutoLogin.Core.csproj" />
+    <Compile Include="../../Windows/ViewModels/LogsViewModel.cs" Link="ViewModels/LogsViewModel.cs" />
+    <Compile Include="../../Windows/ViewModels/DeviceSummaryViewModel.cs" Link="ViewModels/DeviceSummaryViewModel.cs" />
+    <Compile Include="../../Windows/ViewModels/CaptchaViewModel.cs" Link="ViewModels/CaptchaViewModel.cs" />
+    <Compile Include="../../Windows/ViewModels/RulesViewModel.cs" Link="ViewModels/RulesViewModel.cs" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="coverlet.collector" />
+  </ItemGroup>
+</Project>
