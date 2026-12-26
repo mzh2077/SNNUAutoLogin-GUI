@@ -56,6 +56,10 @@ install -Dm644 "$(dirname -- "$desktop_file")/snnuautologin.service" \
     "$payload/usr/lib/systemd/user/snnuautologin.service"
 cp -a "$python_src" "$payload/usr/lib/snnuautologin/desktop/snnuautologin_desktop"
 find "$payload" -name '__pycache__' -type d -prune -exec rm -rf {} +
+find "$payload/usr/lib/snnuautologin/cli" "$payload/usr/lib/snnuautologin/desktop" -type d -exec chmod 0755 {} +
+find "$payload/usr/lib/snnuautologin/cli" "$payload/usr/lib/snnuautologin/desktop" -type f -exec chmod 0644 {} +
+chmod 0755 "$payload/usr/lib/snnuautologin/cli/snnuautologin"
+[[ -e "$payload/usr/lib/snnuautologin/cli/createdump" ]] && chmod 0755 "$payload/usr/lib/snnuautologin/cli/createdump"
 
 cat > "$payload/usr/bin/snnuautologin-desktop" <<'LAUNCHER'
 #!/bin/sh
@@ -155,7 +159,9 @@ fi
 /usr/lib/snnuautologin/desktop
 /usr/share/applications/$app_id.desktop
 /usr/share/metainfo/$app_id.metainfo.xml
-/usr/share/icons/hicolor
+/usr/share/icons/hicolor/*/apps/$app_id.png
+/usr/share/icons/hicolor/scalable/apps/$app_id.svg
+/usr/share/icons/hicolor/symbolic/apps/$app_id*-symbolic.svg
 SPEC
 
 rpmbuild -bb --define "_topdir $topdir" "$topdir/SPECS/snnuautologin.spec" >&2

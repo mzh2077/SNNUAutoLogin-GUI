@@ -99,7 +99,7 @@ internal sealed class LinuxNetworkAccess : INetworkAccessService
         catch (JsonException) { return new(); }
         if (device.Length == 0) return new();
 
-        var state = await LinuxProcess.RunAsync("nmcli", ["-g", "GENERAL.TYPE,GENERAL.STATE", "device", "show", device], ct);
+        var state = await LinuxProcess.RunAsync("nmcli", ["-g", "GENERAL.TYPE,GENERAL.STATE", "device", "show", "--", device], ct);
         var lines = (state ?? "").Split('\n', StringSplitOptions.TrimEntries);
         if (lines.Length < 2 || !lines[1].StartsWith("100 ", StringComparison.Ordinal))
             return new(device, source);

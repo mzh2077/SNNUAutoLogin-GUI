@@ -241,7 +241,7 @@ public sealed class AppRuntime : IAsyncDisposable
         {
             Tray = new TrayIcon();
             Tray.ShowRequested += () => Dispatcher.TryEnqueue(() => SafeInvoke("TRAY-SHOW", ShowWindow));
-            Tray.CommandInvoked += () => Dispatcher.TryEnqueue(() => SafeInvoke("TRAY-CMD", OnTrayCommand));
+            Tray.CommandInvoked += cmd => Dispatcher.TryEnqueue(() => SafeInvoke("TRAY-CMD", () => OnTrayCommand(cmd)));
             Tray.Error += ex => AddDiagnostic("TRAY " + ex);
 
             bool ok = Tray.Show(MenuState(), Environment.ProcessPath ?? "");
@@ -281,11 +281,11 @@ public sealed class AppRuntime : IAsyncDisposable
 
     public void RefreshTray() => Tray?.UpdateState(MenuState());
 
-    private void OnTrayCommand()
+    private void OnTrayCommand(int cmd)
     {
         if (Tray is null) return;
 
-        switch (Tray.LastCommand)
+        switch (cmd)
         {
             case TrayIcon.CmdLogin:
                 _ = Coordinator.ManualConnectAsync();

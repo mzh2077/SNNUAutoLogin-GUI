@@ -118,18 +118,27 @@ public sealed class SessionGuard : IDisposable
 
             RegisterClassExW(ref wc);
 
-            _hwnd = CreateWindowExW(
+            IntPtr hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW, _className, _className,
                 0, 0, 0, 0, 0,
                 IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+            Volatile.Write(ref _hwnd, hwnd);
 
-            if (_hwnd == IntPtr.Zero)
+            if (hwnd == IntPtr.Zero)
             {
                 UnregisterClassW(_className, hInst);
                 return;
             }
 
-            _available = WTSRegisterSessionNotification(_hwnd, NOTIFY_FOR_THIS_SESSION);
+            if (_disposed)
+            {
+                Volatile.Write(ref _hwnd, IntPtr.Zero);
+                DestroyWindow(hwnd);
+                UnregisterClassW(_className, hInst);
+                return;
+            }
+
+            _available = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
 
             // 息屏通知：S0 待机机型合盖后屏幕先灭，这时程序就该停手，
             // 不能等 WTS 锁屏（可能几十秒甚至根本不发），更不能等 PBT_APMSUSPEND（那时系统已经在睡了）。
@@ -138,7 +147,7 @@ public sealed class SessionGuard : IDisposable
             {
                 Guid display = GuidConsoleDisplayState;
                 _displayNotify = RegisterPowerSettingNotification(
-                    _hwnd, ref display, DEVICE_NOTIFY_WINDOW_HANDLE);
+                    hwnd, ref display, DEVICE_NOTIFY_WINDOW_HANDLE);
             }
             catch
             {
@@ -147,9 +156,9 @@ public sealed class SessionGuard : IDisposable
 
             // 初始状态：锁屏时输入桌面是 Winlogon，OpenInputDesktop 会因权限被拒
             _locked = IsWorkstationLocked();
-            _ready.Set();
+            try { _ready.Set(); } catch (ObjectDisposedException) { }
 
-            while (GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
+            while (!_disposed && GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
                 TranslateMessage(ref msg);
                 DispatchMessageW(ref msg);
@@ -316,7 +325,7 @@ public sealed class SessionGuard : IDisposable
         if (_disposed) return;
         _disposed = true;
 
-        IntPtr h = _hwnd;
+        IntPtr h = Volatile.Read(ref _hwnd);
         if (h != IntPtr.Zero) PostMessageW(h, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
 
         bool exited = false;

@@ -374,38 +374,53 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
 
         Write($"在线设备 {count} 台，超过阈值 {threshold}，开始检测出网连通性（统计端口 {port}）");
 
-        var probe = await RunProbeAsync(targets, networkVersion, ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        if (networkVersion != Volatile.Read(ref _networkVersion))
+        try { await _gate.WaitAsync(ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        try
         {
-            if (CurrentState() == DeviceGuardState.Probing)
-                SetState(RestingState(), "网络已切换，等待重新评估");
-            return;
-        }
+            if (_disposed) return;
+            if (!_canEvaluate() || !_store.Settings.DeviceGuardEnabled || IsCoolingDown()
+                || CurrentState() == DeviceGuardState.Stopped
+                || networkVersion != Volatile.Read(ref _networkVersion) || port != _effectivePort())
+                return;
 
-        if (probe.Success)
-        {
+            var probe = await RunProbeAsync(targets, networkVersion, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (networkVersion != Volatile.Read(ref _networkVersion))
+            {
+                if (CurrentState() == DeviceGuardState.Probing)
+                    SetState(RestingState(), "网络已切换，等待重新评估");
+                return;
+            }
+
+            if (probe.Success)
+            {
+                _failedProbeRounds = 0;
+                Write($"出网连通性正常（{probe.Detail}）");
+                SetState(DeviceGuardState.Idle, $"设备 {count} 台 · 出网正常");
+                return;
+            }
+
+            if (targets != ProbeTargets())
+            {
+                _failedProbeRounds = 0;
+                return;
+            }
+            _failedProbeRounds++;
+            Write($"校内和校外均不可达（连续 {_failedProbeRounds}/3 轮）：{probe.Detail}");
+            if (_failedProbeRounds < 3)
+            {
+                SetState(DeviceGuardState.Idle, $"校内和校外均不可达（{_failedProbeRounds}/3）");
+                return;
+            }
             _failedProbeRounds = 0;
-            Write($"出网连通性正常（{probe.Detail}）");
-            SetState(DeviceGuardState.Idle, $"设备 {count} 台 · 出网正常");
-            return;
-        }
 
-        if (targets != ProbeTargets())
-        {
-            _failedProbeRounds = 0;
-            return;
+            await DisposeAndReauthenticateLockedAsync(count, port, ct, manual: false, networkVersion: networkVersion).ConfigureAwait(false);
         }
-        _failedProbeRounds++;
-        Write($"校内和校外均不可达（连续 {_failedProbeRounds}/3 轮）：{probe.Detail}");
-        if (_failedProbeRounds < 3)
+        finally
         {
-            SetState(DeviceGuardState.Idle, $"校内和校外均不可达（{_failedProbeRounds}/3）");
-            return;
+            _gate.Release();
         }
-        _failedProbeRounds = 0;
-
-        await DisposeAndReauthenticateAsync(count, port, ct, networkVersion: networkVersion).ConfigureAwait(false);
     }
 
     /// <summary>「立即检测一次」：只探测，不处置。</summary>
@@ -485,60 +500,65 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
         try
         {
-            if (_disposed) return false;
-            if (!manual && (!_canEvaluate() || !_store.Settings.DeviceGuardEnabled || IsCoolingDown()
-                || CurrentState() == DeviceGuardState.Stopped || count <= Threshold
-                || networkVersion != Volatile.Read(ref _networkVersion) || port != _effectivePort()))
-                return false;
-
-            SetState(DeviceGuardState.Disposing, $"正在断开本机连接（端口 {port}）");
-
-            bool disconnected = false;
-            try
-            {
-                disconnected = await _portal.DisconnectAsync(port, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
-            catch (Exception ex)
-            {
-                Write($"断开本机连接异常：{ex.Message}");
-            }
-
-            if (ct.IsCancellationRequested) return false;
-            if (disconnected)
-            {
-                Write("已断开本机连接，正在重新认证");
-                _consecutiveFailures = 0;
-            }
-            else
-            {
-                _consecutiveFailures++;
-                Write($"断开本机连接失败，转入重新认证（连续失败 {_consecutiveFailures} 次）");
-            }
-
-            SetState(DeviceGuardState.Reauthenticating, "正在重新认证…");
-
-            // 断开失败也要走重新认证 —— 认证流程本身会重试
-            _requestReauthenticate();
-
-            if (_consecutiveFailures >= GuardMaxConsecutiveFailures)
-            {
-                SetState(DeviceGuardState.Stopped,
-                    $"已停止自动处置（连续 {GuardMaxConsecutiveFailures} 次断开失败），请检查网络或手动重新连接");
-                Write($"连续 {GuardMaxConsecutiveFailures} 次处置失败，已停止自动处置");
-                return false;
-            }
-
-            var until = DateTime.Now.AddSeconds(GuardCooldownSeconds);
-            SetCooldown(until);
-            SetState(DeviceGuardState.Cooldown, DescribeCooldown());
-
-            return disconnected;
+            return await DisposeAndReauthenticateLockedAsync(count, port, ct, manual, networkVersion).ConfigureAwait(false);
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    private async Task<bool> DisposeAndReauthenticateLockedAsync(int count, int port, CancellationToken ct, bool manual, int networkVersion)
+    {
+        if (_disposed) return false;
+        if (!manual && (!_canEvaluate() || !_store.Settings.DeviceGuardEnabled || IsCoolingDown()
+            || CurrentState() == DeviceGuardState.Stopped || count <= Threshold
+            || networkVersion != Volatile.Read(ref _networkVersion) || port != _effectivePort()))
+            return false;
+
+        SetState(DeviceGuardState.Disposing, $"正在断开本机连接（端口 {port}）");
+
+        bool disconnected = false;
+        try
+        {
+            disconnected = await _portal.DisconnectAsync(port, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
+        catch (Exception ex)
+        {
+            Write($"断开本机连接异常：{ex.Message}");
+        }
+
+        if (ct.IsCancellationRequested) return false;
+        if (disconnected)
+        {
+            Write("已断开本机连接，正在重新认证");
+            _consecutiveFailures = 0;
+        }
+        else
+        {
+            _consecutiveFailures++;
+            Write($"断开本机连接失败，转入重新认证（连续失败 {_consecutiveFailures} 次）");
+        }
+
+        SetState(DeviceGuardState.Reauthenticating, "正在重新认证…");
+
+        // 断开失败也要走重新认证 —— 认证流程本身会重试
+        _requestReauthenticate();
+
+        if (_consecutiveFailures >= GuardMaxConsecutiveFailures)
+        {
+            SetState(DeviceGuardState.Stopped,
+                $"已停止自动处置（连续 {GuardMaxConsecutiveFailures} 次断开失败），请检查网络或手动重新连接");
+            Write($"连续 {GuardMaxConsecutiveFailures} 次处置失败，已停止自动处置");
+            return false;
+        }
+
+        var until = DateTime.Now.AddSeconds(GuardCooldownSeconds);
+        SetCooldown(until);
+        SetState(DeviceGuardState.Cooldown, DescribeCooldown());
+
+        return disconnected;
     }
 
     /// <summary>执行一次探测，异常一律吞掉转成失败结果。</summary>

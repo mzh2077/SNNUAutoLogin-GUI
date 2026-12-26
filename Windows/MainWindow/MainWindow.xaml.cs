@@ -1001,6 +1001,7 @@ public sealed partial class MainWindow : Window
         foreach (var f in GetType().GetFields(flags))
         {
             if (f.IsInitOnly || f.IsStatic) continue;
+            if (f.Name == nameof(_shownDialog)) continue;
             if (!typeof(DependencyObject).IsAssignableFrom(f.FieldType)) continue;
 
             try { f.SetValue(this, null); } catch { }
@@ -2325,12 +2326,16 @@ public sealed partial class MainWindow : Window
         };
         LockKeepSwitch.Toggled += (_, _) =>
         {
+            if (!_uiReady) return;
+            _rt.Store.Settings.KeepAliveOnLock = LockKeepSwitch.IsOn;
             SyncToggleLabels();
             ScheduleSave();
             _rt.ApplyLockPolicy();   // 开关一动就生效，不用等下次锁屏
         };
         TraySwitch.Toggled += (_, _) =>
         {
+            if (!_uiReady) return;
+            _rt.Store.Settings.MinimizeToTray = TraySwitch.IsOn;
             SyncToggleLabels();
             ScheduleSave();
             _rt.RefreshTray();

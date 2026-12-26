@@ -35,15 +35,25 @@ internal static class LaunchAgentService
 
         if (!enabled)
         {
-            await MacProcess.RunAsync("launchctl", ["bootout", service], ct, seconds: 8);
+            // 先删除 plist，再异步延迟 bootout，避免当前由 launchd 启动的 agent 在回包前自杀
             try { File.Delete(plist); }
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(300, CancellationToken.None).ConfigureAwait(false);
+                    await MacProcess.RunAsync("/bin/launchctl", ["bootout", service], CancellationToken.None, seconds: 8).ConfigureAwait(false);
+                }
+                catch { }
+            });
             return true;
         }
 
         string? executable = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(executable) || !File.Exists(executable)) return false;
+        if (executable.Contains("/AppTranslocation/", StringComparison.Ordinal)) return false;
 
         Directory.CreateDirectory(Path.GetDirectoryName(plist)!);
         string xml = $$"""
@@ -57,6 +67,7 @@ internal static class LaunchAgentService
                 <array>
                     <string>{{System.Security.SecurityElement.Escape(executable)}}</string>
                     <string>agent</string>
+                    <string>--autostart</string>
                 </array>
                 <key>RunAtLoad</key>
                 <true/>
@@ -73,13 +84,8 @@ internal static class LaunchAgentService
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
 
-        await MacProcess.RunAsync("launchctl", ["bootout", service], ct, seconds: 8);
-        var bootstrap = await MacProcess.RunAsync("launchctl", ["bootstrap", domain, plist], ct, seconds: 8);
-        if (bootstrap is null)
-        {
-            try { File.Delete(plist); } catch (IOException) { }
-            return false;
-        }
+        // 仅写入 LaunchAgent plist（下次登录自动生效）；不在当前 agent 运行时强行 bootstrap，
+        // 避免新拉起的 launchd 实例与当前进程争抢 agent.lock。
         return true;
     }
 }

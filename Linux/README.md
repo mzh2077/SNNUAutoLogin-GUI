@@ -9,7 +9,7 @@
 安装命令行与后台服务包后，按需安装同版本的桌面包。
 
 ```bash
-version=2.1.0
+version=2.1.1
 sudo apt install "./snnuautologin_${version}_amd64.deb"
 sudo apt install "./snnuautologin-desktop_${version}_amd64.deb"
 systemctl --user daemon-reload

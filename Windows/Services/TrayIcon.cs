@@ -111,7 +111,7 @@ public sealed class TrayIcon : IDisposable
     public bool IsVisible => _added && !_disposed;
 
     public event Action? ShowRequested;
-    public event Action? CommandInvoked;
+    public event Action<int>? CommandInvoked;
     public event Action<Exception>? Error;
 
     public TrayIcon()
@@ -310,7 +310,7 @@ public sealed class TrayIcon : IDisposable
             {
                 int id = (int)(wParam.ToInt64() & 0xFFFF);
                 LastCommand = id;
-                CommandInvoked?.Invoke();
+                CommandInvoked?.Invoke(id);
                 return IntPtr.Zero;
             }
         }
@@ -355,13 +355,15 @@ public sealed class TrayIcon : IDisposable
                 TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN,
                 pt.X, pt.Y, 0, _hwnd, IntPtr.Zero);
 
+            if (_disposed) return;
+
             PostMessageW(_hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero);
 
             if (cmd == 0) return;
 
             LastCommand = cmd;
             if (cmd == CmdShow) ShowRequested?.Invoke();
-            else CommandInvoked?.Invoke();
+            else CommandInvoked?.Invoke(cmd);
         }
         finally
         {

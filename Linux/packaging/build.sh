@@ -52,6 +52,10 @@ mkdir -p "$desktop_pkg/DEBIAN" "$desktop_pkg/usr/lib/snnuautologin/desktop" "$de
 cp -a "$stage/cli/." "$cli_pkg/usr/lib/snnuautologin/cli/"
 cp -a "$desktop_src" "$desktop_pkg/usr/lib/snnuautologin/desktop/"
 find "$desktop_pkg" -name '__pycache__' -type d -prune -exec rm -rf {} +
+find "$cli_pkg/usr/lib/snnuautologin/cli" "$desktop_pkg/usr/lib/snnuautologin/desktop" -type d -exec chmod 0755 {} +
+find "$cli_pkg/usr/lib/snnuautologin/cli" "$desktop_pkg/usr/lib/snnuautologin/desktop" -type f -exec chmod 0644 {} +
+chmod 0755 "$cli_pkg/usr/lib/snnuautologin/cli/snnuautologin"
+[[ -e "$cli_pkg/usr/lib/snnuautologin/cli/createdump" ]] && chmod 0755 "$cli_pkg/usr/lib/snnuautologin/cli/createdump"
 ln -s ../lib/snnuautologin/cli/snnuautologin "$cli_pkg/usr/bin/snnuautologin"
 cat > "$desktop_pkg/usr/bin/snnuautologin-desktop" <<'LAUNCHER'
 #!/bin/sh

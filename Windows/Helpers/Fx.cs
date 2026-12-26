@@ -38,11 +38,16 @@ public static class Fx
     private sealed class Token
     {
         public int Value;
+        public string? PendingText;
+        public Storyboard? ActiveStoryboard;
     }
 
     private static int NextToken(FrameworkElement el)
     {
         var t = Tokens.GetOrCreateValue(el);
+        t.PendingText = null;
+        try { t.ActiveStoryboard?.Stop(); } catch { }
+        t.ActiveStoryboard = null;
         return ++t.Value;
     }
 
@@ -223,20 +228,32 @@ public static class Fx
 
         try
         {
-            if (string.Equals(tb.Text, text, StringComparison.Ordinal)) return;
+            var holder = Tokens.GetOrCreateValue(tb);
+            if (holder.PendingText is not null)
+            {
+                if (animate && string.Equals(holder.PendingText, text, StringComparison.Ordinal)) return;
+            }
+            else if (string.Equals(tb.Text, text, StringComparison.Ordinal))
+            {
+                if (!animate) tb.Opacity = 1;
+                return;
+            }
 
             if (!animate || !tb.IsLoaded || string.IsNullOrEmpty(tb.Text))
             {
+                _ = NextToken(tb);
                 tb.Text = text;
+                tb.Opacity = 1;
                 if (animate) FallIn(tb, 0, dy, durMs);
                 return;
             }
 
             int token = NextToken(tb);
+            holder.PendingText = text;
 
             var anim = new DoubleAnimation
             {
-                From = 1,
+                From = tb.Opacity,
                 To = 0,
                 Duration = new Duration(TimeSpan.FromMilliseconds(80)),
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
@@ -247,12 +264,15 @@ public static class Fx
 
             var sb = new Storyboard();
             sb.Children.Add(anim);
+            holder.ActiveStoryboard = sb;
             sb.Completed += (_, _) =>
             {
                 try
                 {
-                    if (!tb.IsLoaded || Tokens.GetOrCreateValue(tb).Value != token) return;
+                    if (!tb.IsLoaded || holder.Value != token) return;
 
+                    holder.PendingText = null;
+                    holder.ActiveStoryboard = null;
                     tb.Text = text;
                     FallIn(tb, 0, dy, durMs);
                 }
@@ -264,6 +284,7 @@ public static class Fx
         {
             try
             {
+                _ = NextToken(tb);
                 tb.Text = text;
                 tb.Opacity = 1;
             }

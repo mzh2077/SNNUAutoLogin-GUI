@@ -28,11 +28,23 @@ internal sealed class LinuxCredentials : ICredentialSource
     {
         if (File.Exists(SettingsPath))
         {
-            await using var file = File.OpenRead(SettingsPath);
-            var saved = await JsonSerializer.DeserializeAsync<AppSettings>(file, AgentClient.Json, ct)
-                ?? throw new IOException("设置文件为空");
-            Validate(saved);
-            Volatile.Write(ref _settings, saved);
+            try
+            {
+                await using var file = File.OpenRead(SettingsPath);
+                var saved = await JsonSerializer.DeserializeAsync<AppSettings>(file, AgentClient.Json, ct)
+                    ?? throw new IOException("设置文件为空");
+                Validate(saved);
+                Volatile.Write(ref _settings, saved);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is JsonException or IOException or InvalidOperationException)
+            {
+                Console.Error.WriteLine($"[LinuxCredentials] 配置文件无效或损坏，已备份并回退默认配置：{ex.Message}");
+                try { File.Move(SettingsPath, SettingsPath + ".corrupt", overwrite: true); } catch { }
+            }
         }
         await LoadMissingPasswordsAsync(ct);
     }
@@ -51,7 +63,7 @@ internal sealed class LinuxCredentials : ICredentialSource
                 var account = AccountFor(key, settings);
                 if (string.IsNullOrEmpty(account) || _passwords.ContainsKey((key, account))) continue;
                 var value = await LinuxProcess.RunAsync("secret-tool",
-                    ["lookup", "application", "snnuautologin", "profile", key, "account", account], lookupBudget.Token);
+                    ["lookup", "--", "application", "snnuautologin", "profile", key, "account", account], lookupBudget.Token);
                 if (!string.IsNullOrEmpty(value)) _passwords.TryAdd((key, account), value);
             }
         }
@@ -89,7 +101,7 @@ internal sealed class LinuxCredentials : ICredentialSource
         _passwords[(key, account)] = password;
         if (!save) return true;
         return await LinuxProcess.RunAsync("secret-tool",
-            ["store", "--label=SNNUAutoLogin", "application", "snnuautologin", "profile", key, "account", account],
+            ["store", "--label=SNNUAutoLogin", "--", "application", "snnuautologin", "profile", key, "account", account],
             ct, password, 15) is not null;
     }
 

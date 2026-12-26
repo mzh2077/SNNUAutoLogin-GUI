@@ -33,9 +33,20 @@ internal static class LinuxCli
             case "service":
                 if (args.Length != 2 || args[1] is not ("start" or "stop" or "status"))
                     throw new ArgumentException("用法：service start|stop|status");
-                string? output = await LinuxProcess.RunAsync("systemctl",
+                var serviceResult = await LinuxProcess.RunWithExitCodeAsync("systemctl",
                     ["--user", args[1], "snnuautologin.service"], ct);
-                if (output is null)
+                if (serviceResult is null)
+                {
+                    Console.Error.WriteLine("无法操作用户服务。请检查服务是否已安装，或手动运行 snnuautologin agent。");
+                    return 2;
+                }
+                var (code, output) = serviceResult.Value;
+                if (args[1] == "status" && code != 4 && output.Length != 0)
+                {
+                    Console.WriteLine(output);
+                    return code;
+                }
+                if (code != 0)
                 {
                     Console.Error.WriteLine("无法操作用户服务。请检查服务是否已安装，或手动运行 snnuautologin agent。");
                     return 2;

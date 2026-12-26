@@ -560,7 +560,8 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         {
             if (kv.Key.Equals("account", StringComparison.OrdinalIgnoreCase)
                 || kv.Key.Equals("password", StringComparison.OrdinalIgnoreCase)
-                || kv.Key.Equals("checkcode", StringComparison.OrdinalIgnoreCase))
+                || kv.Key.Equals("checkcode", StringComparison.OrdinalIgnoreCase)
+                || kv.Key.Equals("yys", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             form[kv.Key] = kv.Value;
@@ -576,6 +577,7 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         // 把登录页 URL 上的 NAS 参数也补一份（有的接入点只认 query 里的值）
         foreach (var kv in ParseQuery(page.BaseUri?.Query ?? ""))
         {
+            if (kv.Key.Equals("yys", StringComparison.OrdinalIgnoreCase)) continue;
             if (!form.ContainsKey(kv.Key)) form[kv.Key] = kv.Value;
         }
 
@@ -895,8 +897,8 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         {
             var idx = part.IndexOf('=');
             if (idx <= 0) continue;
-            var k = Uri.UnescapeDataString(part[..idx]);
-            var v = Uri.UnescapeDataString(part[(idx + 1)..]);
+            var k = WebUtility.UrlDecode(part[..idx]);
+            var v = WebUtility.UrlDecode(part[(idx + 1)..]);
             list.Add(new KeyValuePair<string, string>(k, v));
         }
         return list;

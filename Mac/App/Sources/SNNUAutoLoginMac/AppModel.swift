@@ -74,14 +74,21 @@ final class AppModel: ObservableObject {
 
     // MARK: - 生命周期
 
+    deinit {
+        pollTask?.cancel()
+        toastTask?.cancel()
+    }
+
     func start() {
         guard pollTask == nil else { return }
         pollTask = Task { [weak self] in
-            guard let self else { return }
-            await self.bootstrap()
+            if let self {
+                await self.bootstrap()
+            }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 if Task.isCancelled { break }
+                guard let self else { break }
                 await self.poll()
             }
         }
@@ -330,13 +337,21 @@ final class AppModel: ObservableObject {
     // MARK: - 验证码
 
     func loadCaptcha(refresh: Bool) async {
+        if refresh { pending += 1 }
+        defer { if refresh { pending -= 1 } }
         let command = refresh ? "captcha-refresh" : "captcha"
-        guard let reply = await send(AgentRequest(command: command)) else { return }
+        guard let reply = await send(AgentRequest(command: command)) else {
+            captchaAsked = false
+            return
+        }
         applyStatus(reply.status)
         if let base64 = reply.captcha, let data = Data(base64Encoded: base64), let image = NSImage(data: data) {
             captchaImage = image
-        } else if !reply.success {
-            showToast(reply.message.isEmpty ? "没有可用的验证码" : reply.message)
+        } else {
+            captchaAsked = false
+            if !reply.success {
+                showToast(reply.message.isEmpty ? "没有可用的验证码" : reply.message)
+            }
         }
         if refresh { captchaInput = "" }
     }
@@ -385,6 +400,13 @@ final class AppModel: ObservableObject {
                 _ = await requestSettings(announce: false)
             }
             return false
+        }
+
+        if let updatedVersion = reply.settingsVersion, !updatedVersion.isEmpty {
+            settingsVersion = updatedVersion
+        }
+        if let saved = reply.settings {
+            settings = saved
         }
 
         var followMessage = ""
@@ -535,16 +557,14 @@ final class AppModel: ObservableObject {
 
     func deleteRule() async {
         guard let editingId = selectedRuleId,
-              let index = rules.firstIndex(where: { $0.id == editingId }) else {
+              rules.contains(where: { $0.id == editingId }) else {
             showToast("先在上面的列表里选一条规则")
             return
         }
-        selectedRuleId = nil
         _ = await submitSettings(mutate: { settings in
-            if index < settings.connectionRules.count {
-                settings.connectionRules.remove(at: index)
-            }
+            settings.connectionRules.removeAll { $0.id == editingId }
         }, done: "规则已删除", after: {
+            self.selectedRuleId = nil
             self.fillRule(nil)
         })
     }
