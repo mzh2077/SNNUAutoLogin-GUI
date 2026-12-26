@@ -54,10 +54,22 @@ jobs:
           version="$(printf '%s' "${TAG:-${VERSION_INPUT:-}}" | tr -d ' \t')"
           [[ -n "$version" ]] || { echo "缺少 tag" >&2; exit 2; }
 
+          read_version_at() {
+            local ref="$1"
+            local v
+            v="$(gh api -H "Accept: application/vnd.github.raw" \
+              "repos/$REPO/contents/Directory.Build.props?ref=$ref" 2>/dev/null \
+              | grep -oP '(?<=<SnnuVersion>)[^<]+' | head -1 || true)"
+            if [[ -z "$v" ]]; then
+              v="$(gh api -H "Accept: application/vnd.github.raw" \
+                "repos/$REPO/contents/Windows/SNNUAutoLogin.csproj?ref=$ref" 2>/dev/null \
+                | grep -oP '(?<=<Version>)[^<]+' | head -1 || true)"
+            fi
+            printf '%s' "$v"
+          }
+
           if [[ -z "${VERSION_INPUT:-}" ]]; then
-            VERSION="$(gh api -H "Accept: application/vnd.github.raw" \
-              "repos/$REPO/contents/Windows/SNNUAutoLogin.csproj?ref=$version" \
-              | grep -oP '(?<=<Version>)[^<]+' | head -1)"
+            VERSION="$(read_version_at "$version")"
           else
             VERSION="$VERSION_INPUT"
           fi
@@ -71,9 +83,7 @@ jobs:
               while IFS=$'\t' read -r id sha; do
                 [[ -n "$id" ]] || continue
                 local v
-                v="$(gh api -H "Accept: application/vnd.github.raw" \
-                  "repos/$REPO/contents/Windows/SNNUAutoLogin.csproj?ref=$sha" 2>/dev/null \
-                  | grep -oP '(?<=<Version>)[^<]+' | head -1 || true)"
+                v="$(read_version_at "$sha")"
                 [[ "$v" == "$VERSION" ]] || continue
                 local ok=1 name
                 for name in "$@"; do

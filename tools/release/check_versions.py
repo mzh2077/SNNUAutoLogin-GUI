@@ -33,6 +33,8 @@ def version_code(version):
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     checks = []
 
     def add(label, actual, expected):

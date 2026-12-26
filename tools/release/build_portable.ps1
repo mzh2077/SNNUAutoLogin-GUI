@@ -9,8 +9,8 @@
 )
 $ErrorActionPreference = 'Stop'
 $project = Join-Path $PSScriptRoot '..\..\Windows\SNNUAutoLogin.csproj'
-[xml]$projectXml = Get-Content -LiteralPath $project -Encoding UTF8 -Raw
-$version = $projectXml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+[xml]$propsXml = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\Directory.Build.props') -Encoding UTF8 -Raw
+$version = $propsXml.Project.PropertyGroup.SnnuVersion | Where-Object { $_ } | Select-Object -First 1
 $assembly = 'SNNUAutoLogin'
 if ($AssemblySuffix) { $assembly = "SNNUAutoLogin$AssemblySuffix" }
 $name = if ($StageOnly) { "$assembly-InstallerPayload-win-x64" } else { "$assembly-Portable-$version-win-x64" }

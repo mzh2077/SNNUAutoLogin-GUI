@@ -5,13 +5,13 @@
 #     Contents/Resources/agent/snnuautologin .NET 自包含后台（复用 Shared 核心）
 #
 # 用法：bash Mac/packaging/build_app.sh [VERSION] [OUTPUT_DIR]
-# 未指定 VERSION 时读取 Windows/SNNUAutoLogin.csproj 里的 <Version>。
+# 未指定 VERSION 时读取 Directory.Build.props 里的 <SnnuVersion>。
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 version="${1:-}"
 if [[ -z "$version" ]]; then
-    version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$root/Windows/SNNUAutoLogin.csproj" | head -1)"
+    version="$(sed -n 's:.*<SnnuVersion>\(.*\)</SnnuVersion>.*:\1:p' "$root/Directory.Build.props" | head -1)"
 fi
 [[ -n "$version" ]] || { echo "无法确定版本号" >&2; exit 2; }
 
