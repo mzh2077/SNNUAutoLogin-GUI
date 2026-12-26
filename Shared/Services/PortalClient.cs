@@ -778,7 +778,7 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         if (string.IsNullOrWhiteSpace(url)) return null;
         url = url.Trim();
 
-        if (!url.StartsWith("/", StringComparison.Ordinal)
+        if (!url.StartsWith('/')
             && Uri.TryCreate(url, UriKind.Absolute, out var abs))
             return abs.Scheme is "http" or "https" ? abs.ToString() : null;
         if (baseUri is null) return url;
@@ -853,7 +853,7 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         return text;
     }
 
-    private static IEnumerable<KeyValuePair<string, string>> ParseQuery(string query)
+    private static List<KeyValuePair<string, string>> ParseQuery(string query)
     {
         var list = new List<KeyValuePair<string, string>>();
         if (string.IsNullOrEmpty(query)) return list;

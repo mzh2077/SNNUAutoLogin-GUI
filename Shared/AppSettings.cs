@@ -16,10 +16,10 @@ public sealed class AppSettings
     public int CheckIntervalSeconds { get; set; } = 8;
 
     /// <summary>定时重新认证间隔（小时），0 表示关闭。</summary>
-    public int ReauthenticateIntervalHours { get; set; } = 0;
+    public int ReauthenticateIntervalHours { get; set; }
 
     /// <summary>同时在线设备监测开关。默认关闭，老用户升级后行为与从前完全一致。</summary>
-    public bool DeviceGuardEnabled { get; set; } = false;
+    public bool DeviceGuardEnabled { get; set; }
 
     /// <summary>设备数阈值。语义是「设备数 &gt; 阈值」才触发。</summary>
     public int DeviceGuardThreshold { get; set; } = 2;

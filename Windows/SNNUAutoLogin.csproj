@@ -13,8 +13,6 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
-    <Nullable>enable</Nullable>
-    <LangVersion>latest</LangVersion>
     <AssemblyName>SNNUAutoLogin</AssemblyName>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <EnableMsixTooling>true</EnableMsixTooling>

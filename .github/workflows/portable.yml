@@ -46,6 +46,8 @@ jobs:
           dotnet-version: 8.0.x
       - name: Cross-platform version consistency check
         run: python -X utf8 tools/release/check_versions.py
+      - name: Verify Core formatting
+        run: dotnet format Shared/SNNUAutoLogin.Core.csproj --verify-no-changes
       - name: AgentHost contract and concurrency conflict tests
         run: dotnet run --project tests/AgentHostTests -c Release
       - name: Startup registration and login regression tests

@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 
 namespace SNNUAutoLogin.Services;
 
-internal sealed class OperationLifetime
+internal sealed class OperationLifetime : IAsyncDisposable
 {
     private readonly object _gate = new();
     private readonly CancellationTokenSource _shutdown = new();
@@ -34,6 +34,8 @@ internal sealed class OperationLifetime
             return _stop = StopCoreAsync();
         }
     }
+
+    public ValueTask DisposeAsync() => new(StopAsync());
 
     private async Task StopCoreAsync()
     {

@@ -227,11 +227,10 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     /// </summary>
     public async Task<bool?> TryDisconnectForGuardAsync(int port, CancellationToken ct = default)
     {
-        using var operation = _operations.TryEnter();
+        using var operation = _operations.TryEnter(ct);
         if (operation is null) return null;
 
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, operation.Token);
-        var token = linked.Token;
+        var token = operation.Token;
         if (!await WaitForGateAsync(token).ConfigureAwait(false)) return null;
 
         try
