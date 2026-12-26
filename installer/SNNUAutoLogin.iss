@@ -10,10 +10,10 @@
 #define AppName        "SNNU 校园网助手"
 #define AppNameEn      "SNNUAutoLogin"
 #ifndef AppVer
-  #define AppVer       "2.1.0"
+  #define AppVer       "2.1.1"
 #endif
 #ifndef AppVerFull
-  #define AppVerFull   "2.1.0.0"
+  #define AppVerFull   "2.1.1.0"
 #endif
 #ifndef AppExe
   #define AppExe       "SNNUAutoLogin.exe"
@@ -216,6 +216,13 @@ end;
 function InitializeSetup(): Boolean;
 begin
   WasRunning := KillRunningInstance;
+  Result := True;
+end;
+
+{ 卸载前同样先结束托盘驻留进程，避免 AppMutex 拦住卸载（尤其静默卸载） }
+function InitializeUninstall(): Boolean;
+begin
+  KillRunningInstance;
   Result := True;
 end;
 

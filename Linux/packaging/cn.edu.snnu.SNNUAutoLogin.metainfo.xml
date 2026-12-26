@@ -46,6 +46,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="2.1.1" date="2026-12-26">
+      <description>
+        <p>全平台代码审查与稳定性、安全及并发修复（Windows / Linux / macOS / Android / CI）。</p>
+      </description>
+    </release>
     <release version="2.1.0" date="2026-12-18">
       <description>
         <p>GTK4 与 libadwaita 界面重构：状态头、快捷设置、在线设备与最近事件，设置三页与连接规则编辑，新增开机自动启动、系统通知与 --demo 演示模式。</p>

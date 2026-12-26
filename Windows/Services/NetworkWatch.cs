@@ -91,12 +91,14 @@ public sealed class NetworkWatch : IDisposable
     private void OnDebounceTick(DispatcherQueueTimer sender, object args)
     {
         sender.Stop();
+        Volatile.Write(ref _cooldown, 0);
         if (Interlocked.Exchange(ref _pending, 0) == 1 && !_disposed)
         {
-            TriggerAndArmCooldown();
-            return;
+            if (Interlocked.CompareExchange(ref _cooldown, 1, 0) == 0)
+            {
+                TriggerAndArmCooldown();
+            }
         }
-        Volatile.Write(ref _cooldown, 0);
     }
 
     public void Dispose()

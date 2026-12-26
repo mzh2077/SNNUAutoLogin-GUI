@@ -38,10 +38,9 @@ def confirm(
         dialog.add_response("confirm", confirm_label)
         _set_appearance(dialog, "confirm", destructive)
         default = "cancel" if destructive else "confirm"
-        close = "confirm" if destructive else "cancel"
         try:
             dialog.set_default_response(default)
-            dialog.set_close_response(close)
+            dialog.set_close_response("cancel")
         except Exception:
             pass
 

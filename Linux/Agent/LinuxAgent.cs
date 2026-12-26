@@ -17,6 +17,9 @@ internal sealed class LinuxAgent : IAsyncDisposable
     private readonly DeviceManager _devices;
     private readonly DeviceGuardService _guard;
     private readonly Dictionary<string, OnlineDevice> _deviceTokens = new(StringComparer.Ordinal);
+    private readonly object _deviceTokensGate = new();
+    private readonly SemaphoreSlim _settingsGate = new(1, 1);
+    private readonly SemaphoreSlim _connectionSlots = new(16, 16);
     private bool _credentialsLoaded;
     private readonly bool _autoStart;
     private Guid _settingsVersion = Guid.NewGuid();
@@ -61,17 +64,56 @@ internal sealed class LinuxAgent : IAsyncDisposable
             _guard.Start();
             using var watcherStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var watcher = _network.WatchAsync(NetworkChanged, watcherStop.Token);
+            var activeConnections = new List<Task>();
+            var connectionsGate = new object();
             try
             {
                 while (!ct.IsCancellationRequested)
                 {
-                    using var connection = await listener.AcceptAsync(ct);
-                    await ServeAsync(connection, ct);
+                    await _connectionSlots.WaitAsync(ct);
+                    Socket connection;
+                    try
+                    {
+                        connection = await listener.AcceptAsync(ct);
+                    }
+                    catch (SocketException)
+                    {
+                        _connectionSlots.Release();
+                        await Task.Delay(50, ct);
+                        continue;
+                    }
+                    catch
+                    {
+                        _connectionSlots.Release();
+                        throw;
+                    }
+
+                    Task task = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            using (connection)
+                                await ServeAsync(connection, ct);
+                        }
+                        finally
+                        {
+                            _connectionSlots.Release();
+                        }
+                    }, CancellationToken.None);
+
+                    lock (connectionsGate)
+                    {
+                        activeConnections.RemoveAll(t => t.IsCompleted);
+                        activeConnections.Add(task);
+                    }
                 }
             }
             finally
             {
                 await watcherStop.CancelAsync();
+                Task[] pending;
+                lock (connectionsGate) pending = [.. activeConnections];
+                try { await Task.WhenAll(pending); } catch { }
                 await watcher;
             }
         }
@@ -108,15 +150,43 @@ internal sealed class LinuxAgent : IAsyncDisposable
         AgentReply response;
         try
         {
-            using var readBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            readBudget.CancelAfter(TimeSpan.FromSeconds(5));
-            var request = await AgentClient.ReadAsync<AgentRequest>(stream, readBudget.Token);
-            response = await DispatchAsync(request, ct);
+            AgentRequest request;
+            using (var readBudget = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                readBudget.CancelAfter(TimeSpan.FromSeconds(5));
+                try
+                {
+                    request = await AgentClient.ReadAsync<AgentRequest>(stream, readBudget.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+
+            using var requestBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            requestBudget.CancelAfter(TimeSpan.FromSeconds(70));
+            try
+            {
+                response = await DispatchAsync(request, requestBudget.Token);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                response = new(false, "操作超时");
+            }
         }
-        catch (OperationCanceledException) { return; }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException)
         {
             response = new(false, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[LinuxAgent] 处理请求异常：{ex}");
+            response = new(false, "后台处理请求失败");
         }
         try
         {
@@ -134,24 +204,40 @@ internal sealed class LinuxAgent : IAsyncDisposable
             case "status":
                 return StatusReply();
             case "settings":
-                return new(true) { Settings = _credentials.Settings, SettingsVersion = _settingsVersion, Status = Status() };
-            case "save-settings":
-                if (request.SettingsVersion != _settingsVersion)
-                    return new(false, "设置已在另一入口修改，请重新加载。");
-                var settings = request.Settings ?? throw new InvalidOperationException("设置为空");
-                var previous = _credentials.Settings;
-                await _credentials.SaveSettingsAsync(settings, ct);
-                if (settings.AutoStart != previous.AutoStart
-                    && !LinuxAutoStart.TryApply(settings.AutoStart, out string autoStartError))
+                await _settingsGate.WaitAsync(ct);
+                try
                 {
-                    await _credentials.SaveSettingsAsync(previous, ct);
-                    return new(false, autoStartError);
+                    return new(true) { Settings = _credentials.Settings, SettingsVersion = _settingsVersion, Status = Status() };
                 }
-                _settingsVersion = Guid.NewGuid();
-                await _credentials.LoadMissingPasswordsAsync(ct);
-                _login.InvalidateNetwork();
-                _ = _guard.EvaluateAsync();
-                return StatusReply();
+                finally
+                {
+                    _settingsGate.Release();
+                }
+            case "save-settings":
+                await _settingsGate.WaitAsync(ct);
+                try
+                {
+                    if (request.SettingsVersion != _settingsVersion)
+                        return new(false, "设置已在另一入口修改，请重新加载。");
+                    var settings = request.Settings ?? throw new InvalidOperationException("设置为空");
+                    var previous = _credentials.Settings;
+                    await _credentials.SaveSettingsAsync(settings, ct);
+                    if (settings.AutoStart != previous.AutoStart
+                        && !LinuxAutoStart.TryApply(settings.AutoStart, out string autoStartError))
+                    {
+                        await _credentials.SaveSettingsAsync(previous, ct);
+                        return new(false, autoStartError);
+                    }
+                    _settingsVersion = Guid.NewGuid();
+                    await _credentials.LoadMissingPasswordsAsync(ct);
+                    _login.InvalidateNetwork();
+                    _ = _guard.EvaluateAsync();
+                    return StatusReply();
+                }
+                finally
+                {
+                    _settingsGate.Release();
+                }
             case "unlock":
                 await _credentials.LoadMissingPasswordsAsync(ct);
                 _login.RequestImmediateCheck();
@@ -180,7 +266,12 @@ internal sealed class LinuxAgent : IAsyncDisposable
                 await _devices.RefreshAsync(port ?? _profiles.Resolve().Port, ct);
                 return DevicesReply();
             case "device-offline":
-                if (!_deviceTokens.TryGetValue(request.Device ?? "", out var device) || !device.CanForceOffline || device.IsCurrent)
+                OnlineDevice? device;
+                lock (_deviceTokensGate)
+                {
+                    _deviceTokens.TryGetValue(request.Device ?? "", out device);
+                }
+                if (device is null || !device.CanForceOffline || device.IsCurrent)
                     return new(false, "设备列表已过期或该设备为本机，请先刷新列表。");
                 bool removed = await _devices.TakeOfflineAsync(device, ct);
                 return DevicesReply(removed);
@@ -193,7 +284,7 @@ internal sealed class LinuxAgent : IAsyncDisposable
                 bool disconnected = await _devices.DisconnectSelfAsync(ct);
                 if (disconnected)
                 {
-                    _deviceTokens.Clear();
+                    lock (_deviceTokensGate) _deviceTokens.Clear();
                     _login.RequestImmediateCheck();
                     return new(true, "已断开本机") { Devices = Array.Empty<DeviceView>(), Status = Status() };
                 }
@@ -224,14 +315,18 @@ internal sealed class LinuxAgent : IAsyncDisposable
 
     private AgentReply DevicesReply(bool operationSucceeded = true)
     {
-        _deviceTokens.Clear();
-        var devices = _devices.Devices.Select(device =>
+        DeviceView[] devices;
+        lock (_deviceTokensGate)
         {
-            string token = Guid.NewGuid().ToString("N");
-            _deviceTokens.Add(token, device);
-            return new DeviceView(token, device.DisplayName, device.Ip, device.Mac, device.LoginTime,
-                device.IsCurrent, device.CanForceOffline, device.Status);
-        }).ToArray();
+            _deviceTokens.Clear();
+            devices = _devices.Devices.Select(device =>
+            {
+                string token = Guid.NewGuid().ToString("N");
+                _deviceTokens.Add(token, device);
+                return new DeviceView(token, device.DisplayName, device.Ip, device.Mac, device.LoginTime,
+                    device.IsCurrent, device.CanForceOffline, device.Status);
+            }).ToArray();
+        }
         bool ok = _devices.State == DeviceListState.Ready && operationSucceeded;
         string error = ok ? "" : string.IsNullOrEmpty(_devices.Error) ? "操作失败，请刷新设备列表。" : _devices.Error;
         return new(ok, error) { Devices = devices, Status = Status() };
@@ -243,5 +338,7 @@ internal sealed class LinuxAgent : IAsyncDisposable
         _ports.Dispose();
         _probe.Dispose();
         _portal.Dispose();
+        _settingsGate.Dispose();
+        _connectionSlots.Dispose();
     }
 }

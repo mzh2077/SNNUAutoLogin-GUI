@@ -60,6 +60,8 @@ public sealed class StayAwake : IDisposable
         try { _signal.Set(); } catch (ObjectDisposedException) { }
     }
 
+    private bool _reassert;
+
     /// <summary>
     /// 睡眠唤醒后重新申领一次：执行状态请求在系统睡眠期间会被丢弃，
     /// 而本线程还以为自己拿着，需要强制回一次。
@@ -68,7 +70,7 @@ public sealed class StayAwake : IDisposable
     {
         if (_disposed) return;
 
-        lock (_gate) _active = false;
+        lock (_gate) _reassert = true;
 
         try { _signal.Set(); } catch (ObjectDisposedException) { }
     }
@@ -79,16 +81,20 @@ public sealed class StayAwake : IDisposable
 
         while (true)
         {
-            _signal.WaitOne();
+            try { _signal.WaitOne(); }
+            catch (ObjectDisposedException) { break; }
 
             bool want;
+            bool reassert;
             lock (_gate)
             {
                 if (_disposed) break;
                 want = _wanted;
+                reassert = _reassert;
+                _reassert = false;
             }
 
-            if (want == _active) continue;
+            if (!reassert && want == _active) continue;
 
             uint flag = want ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED : ES_CONTINUOUS;
             uint result = SetThreadExecutionState(flag);
@@ -98,6 +104,7 @@ public sealed class StayAwake : IDisposable
             if (result == 0)
             {
                 // 系统拒绝（极少见）：保持原状态，下次 Set 再试
+                if (reassert) lock (_gate) _reassert = true;
                 continue;
             }
 

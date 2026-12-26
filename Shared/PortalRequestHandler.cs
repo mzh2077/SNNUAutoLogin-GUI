@@ -25,6 +25,7 @@ internal sealed class PortalRequestHandler(HttpMessageHandler transport, Action<
     {
         var current = request;
         var redirects = new List<HttpRequestMessage>();
+        HttpRequestMessage? returnedRequest = null;
         try
         {
             for (int count = 0; ; count++)
@@ -50,11 +51,15 @@ internal sealed class PortalRequestHandler(HttpMessageHandler transport, Action<
                 response.RequestMessage ??= current;
                 var code = (int)response.StatusCode;
                 if (code is not (301 or 302 or 303 or 307 or 308) || response.Headers.Location is not { } location)
+                {
+                    returnedRequest = response.RequestMessage;
                     return response;
+                }
 
                 using (response)
                 {
-                    var target = new Uri(current.RequestUri!, location);
+                    if (!Uri.TryCreate(current.RequestUri!, location, out var target))
+                        throw new HttpRequestException("门户重定向地址格式无效");
                     Note($"HTTP redirect {code} -> {Address(target)}");
                     var method = current.Method;
                     var content = current.Content;
@@ -80,6 +85,7 @@ internal sealed class PortalRequestHandler(HttpMessageHandler transport, Action<
         {
             foreach (var redirect in redirects)
             {
+                if (ReferenceEquals(redirect, returnedRequest)) continue;
                 redirect.Content = null;
                 redirect.Dispose();
             }

@@ -220,12 +220,14 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
         catch (OperationCanceledException)
         {
             SetDeviceStatus(device, "在线");
+            RestoreOperableIfSnapshotValid(version);
             SetState(DeviceListState.Idle, "", version);
             return false;
         }
         catch (Exception ex)
         {
             SetDeviceStatus(device, "在线");
+            RestoreOperableIfSnapshotValid(version);
             SetState(DeviceListState.Failed, ex.Message, version);
             return false;
         }
@@ -268,6 +270,7 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
 
             if (!ok)
             {
+                RestoreOperableIfSnapshotValid(version);
                 SetState(DeviceListState.Failed, "断开失败，请检查是否仍在校园网内", version);
                 return false;
             }
@@ -279,17 +282,28 @@ public sealed class DeviceManager : IDisposable, IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
+            RestoreOperableIfSnapshotValid(version);
             SetState(DeviceListState.Idle, "", version);
             return false;
         }
         catch (Exception ex)
         {
+            RestoreOperableIfSnapshotValid(version);
             SetState(DeviceListState.Failed, ex.Message, version);
             return false;
         }
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private void RestoreOperableIfSnapshotValid(int version)
+    {
+        lock (_snapshotGate)
+        {
+            if (version == _networkVersion && _snapshot is not null)
+                _canOperate = true;
         }
     }
 

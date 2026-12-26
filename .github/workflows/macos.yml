@@ -41,10 +41,16 @@ jobs:
       - name: Resolve version
         id: version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          version="${{ inputs.version }}"
+          version="${INPUT_VERSION:-}"
           if [[ -z "$version" ]]; then
             version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Windows/SNNUAutoLogin.csproj | head -1)"
+          fi
+          if [[ -z "$version" || ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([~-][A-Za-z0-9.]+)?$ ]]; then
+            echo "Invalid or empty version: $version" >&2
+            exit 1
           fi
           printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
           echo "版本 $version"
@@ -78,7 +84,9 @@ jobs:
       - name: Swift package tests
         run: swift test --package-path Mac/App
       - name: Package app bundle
-        run: bash Mac/packaging/build_app.sh "${{ steps.version.outputs.value }}"
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.value }}
+        run: bash Mac/packaging/build_app.sh "$PACKAGE_VERSION"
       - name: Verify bundle
         shell: bash
         run: |

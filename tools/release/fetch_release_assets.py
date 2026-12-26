@@ -119,7 +119,9 @@ def main():
     todo = 0
     for r in rels:
         sums = {}
-        sf = [x for x in r["assets"] if x["name"].startswith("SHA256SUMS")]
+        sf = [x for x in r["assets"] if x["name"] == "SHA256SUMS.txt"]
+        if not sf:
+            sf = [x for x in r["assets"] if x["name"].startswith("SHA256SUMS")]
         if sf:
             dest = os.path.join(CACHE, "SHA256SUMS-%s.txt" % r["tag_name"])
             if os.path.exists(dest) and os.path.getsize(dest) > 20:

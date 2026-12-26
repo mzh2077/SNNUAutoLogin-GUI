@@ -76,6 +76,13 @@ public sealed class MonitorService : Service
             return StartCommandResult.NotSticky;
         }
 
+        // Android 8–11 每次 StartForegroundService() 都要求对应一次 StartForeground()，即使服务已在运行
+        if (_runtime is not null)
+        {
+            StartForeground(NotificationId, BuildNotification(_runtime.NotificationText()));
+            _runtime.ResumeBackground();
+        }
+
         if (intent?.Action == ActionReconnect)
         {
             _runtime?.Access.ApplyProcessNetworkBinding();
@@ -242,7 +249,16 @@ public sealed class MonitorService : Service
         {
             _connectivity = (ConnectivityManager?)GetSystemService(ConnectivityService);
             if (_connectivity is null) return;
-            _networkCallback = new NetworkWatcher(ScheduleNetworkCheck);
+            _networkCallback = OperatingSystem.IsAndroidVersionAtLeast(31)
+                ? new NetworkWatcher(
+                    ScheduleNetworkCheck,
+                    (net, caps) => _runtime?.Access.UpdateTrackedWifi(net, caps),
+                    net => _runtime?.Access.ClearTrackedWifi(net),
+                    ConnectivityManager.NetworkCallback.FlagIncludeLocationInfo)
+                : new NetworkWatcher(
+                    ScheduleNetworkCheck,
+                    (net, caps) => _runtime?.Access.UpdateTrackedWifi(net, caps),
+                    net => _runtime?.Access.ClearTrackedWifi(net));
             var request = new NetworkRequest.Builder()
                 .AddTransportType(TransportType.Wifi)!
                 .Build()!;
@@ -348,11 +364,46 @@ public sealed class MonitorService : Service
     private sealed class NetworkWatcher : ConnectivityManager.NetworkCallback
     {
         private readonly Action _changed;
+        private readonly Action<Network, NetworkCapabilities?> _onAvailable;
+        private readonly Action<Network> _onLost;
 
-        public NetworkWatcher(Action changed) => _changed = changed;
+        public NetworkWatcher(
+            Action changed,
+            Action<Network, NetworkCapabilities?> onAvailable,
+            Action<Network> onLost)
+        {
+            _changed = changed;
+            _onAvailable = onAvailable;
+            _onLost = onLost;
+        }
 
-        public override void OnAvailable(Network network) => _changed();
+        [System.Runtime.Versioning.SupportedOSPlatform("android31.0")]
+        public NetworkWatcher(
+            Action changed,
+            Action<Network, NetworkCapabilities?> onAvailable,
+            Action<Network> onLost,
+            int flags) : base(flags)
+        {
+            _changed = changed;
+            _onAvailable = onAvailable;
+            _onLost = onLost;
+        }
 
-        public override void OnLost(Network network) => _changed();
+        public override void OnAvailable(Network network)
+        {
+            _onAvailable(network, null);
+            _changed();
+        }
+
+        public override void OnCapabilitiesChanged(Network network, NetworkCapabilities networkCapabilities)
+        {
+            _onAvailable(network, networkCapabilities);
+        }
+
+        public override void OnLost(Network network)
+        {
+            _onLost(network);
+            _changed();
+        }
     }
 }

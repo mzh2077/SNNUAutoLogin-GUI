@@ -51,14 +51,30 @@ public static class WifiAutoConnectPlanner
             return null;
 
         int currentRuleIndex = -1;
+        string? activeSsid = null;
         if (currentKind == NetworkAccessKind.Wireless
             && currentSsidReliable
             && !string.IsNullOrWhiteSpace(currentSsid))
         {
-            string active = currentSsid.Trim();
+            activeSsid = currentSsid.Trim();
+        }
+        else
+        {
+            foreach (var net in available)
+            {
+                if (net is { IsConnected: true } && !string.IsNullOrWhiteSpace(net.Ssid))
+                {
+                    activeSsid = net.Ssid.Trim();
+                    break;
+                }
+            }
+        }
+
+        if (activeSsid is not null)
+        {
             for (int i = 0; i < orderedSsidRules.Count; i++)
             {
-                if (string.Equals(orderedSsidRules[i].Ssid?.Trim(), active, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(orderedSsidRules[i].Ssid?.Trim(), activeSsid, StringComparison.OrdinalIgnoreCase))
                 {
                     currentRuleIndex = i;
                     break;
@@ -68,6 +84,11 @@ public static class WifiAutoConnectPlanner
             // 当前已连着非规则内的无线网络（如个人手机热点），不强行切走
             if (currentRuleIndex < 0)
                 return null;
+        }
+        else if (currentKind == NetworkAccessKind.Wireless)
+        {
+            // 已连接无线但 SSID 不可靠且无法从可见列表确认，不强行切走
+            return null;
         }
 
         for (int i = 0; i < orderedSsidRules.Count; i++)
@@ -83,7 +104,7 @@ public static class WifiAutoConnectPlanner
             AvailableWifiNetwork? best = null;
             foreach (var net in available)
             {
-                if (net is null || !net.Connectable) continue;
+                if (net is null || !net.Connectable || net.IsConnected) continue;
                 if (!net.HasProfile && !net.IsOpenNetwork) continue;
                 if (!string.Equals(net.Ssid?.Trim(), want, StringComparison.OrdinalIgnoreCase)) continue;
 

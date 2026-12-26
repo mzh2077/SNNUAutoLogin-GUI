@@ -100,10 +100,11 @@ internal sealed class MacCredentials : ICredentialSource
         if (string.IsNullOrEmpty(password)) throw new InvalidOperationException("密码为空");
         _passwords[(key, account)] = password;
         if (!save) return true;
-        return await MacProcess.RunAsync("/usr/bin/security",
-            ["add-generic-password", "-U", "-s", KeychainService,
-                "-a", KeychainAccount(key, account), "-w", password],
-            ct, seconds: 15) is not null;
+        // 通过 /usr/bin/security -i 标准输入 + -X <hex> 写入钥匙串，避免明文密码出现在命令行参数 (argv) 中
+        string hexPassword = Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(password));
+        string escapedAccount = KeychainAccount(key, account).Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "");
+        string command = $"add-generic-password -U -s \"{KeychainService}\" -a \"{escapedAccount}\" -X {hexPassword}\n";
+        return await MacProcess.RunAsync("/usr/bin/security", ["-i"], ct, input: command, seconds: 15) is not null;
     }
 
     private static void Validate(AppSettings settings)

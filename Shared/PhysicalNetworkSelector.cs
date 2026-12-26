@@ -153,7 +153,13 @@ public static class PhysicalNetworkSelector
                         }
 
                         socket.Bind(new IPEndPoint(candidate.Address, 0));
-                        await socket.ConnectAsync(new IPEndPoint(targetIp, context.DnsEndPoint.Port), ct)
+                        using var attemptCts = candidates.Count > 1
+                            ? CancellationTokenSource.CreateLinkedTokenSource(ct)
+                            : null;
+                        attemptCts?.CancelAfter(TimeSpan.FromSeconds(2));
+                        await socket.ConnectAsync(
+                                new IPEndPoint(targetIp, context.DnsEndPoint.Port),
+                                attemptCts?.Token ?? ct)
                             .ConfigureAwait(false);
                         return new NetworkStream(socket, ownsSocket: true);
                     }

@@ -54,7 +54,12 @@ internal static class MacProcess
             catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return null; }
             finally
             {
-                if (!process.HasExited) process.Kill(entireProcessTree: true);
+                try
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception) { }
             }
         }
     }

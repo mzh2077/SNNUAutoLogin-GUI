@@ -411,8 +411,8 @@ public sealed partial class MainActivity : AppCompatActivity
         {
             if (v is null || insets is null) return insets!;
             var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars())!;
-            v!.SetPadding(0, bars.Top, 0, bars.Bottom);
-            return insets!;
+            v!.SetPadding(bars.Left, bars.Top, bars.Right, bars.Bottom);
+            return WindowInsetsCompat.Consumed!;
         }
     }
 

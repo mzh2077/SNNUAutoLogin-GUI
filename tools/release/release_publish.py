@@ -126,8 +126,9 @@ def main():
         print("无 GITEE_TOKEN，跳过 Gitee")
         return 0
     api = "https://gitee.com/api/v5/repos/%s/%s" % (GITEE_OWNER, GITEE_REPO)
-    q = "?access_token=" + urllib.parse.quote(tok)
-    grels = {r["tag_name"]: r for r in call(api + "/releases?per_page=100" + "&access_token=" + tok)}
+    tok_q = urllib.parse.quote(tok, safe="")
+    q = "?access_token=" + tok_q
+    grels = {r["tag_name"]: r for r in call(api + "/releases?per_page=100&access_token=" + tok_q)}
     if a.tag in grels:
         gid = grels[a.tag]["id"]
         call(api + "/releases/%d" % gid, "PATCH",
@@ -141,18 +142,21 @@ def main():
         gid = r["id"]
         print("Gitee release 已创建 id=%d" % gid)
 
-    ghave = set()
+    ghave = {}
     try:
-        for x in call(api + "/releases/%d/attach_files" % gid + "?access_token=" + tok):
-            ghave.add(x.get("title") or x.get("name") or "")
+        for x in call(api + "/releases/%d/attach_files?access_token=%s" % (gid, tok_q)):
+            ghave[x.get("title") or x.get("name") or ""] = x.get("id")
     except RuntimeError:
         pass
     for name, data in ((exe_name, exe_blob), (portable_name, portable_blob), ("SHA256SUMS.txt", sums_blob)):
         if name in ghave:
-            print("  跳过（已上传）%s" % name)
-            continue
+            if name == "SHA256SUMS.txt" and ghave[name]:
+                call(api + "/releases/%d/attach_files/%d?access_token=%s" % (gid, ghave[name], tok_q), "DELETE")
+            else:
+                print("  跳过（已上传）%s" % name)
+                continue
         mp, ct = multipart(name, data)
-        out = call(api + "/releases/%d/attach_files?access_token=%s" % (gid, tok),
+        out = call(api + "/releases/%d/attach_files?access_token=%s" % (gid, tok_q),
                    "POST", mp, {"Content-Type": ct}, timeout=1800)
         print("  上传 %s" % name)
     print("\n完成：https://gitee.com/%s/%s/releases/tag/%s" % (GITEE_OWNER, GITEE_REPO, a.tag))

@@ -79,5 +79,6 @@ jobs:
           name: SNNUAutoLogin-Release-win-x64
           path: |
             artifacts/SNNUAutoLogin-Setup-*.exe
+            artifacts/SNNUAutoLogin-Portable-*.zip
             artifacts/SHA256SUMS.txt
             artifacts/windows-ui/**

@@ -115,8 +115,8 @@ public sealed partial class MainActivity
                 StartActivity(AppDetailsIntent());
                 return;
             }
-            var intent = new Intent(Android.Provider.Settings.ActionAppNotificationSettings,
-                Android.Net.Uri.Parse("package:" + PackageName));
+            var intent = new Intent(Android.Provider.Settings.ActionAppNotificationSettings)
+                .PutExtra(Android.Provider.Settings.ExtraAppPackage, PackageName);
             StartActivity(intent);
         }
         catch (Exception)

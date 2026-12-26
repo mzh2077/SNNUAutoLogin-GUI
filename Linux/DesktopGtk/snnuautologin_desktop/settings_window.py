@@ -51,6 +51,10 @@ def _connect_focus_commit(widget: Any, callback: Callable[[], None]) -> None:
 
 def _has_focus(widget: Any) -> bool:
     try:
+        flags = widget.get_state_flags()
+        if hasattr(Gtk, "StateFlags") and hasattr(Gtk.StateFlags, "FOCUS_WITHIN"):
+            if bool(flags & Gtk.StateFlags.FOCUS_WITHIN):
+                return True
         return bool(widget.has_focus())
     except Exception:
         return False
@@ -67,6 +71,7 @@ class SettingsWindow(Adw.PreferencesWindow):
         )
         self._parent = parent
         self._syncing = False
+        self._closed = False
         self._rules_snapshot: Any = None
         self._rule_rows: list[Any] = []
         self._rule_editor: Any = None
@@ -119,11 +124,14 @@ class SettingsWindow(Adw.PreferencesWindow):
             self._parent._reload_settings(announce=True)
 
     def _on_close(self, *_args: Any) -> bool:
+        self._closed = True
         if hasattr(self._parent, "remove_settings_listener"):
             self._parent.remove_settings_listener(self._listener)
         return False
 
     def _on_parent_changed(self) -> None:
+        if self._closed:
+            return
         self._sync_from_parent()
 
     # ---------------------------------------------------------------- 账号页
@@ -146,11 +154,13 @@ class SettingsWindow(Adw.PreferencesWindow):
 
         self._entry_account = Adw.EntryRow(title=S.Settings.student_id)
         _safe_connect(self._entry_account, "apply", lambda *_: self._commit_account())
+        _safe_connect(self._entry_account, "entry-activated", lambda *_: self._commit_account())
         _connect_focus_commit(self._entry_account, self._commit_account)
         group.add(self._entry_account)
 
         self._entry_password = Adw.PasswordEntryRow(title=S.Settings.password)
         _safe_connect(self._entry_password, "apply", lambda *_: self._commit_password())
+        _safe_connect(self._entry_password, "entry-activated", lambda *_: self._commit_password())
         _connect_focus_commit(self._entry_password, self._commit_password)
         group.add(self._entry_password)
 
@@ -203,6 +213,8 @@ class SettingsWindow(Adw.PreferencesWindow):
             return
 
         def finished(reply: dict) -> None:
+            if self._closed:
+                return
             if reply.get("success"):
                 self._entry_password.set_text("")
                 self._toast(reply.get("message") or S.Main.password_saved)

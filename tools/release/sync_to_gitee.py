@@ -245,9 +245,12 @@ def _gitee_asset_same(asset, old):
 def sync_releases(dry, only=None):
     log("\n[2/3] 读取 GitHub release")
     rels = gh_api("/repos/%s/releases?per_page=60" % GH_REPO)
-    targets = [r for r in rels if r["tag_name"].startswith(TAG_PREFIXES) and not r["draft"]]
     if only:
-        targets = [r for r in targets if r["tag_name"] in only]
+        targets = [r for r in rels if not r["draft"] and r["tag_name"] in only]
+        if not targets:
+            raise RuntimeError("未找到指定 release tag: %s" % ", ".join(sorted(only)))
+    else:
+        targets = [r for r in rels if r["tag_name"].startswith(TAG_PREFIXES) and not r["draft"]]
     targets.sort(key=lambda r: [int(x) for x in re.findall(r"\d+", r["tag_name"])])
     log("  命中 %d 个版本: %s" % (len(targets), ", ".join(r["tag_name"] for r in targets)))
 

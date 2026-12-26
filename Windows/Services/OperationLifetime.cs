@@ -54,6 +54,7 @@ internal sealed class OperationLifetime
     {
         private readonly OperationLifetime _owner;
         private readonly CancellationTokenSource? _linked;
+        private int _disposed;
         public CancellationToken Token { get; }
 
         internal Lease(OperationLifetime owner, CancellationTokenSource? linked, CancellationToken token)
@@ -65,6 +66,7 @@ internal sealed class OperationLifetime
 
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _linked?.Dispose();
             _owner.Leave();
         }

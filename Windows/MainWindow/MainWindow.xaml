@@ -17,12 +17,6 @@
     -->
     <Grid x:Name="Root" IsTabStop="True">
         <Grid.Resources>
-            <StaticResource x:Key="TextControlBorderBrush" ResourceKey="ControlStrokeColorDefaultBrush" />
-            <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="ControlStrokeColorSecondaryBrush" />
-            <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="SystemControlHighlightAccentBrush" />
-            <StaticResource x:Key="ComboBoxBorderBrush" ResourceKey="ControlStrokeColorDefaultBrush" />
-            <StaticResource x:Key="ComboBoxBorderBrushPointerOver" ResourceKey="ControlStrokeColorSecondaryBrush" />
-
             <local:BoolToVisibilityConverter x:Key="BoolToVisibility" />
 
             <!--  ══ 间距与尺寸 ══  -->

@@ -38,6 +38,8 @@ public sealed class SnnuTileService : TileService
         }
         catch (Exception)
         {
+            _runtime.Start();
+            _runtime.ResumeBackground();
             _runtime.Coordinator.RequestReauthenticate();
         }
         UpdateTile();

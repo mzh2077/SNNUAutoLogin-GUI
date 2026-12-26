@@ -547,7 +547,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self._banner_is_transport:
             self._dismiss_banner()
         if announce:
-            self._toast(S.Main.settings_reloaded)
+            self._toast(S.Settings.settings_reloaded)
 
     def _adopt_settings(self, settings: dict, *, notify: bool = True) -> None:
         if not isinstance(settings, dict):

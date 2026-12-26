@@ -51,7 +51,7 @@ internal sealed class MacNetworkAccess : INetworkAccessService
             Volatile.Write(ref _route, await DetectAsync(ct));
             while (!ct.IsCancellationRequested)
             {
-                try { await signal.WaitAsync(TimeSpan.FromSeconds(2), ct); }
+                try { await signal.WaitAsync(TimeSpan.FromSeconds(10), ct); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
                 var current = await DetectAsync(ct);
                 if (current != Interlocked.Exchange(ref _route, current)) changed();
@@ -63,7 +63,7 @@ internal sealed class MacNetworkAccess : INetworkAccessService
 
     private static async Task<Route> DetectAsync(CancellationToken ct)
     {
-        var route = await MacProcess.RunAsync("route",
+        var route = await MacProcess.RunAsync("/sbin/route",
             ["-n", "get", "202.117.144.205"], ct, seconds: 4);
         if (string.IsNullOrEmpty(route)) return new();
         string device = "";
@@ -76,7 +76,7 @@ internal sealed class MacNetworkAccess : INetworkAccessService
         }
         if (device.Length == 0) return new();
 
-        var ports = await MacProcess.RunAsync("networksetup",
+        var ports = await MacProcess.RunAsync("/usr/sbin/networksetup",
             ["-listallhardwareports"], ct, seconds: 4);
         string portName = ParseHardwarePort(ports ?? "", device);
         var kind = ClassifyPort(portName, device);
@@ -85,7 +85,7 @@ internal sealed class MacNetworkAccess : INetworkAccessService
         bool reliable = false;
         if (kind == NetworkAccessKind.Wireless)
         {
-            var info = await MacProcess.RunAsync("networksetup",
+            var info = await MacProcess.RunAsync("/usr/sbin/networksetup",
                 ["-getairportnetwork", device], ct, seconds: 4);
             ssid = ParseSsid(info ?? "");
             reliable = ssid.Length != 0;
