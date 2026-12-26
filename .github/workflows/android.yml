@@ -103,7 +103,7 @@ jobs:
         shell: bash
         run: |
           dotnet new globaljson --sdk-version 8.0.428 --force
-          dotnet run --project tests/PortalDiagnosticsTests -c Release
+          dotnet test tests/PortalDiagnosticsTests -c Release --logger "trx;LogFileName=PortalDiagnosticsTests.trx"
       - name: Install Android build dependencies
         shell: bash
         run: |

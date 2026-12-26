@@ -2,14 +2,20 @@ using System.Net;
 using System.Text;
 using SNNUAutoLogin.AgentHost;
 using SNNUAutoLogin.Services;
+using Xunit;
 
-int passed = 0;
-void Check(bool condition, string name)
+public sealed class AgentHostSuiteTests
 {
-    if (!condition) throw new Exception("FAILED: " + name);
-    passed++;
-    Console.WriteLine("PASS " + name);
-}
+    [Fact]
+    public async Task AgentHost_ContractConflictAndTimeChecks_Pass()
+    {
+        int passed = 0;
+        void Check(bool condition, string name)
+        {
+            Assert.True(condition, "FAILED: " + name);
+            passed++;
+            Console.WriteLine("PASS " + name);
+        }
 
 // ────────────────────────── 1. AgentHost 协议契约测试（全部 15 条命令） ──────────────────────────
 {
@@ -241,6 +247,8 @@ void Check(bool condition, string name)
 }
 
 Console.WriteLine($"All {passed} AgentHost contract, conflict & time checks passed.");
+    }
+}
 
 // ────────────────────────── Test Doubles ──────────────────────────
 

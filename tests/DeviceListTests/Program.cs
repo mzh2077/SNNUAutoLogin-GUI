@@ -1,5 +1,6 @@
 using System.Text;
 using SNNUAutoLogin.Services;
+using Xunit;
 
 // 在线设备列表的解析回归测试。
 //
@@ -10,22 +11,25 @@ using SNNUAutoLogin.Services;
 //
 // 换学校时：替换 fixture_devices.html，并按新学校的表格结构改合成样本。
 
-Console.OutputEncoding = Encoding.UTF8;
-
-int failed = 0;
-
-void Check(string name, bool ok, string detail = "")
+public sealed class DeviceListSuiteTests
 {
-    if (ok)
+    [Fact]
+    public async Task DeviceList_ParsingAndManagement_Pass()
     {
-        Console.WriteLine($"  PASS  {name}");
-    }
-    else
-    {
-        failed++;
-        Console.WriteLine($"  FAIL  {name}{(detail.Length > 0 ? " — " + detail : "")}");
-    }
-}
+        int failed = 0;
+
+        void Check(string name, bool ok, string detail = "")
+        {
+            if (ok)
+            {
+                Console.WriteLine($"  PASS  {name}");
+            }
+            else
+            {
+                failed++;
+                Console.WriteLine($"  FAIL  {name}{(detail.Length > 0 ? " — " + detail : "")}");
+            }
+        }
 
 // ────────────────────────── 1. 合成样本 ──────────────────────────
 
@@ -136,8 +140,7 @@ if (!File.Exists(fixturePath))
 
     if (dir is null)
     {
-        Console.WriteLine("找不到 fixture_devices.html");
-        return 1;
+        Assert.Fail("找不到 fixture_devices.html");
     }
 
     fixturePath = Path.Combine(dir, "fixture_devices.html");
@@ -340,4 +343,6 @@ Check("重复刷新不重复记录接入端口",
     string.Join(",", dmReuse.Devices[0].Ports));
 
 Console.WriteLine(failed == 0 ? "\n全部通过" : $"\n{failed} 项失败");
-return failed == 0 ? 0 : 1;
+Assert.Equal(0, failed);
+    }
+}

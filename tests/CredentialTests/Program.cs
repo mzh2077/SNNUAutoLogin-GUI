@@ -1,15 +1,21 @@
 using System.Text;
 using SNNUAutoLogin.Services;
+using Xunit;
 
-var root = Path.Combine(AppContext.BaseDirectory, "SNNU-CredentialTests-" + Guid.NewGuid().ToString("N"));
-Directory.CreateDirectory(root);
-int checks = 0;
-void Check(bool condition, string name)
+public sealed class CredentialSuiteTests
 {
-    if (!condition) throw new Exception(name);
-    checks++;
-    Console.WriteLine("PASS " + name);
-}
+    [Fact]
+    public void Credential_PersistenceRegression_Pass()
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, "SNNU-CredentialTests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        int checks = 0;
+        void Check(bool condition, string name)
+        {
+            Assert.True(condition, name);
+            checks++;
+            Console.WriteLine("PASS " + name);
+        }
 try
 {
     var store = new CredentialStore(root);
@@ -219,3 +225,5 @@ try
     Console.WriteLine($"{checks} credential checks passed.");
 }
 finally { Directory.Delete(root, true); }
+    }
+}

@@ -1,13 +1,19 @@
 using System.Net;
 using SNNUAutoLogin.Services;
+using Xunit;
 
-int count = 0;
-void Check(bool ok, string name)
+public sealed class PortalDiagnosticsSuiteTests
 {
-    if (!ok) throw new Exception(name);
-    count++;
-    Console.WriteLine("PASS " + name);
-}
+    [Fact]
+    public async Task PortalDiagnostics_AllChecks_Pass()
+    {
+        int count = 0;
+        void Check(bool ok, string name)
+        {
+            Assert.True(ok, name);
+            count++;
+            Console.WriteLine("PASS " + name);
+        }
 
 var lines = new List<string>();
 using (var http = new HttpClient(new PortalRequestHandler(new Transport((_, _) =>
@@ -166,6 +172,8 @@ using (var client = new PortalClient(bootstrap.CreateTransport))
         "port discovery reuses a single cookie-less HttpClient across calls");
 }
 Console.WriteLine($"{count} diagnostics checks passed.");
+    }
+}
 
 sealed class Credentials : ICredentialSource
 {

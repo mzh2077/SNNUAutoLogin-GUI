@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <IsTestProject>true</IsTestProject>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Windows/Services/EdgeDockGeometry.cs" Link="EdgeDockGeometry.cs" />
@@ -11,5 +11,9 @@
     <Compile Include="../../Windows/Services/TimedDeviceAction.cs" Link="TimedDeviceAction.cs" />
     <Compile Include="../../Windows/Services/SessionGuard.cs" Link="SessionGuard.cs" />
     <Compile Include="../../Windows/Services/StayAwake.cs" Link="StayAwake.cs" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="coverlet.collector" />
   </ItemGroup>
 </Project>

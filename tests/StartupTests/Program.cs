@@ -1,14 +1,20 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.Win32;
 using SNNUAutoLogin.Services;
+using Xunit;
 
-int checks = 0;
-void Check(bool condition, string name)
+public sealed class StartupSuiteTests
 {
-    if (!condition) throw new Exception(name);
-    Console.WriteLine("PASS " + name);
-    checks++;
-}
+    [Fact]
+    public async Task Startup_RegistrationAndLoginRegression_Pass()
+    {
+        int checks = 0;
+        void Check(bool condition, string name)
+        {
+            Assert.True(condition, name);
+            Console.WriteLine("PASS " + name);
+            checks++;
+        }
 
 const string releases = """
     [
@@ -59,7 +65,7 @@ Check(!StartupManager.SetEnabled(false, path, () => throw new UnauthorizedAccess
 Check(!StartupManager.SetEnabled(true, path, () => entry, _ => { }),
     "registration must be verified after writing");
 
-if (args.Contains("--registry-integration") && !args.Contains("--skip-registry"))
+if (string.Equals(Environment.GetEnvironmentVariable("SNNU_REGISTRY_INTEGRATION"), "1", StringComparison.Ordinal))
 {
     // Use a unique test key and leave the user's Run key untouched.
     string runKey = @"Software\SNNUAutoLogin.Tests\" + Guid.NewGuid().ToString("N");
@@ -294,6 +300,8 @@ using (var coordinator = new LoginCoordinator(new CredentialStore(), new Dispatc
 }
 
 Console.WriteLine($"{checks} checks passed.");
+    }
+}
 
 sealed class OutletRuleResolver : IConnectionProfileResolver
 {

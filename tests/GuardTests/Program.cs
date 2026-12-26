@@ -1,23 +1,29 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using SNNUAutoLogin.Services;
+using Xunit;
 
-int checks = 0;
-int failed = 0;
-
-void Check(bool condition, string name, string detail = "")
+public sealed class GuardSuiteTests
 {
-    checks++;
-    if (condition)
+    [Fact]
+    public async Task Guard_DeviceGuardAndConnectionRules_Pass()
     {
-        Console.WriteLine("PASS " + name);
-    }
-    else
-    {
-        failed++;
-        Console.WriteLine("FAIL " + name + (detail.Length > 0 ? "  → " + detail : ""));
-    }
-}
+        int checks = 0;
+        int failed = 0;
+
+        void Check(bool condition, string name, string detail = "")
+        {
+            checks++;
+            if (condition)
+            {
+                Console.WriteLine("PASS " + name);
+            }
+            else
+            {
+                failed++;
+                Console.WriteLine("FAIL " + name + (detail.Length > 0 ? "  → " + detail : ""));
+            }
+        }
 
 string root = Path.Combine(AppContext.BaseDirectory, "SNNU-GuardTests-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
@@ -505,7 +511,9 @@ finally
 }
 
 Console.WriteLine(failed == 0 ? $"\n全部通过（{checks} 项）" : $"\n{failed} 项失败（共 {checks} 项）");
-return failed == 0 ? 0 : 1;
+Assert.Equal(0, failed);
+    }
+}
 
 sealed class ProbeHttpHandler : HttpMessageHandler
 {

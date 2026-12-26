@@ -1,11 +1,17 @@
 using System.Diagnostics;
 using SNNUAutoLogin.Services;
+using Xunit;
 
-static void Check(bool ok, string label)
+public sealed class WindowBehaviorSuiteTests
 {
-    if (!ok) throw new Exception(label);
-    Console.WriteLine("PASS " + label);
-}
+    [Fact]
+    public async Task WindowBehavior_DockingRoundingAndDeviceAction_Pass()
+    {
+        static void Check(bool ok, string label)
+        {
+            Assert.True(ok, label);
+            Console.WriteLine("PASS " + label);
+        }
 
 static async Task<DeviceActionOutcome> NextRequestAsync(TimedDeviceAction action)
 {
@@ -152,3 +158,5 @@ for (int i = 0; i < 20; i++)
     stay.Set(true);
 }
 Check(true, "stay-awake start/set/dispose is repeatable and idempotent");
+    }
+}

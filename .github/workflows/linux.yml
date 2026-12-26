@@ -34,7 +34,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: python3 tools/release/check_versions.py
-      - run: dotnet run --project tests/AgentHostTests -c Release
+      - run: dotnet test tests/AgentHostTests -c Release --logger "trx;LogFileName=AgentHostTests.trx"
       - run: dotnet run --project tests/LinuxCoreTests -c Release
       # 桌面端是 Python，协议层和窗口逻辑都能在没有图形环境的机器上测。
       - name: Desktop client tests

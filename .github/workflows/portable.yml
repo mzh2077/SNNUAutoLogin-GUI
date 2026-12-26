@@ -49,21 +49,23 @@ jobs:
       - name: Verify Core formatting
         run: dotnet format Shared/SNNUAutoLogin.Core.csproj --verify-no-changes
       - name: AgentHost contract and concurrency conflict tests
-        run: dotnet run --project tests/AgentHostTests -c Release
+        run: dotnet test tests/AgentHostTests -c Release --logger "trx;LogFileName=AgentHostTests.trx"
       - name: Startup registration and login regression tests
-        run: dotnet run --project tests/StartupTests -c Release -- --registry-integration
+        env:
+          SNNU_REGISTRY_INTEGRATION: '1'
+        run: dotnet test tests/StartupTests -c Release --logger "trx;LogFileName=StartupTests.trx"
       - name: Credential persistence regression tests
-        run: dotnet run --project tests/CredentialTests -c Release
+        run: dotnet test tests/CredentialTests -c Release --logger "trx;LogFileName=CredentialTests.trx"
       - name: Online device list parsing regression tests
-        run: dotnet run --project tests/DeviceListTests -c Release
+        run: dotnet test tests/DeviceListTests -c Release --logger "trx;LogFileName=DeviceListTests.trx"
       - name: Device guard and connection rules regression tests
-        run: dotnet run --project tests/GuardTests -c Release
+        run: dotnet test tests/GuardTests -c Release --logger "trx;LogFileName=GuardTests.trx"
       # tests/LiveCheck 需要真实校园网（要能连到 202.117.144.205 的 Portal 并拿到真实 SSID），
       # GitHub runner 上跑不了，因此不进 CI。它是给本机用的实机验证入口。
       - name: Window docking and device action regression tests
-        run: dotnet run --project tests/WindowBehaviorTests -c Release
+        run: dotnet test tests/WindowBehaviorTests -c Release --logger "trx;LogFileName=WindowBehaviorTests.trx"
       - name: Portal diagnostics regression tests
-        run: dotnet run --project tests/PortalDiagnosticsTests -c Release
+        run: dotnet test tests/PortalDiagnosticsTests -c Release --logger "trx;LogFileName=PortalDiagnosticsTests.trx"
       - name: Build Windows installer
         shell: pwsh
         run: ./tools/release/build_release.ps1
