@@ -46,6 +46,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="2.1.2" date="2026-12-26">
+      <description>
+        <p>工程化与代码质量优化：引入分析器与格式化门禁、异常与异步安全边界、端口发现 HttpClient 复用、xUnit 测试迁移与 MVVM 视图模型拆分。</p>
+      </description>
+    </release>
     <release version="2.1.1" date="2026-12-26">
       <description>
         <p>全平台代码审查与稳定性、安全及并发修复（Windows / Linux / macOS / Android / CI）。</p>
