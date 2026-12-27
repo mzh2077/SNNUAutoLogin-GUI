@@ -47,7 +47,7 @@ internal static class LaunchAgentService
                     await MacProcess.RunAsync("/bin/launchctl", ["bootout", service], CancellationToken.None, seconds: 8).ConfigureAwait(false);
                 }
                 catch { }
-            });
+            }, CancellationToken.None);
             return true;
         }
 

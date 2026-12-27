@@ -112,7 +112,7 @@ public sealed class StayAwake : IDisposable
         }
 
         // 线程退出前必须显式撤销，否则请求会跟着这个线程一直挂着
-        SetThreadExecutionState(ES_CONTINUOUS);
+        _ = SetThreadExecutionState(ES_CONTINUOUS);
     }
 
     public void Dispose()

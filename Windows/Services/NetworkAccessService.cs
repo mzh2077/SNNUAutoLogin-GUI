@@ -420,7 +420,7 @@ public sealed class NetworkAccessService : INetworkAccessService
             }
             if (client != IntPtr.Zero)
             {
-                try { WlanCloseHandle(client, IntPtr.Zero); } catch { }
+                try { _ = WlanCloseHandle(client, IntPtr.Zero); } catch { }
             }
         }
     }
@@ -536,7 +536,7 @@ public sealed class NetworkAccessService : INetworkAccessService
 
                 if (shouldScan)
                 {
-                    try { WlanScan(client, ref guid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); } catch { }
+                    try { _ = WlanScan(client, ref guid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); } catch { }
                 }
 
                 IntPtr netList = IntPtr.Zero;
@@ -587,7 +587,7 @@ public sealed class NetworkAccessService : INetworkAccessService
         finally
         {
             if (ifList != IntPtr.Zero) { try { WlanFreeMemory(ifList); } catch { } }
-            if (client != IntPtr.Zero) { try { WlanCloseHandle(client, IntPtr.Zero); } catch { } }
+            if (client != IntPtr.Zero) { try { _ = WlanCloseHandle(client, IntPtr.Zero); } catch { } }
         }
         return results;
     }
@@ -644,7 +644,7 @@ public sealed class NetworkAccessService : INetworkAccessService
         finally
         {
             if (ssidPtr != IntPtr.Zero) Marshal.FreeHGlobal(ssidPtr);
-            if (client != IntPtr.Zero) { try { WlanCloseHandle(client, IntPtr.Zero); } catch { } }
+            if (client != IntPtr.Zero) { try { _ = WlanCloseHandle(client, IntPtr.Zero); } catch { } }
         }
     }
 
@@ -762,7 +762,7 @@ public sealed class NetworkAccessService : INetworkAccessService
         finally
         {
             if (list != IntPtr.Zero) { try { WlanFreeMemory(list); } catch { } }
-            if (client != IntPtr.Zero) { try { WlanCloseHandle(client, IntPtr.Zero); } catch { } }
+            if (client != IntPtr.Zero) { try { _ = WlanCloseHandle(client, IntPtr.Zero); } catch { } }
         }
     }
 

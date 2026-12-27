@@ -2,6 +2,8 @@ using System.Diagnostics;
 using SNNUAutoLogin.Services;
 using Xunit;
 
+namespace WindowBehaviorTests;
+
 public sealed class WindowBehaviorSuiteTests
 {
     [Fact]

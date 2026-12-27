@@ -9,6 +9,8 @@ namespace SnnuAndroid;
 public sealed record LogEntry(string Time, string Text);
 
 /// <summary>Android 端运行时的唯一入口：设置、门户、巡检、在线设备与同时在线设备监测都在这里。</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "Process-wide singleton; _handler lives for the lifetime of the Android process.")]
 public sealed class SnnuRuntime
 {
     private const int MaxEvents = 60;

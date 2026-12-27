@@ -6,7 +6,7 @@ using SNNUAutoLogin.Services;
 int count = 0;
 void Check(bool condition, string name)
 {
-    if (!condition) throw new Exception(name);
+    if (!condition) throw new InvalidOperationException(name);
     count++;
     Console.WriteLine("PASS " + name);
 }
@@ -28,7 +28,7 @@ using (var guarded = new HttpClient(new PortalRequestHandler(new FakeTransport(a
     {
         using var body = new StringContent("password=test");
         await guarded.PostAsync(portalOrigin, body);
-        throw new Exception("outside redirect was accepted");
+        throw new InvalidOperationException("outside redirect was accepted");
     }
     catch (HttpRequestException)
     {

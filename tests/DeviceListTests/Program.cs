@@ -2,6 +2,8 @@ using System.Text;
 using SNNUAutoLogin.Services;
 using Xunit;
 
+namespace DeviceListTests;
+
 // 在线设备列表的解析回归测试。
 //
 // 两部分：

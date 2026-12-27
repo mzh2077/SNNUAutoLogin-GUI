@@ -134,7 +134,7 @@ internal sealed class WindowCornerRounding
     {
         if (region is not { } r)
         {
-            SetWindowRgn(_hwnd, IntPtr.Zero, redraw);
+            _ = SetWindowRgn(_hwnd, IntPtr.Zero, redraw);
             return;
         }
 

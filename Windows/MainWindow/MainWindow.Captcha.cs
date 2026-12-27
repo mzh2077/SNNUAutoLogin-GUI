@@ -23,6 +23,8 @@ using Windows.UI;
 
 namespace SNNUAutoLogin;
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "WinUI Window lifetime is framework-managed; _closeHook, _deviceActions, and _edgeDock are disposed in OnClosed.")]
 public sealed partial class MainWindow
 {
     // ────────────────────────── 验证码 ──────────────────────────

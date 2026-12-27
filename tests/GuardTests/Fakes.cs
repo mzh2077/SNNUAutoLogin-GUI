@@ -55,7 +55,7 @@ namespace SNNUAutoLogin.Services
     /// <summary>可编排的门户：能返回固定设备数，并记录断开用的端口。</summary>
     public sealed class FakePortal : IOnlineDevicePortal
     {
-        public int DeviceCount { get; set; } = 0;
+        public int DeviceCount { get; set; }
         public bool ListSucceeds { get; set; } = true;
         public string ListMessage { get; set; } = "获取失败";
         public bool DisconnectResult { get; set; } = true;

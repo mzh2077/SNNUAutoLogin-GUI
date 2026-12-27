@@ -9,7 +9,9 @@ namespace SnnuAndroid;
 
 [Service(Exported = true, Permission = "android.permission.BIND_QUICK_SETTINGS_TILE",
     Label = "@string/tile_label", Icon = "@drawable/ic_stat_snnu")]
+#pragma warning disable CA1861 // Attribute 参数必须是编译期常量数组，无法引用 static readonly 字段
 [IntentFilter(new[] { "android.service.quicksettings.action.QS_TILE" })]
+#pragma warning restore CA1861
 [MetaData("android.service.quicksettings.ACTIVE_TILE", Value = "true")]
 [SupportedOSPlatform("android24.0")]
 public sealed class SnnuTileService : TileService

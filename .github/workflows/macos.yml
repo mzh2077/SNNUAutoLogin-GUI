@@ -101,7 +101,7 @@ jobs:
           (cd artifacts/macos && shasum -a 256 -c SHA256SUMS.txt)
           ls -lh artifacts/macos
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: SNNUAutoLogin-macOS-${{ steps.version.outputs.value }}
           path: artifacts/macos/*

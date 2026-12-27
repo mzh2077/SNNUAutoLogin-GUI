@@ -5,6 +5,9 @@ namespace GuardTests;
 
 public sealed class WifiFailoverTests
 {
+    private static readonly string[] ExpectedSwitchB = ["SNNU-B"];
+    private static readonly string[] ExpectedSwitchBThenC = ["SNNU-B", "SNNU-C"];
+
     private sealed class MemoryCredentialSource : ICredentialSource
     {
         public AppSettings Settings { get; set; } = new();
@@ -214,7 +217,7 @@ public sealed class WifiFailoverTests
 
         await service.EvaluateAsync();
         Assert.Equal(WifiFailoverState.Recovered, service.Status.State);
-        Assert.Equal(new[] { "SNNU-B" }, switcher.ConnectAttempts);
+        Assert.Equal(ExpectedSwitchB, switcher.ConnectAttempts);
         Assert.Equal("SNNU-B", service.Status.CurrentTargetSsid);
         Assert.Equal(1, targetConnectedCalls);
 
@@ -262,7 +265,7 @@ public sealed class WifiFailoverTests
         await service.EvaluateAsync();
 
         Assert.Equal(WifiFailoverState.Cooldown, service.Status.State);
-        Assert.Equal(new[] { "SNNU-B", "SNNU-C" }, switcher.ConnectAttempts);
+        Assert.Equal(ExpectedSwitchBThenC, switcher.ConnectAttempts);
         Assert.True(service.IsSuppressed("SNNU-A"));
         Assert.True(service.IsSuppressed("SNNU-B"));
         Assert.True(service.IsSuppressed("SNNU-C"));
