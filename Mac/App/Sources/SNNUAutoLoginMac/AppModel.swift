@@ -53,6 +53,8 @@ final class AppModel: ObservableObject {
     @Published var guardTarget = ""
     @Published var guardExternalTarget = ""
     @Published var guardTimeout = 3
+    @Published var wifiFailoverEnabled = false
+    @Published var wifiFailoverRounds = 3
 
     // 规则编辑
     @Published var rules: [ConnectionRule] = []
@@ -165,6 +167,8 @@ final class AppModel: ObservableObject {
         guardTarget = saved.deviceGuardProbeTarget
         guardExternalTarget = saved.deviceGuardExternalProbeTarget
         guardTimeout = saved.deviceGuardProbeTimeoutSeconds
+        wifiFailoverEnabled = saved.wifiFailoverEnabled
+        wifiFailoverRounds = saved.wifiFailoverRounds
         rules = saved.connectionRules
         if let selected = selectedRuleId, let rule = rules.first(where: { $0.id == selected }) {
             fillRule(rule)
@@ -466,12 +470,16 @@ final class AppModel: ObservableObject {
         let target = guardTarget.trimmingCharacters(in: .whitespacesAndNewlines)
         let external = guardExternalTarget.trimmingCharacters(in: .whitespacesAndNewlines)
         let timeout = min(30, max(1, guardTimeout))
+        let failoverEnabled = wifiFailoverEnabled
+        let failoverRounds = min(10, max(2, wifiFailoverRounds))
         _ = await submitSettings(mutate: { settings in
             settings.deviceGuardEnabled = enabled
             settings.deviceGuardThreshold = threshold
             settings.deviceGuardProbeTarget = target
             settings.deviceGuardExternalProbeTarget = external
             settings.deviceGuardProbeTimeoutSeconds = timeout
+            settings.wifiFailoverEnabled = failoverEnabled
+            settings.wifiFailoverRounds = failoverRounds
         }, done: "守卫设置已保存")
     }
 

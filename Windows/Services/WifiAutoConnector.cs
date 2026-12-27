@@ -19,6 +19,7 @@ internal sealed class WifiAutoConnector : IDisposable
     private readonly NetworkAccessService _access;
     private readonly Action _onNetworkSwitched;
     private readonly Func<bool> _isPaused;
+    private readonly Func<string, bool>? _isSuppressed;
     private readonly Action<string> _log;
     private readonly DispatcherQueueTimer _timer;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -31,12 +32,14 @@ internal sealed class WifiAutoConnector : IDisposable
         NetworkAccessService access,
         Action onNetworkSwitched,
         Func<bool> isPaused,
-        Action<string> log)
+        Action<string> log,
+        Func<string, bool>? isSuppressed = null)
     {
         _store = store;
         _access = access;
         _onNetworkSwitched = onNetworkSwitched;
         _isPaused = isPaused;
+        _isSuppressed = isSuppressed;
         _log = log;
 
         _timer = dispatcher.CreateTimer();
@@ -85,7 +88,8 @@ internal sealed class WifiAutoConnector : IDisposable
                 current.SsidReliable,
                 settings.ConnectionRules,
                 available,
-                ssid => _cooldowns.TryGetValue(ssid, out long until) && now < until);
+                ssid => (_cooldowns.TryGetValue(ssid, out long until) && now < until)
+                        || (_isSuppressed?.Invoke(ssid) == true));
 
             if (target is null) return;
 

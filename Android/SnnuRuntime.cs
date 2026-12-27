@@ -71,7 +71,8 @@ public sealed class SnnuRuntime
             dispatcher,
             allowDefaultRulePassword: true,
             launchedAtStartup: false,
-            guardLog: text => AddEvent(_context.GetString(Resource.String.event_guard_prefix) + (text ?? "")));
+            guardLog: text => AddEvent(_context.GetString(Resource.String.event_guard_prefix) + (text ?? "")),
+            wifiSwitcher: new AndroidWifiSwitcher(Access));
 
         Coordinator.StateChanged += (_, _) => StateChanged?.Invoke();
         Coordinator.CaptchaChanged += () => CaptchaChanged?.Invoke();

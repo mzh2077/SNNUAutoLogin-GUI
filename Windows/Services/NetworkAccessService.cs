@@ -498,7 +498,7 @@ public sealed class NetworkAccessService : INetworkAccessService
     /// <summary>
     /// 扫描并列出当前所有无线网卡可见的 Wi-Fi SSID 列表（按需要触发一次硬件扫描）。
     /// </summary>
-    public IReadOnlyList<AvailableWifiNetwork> GetAvailableWifiNetworks(bool triggerScan = false)
+    public IReadOnlyList<AvailableWifiNetwork> GetAvailableWifiNetworks(bool triggerScan = false, bool forceScan = false)
     {
         var results = new List<AvailableWifiNetwork>();
         IntPtr client = IntPtr.Zero;
@@ -515,9 +515,10 @@ public sealed class NetworkAccessService : INetworkAccessService
             if (items <= 0) return results;
 
             long now = Environment.TickCount64;
-            bool shouldScan = triggerScan
-                && (System.Threading.Volatile.Read(ref _lastWlanScanTick) == 0
-                    || now - System.Threading.Volatile.Read(ref _lastWlanScanTick) >= 30_000);
+            bool shouldScan = forceScan
+                || (triggerScan
+                    && (System.Threading.Volatile.Read(ref _lastWlanScanTick) == 0
+                        || now - System.Threading.Volatile.Read(ref _lastWlanScanTick) >= 30_000));
             if (shouldScan)
                 System.Threading.Volatile.Write(ref _lastWlanScanTick, now);
 

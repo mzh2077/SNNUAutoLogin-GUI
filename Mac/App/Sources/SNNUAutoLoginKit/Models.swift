@@ -105,6 +105,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var deviceGuardProbeTarget: String = "www.snnu.edu.cn"
     public var deviceGuardExternalProbeTarget: String = "www.baidu.com"
     public var deviceGuardProbeTimeoutSeconds: Int = 3
+    public var wifiFailoverEnabled: Bool = false
+    public var wifiFailoverRounds: Int = 3
     public var defaultPort: Int = 8603
     public var connectionRules: [ConnectionRule] = []
 
@@ -112,7 +114,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case account, operatorValue = "operator", autoStart, autoReconnect, minimizeToTray,
              keepAliveOnLock, checkIntervalSeconds, reauthenticateIntervalHours,
              deviceGuardEnabled, deviceGuardThreshold, deviceGuardProbeTarget,
-             deviceGuardExternalProbeTarget, deviceGuardProbeTimeoutSeconds, defaultPort,
+             deviceGuardExternalProbeTarget, deviceGuardProbeTimeoutSeconds,
+             wifiFailoverEnabled, wifiFailoverRounds, defaultPort,
              connectionRules
     }
 
@@ -135,6 +138,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         deviceGuardExternalProbeTarget = try c.decodeIfPresent(String.self, forKey: .deviceGuardExternalProbeTarget)
             ?? "www.baidu.com"
         deviceGuardProbeTimeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .deviceGuardProbeTimeoutSeconds) ?? 3
+        wifiFailoverEnabled = try c.decodeIfPresent(Bool.self, forKey: .wifiFailoverEnabled) ?? false
+        wifiFailoverRounds = try c.decodeIfPresent(Int.self, forKey: .wifiFailoverRounds) ?? 3
         defaultPort = try c.decodeIfPresent(Int.self, forKey: .defaultPort) ?? 8603
         connectionRules = try c.decodeIfPresent([ConnectionRule].self, forKey: .connectionRules) ?? []
     }

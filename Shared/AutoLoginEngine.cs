@@ -24,6 +24,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     public LoginCoordinator Coordinator { get; }
     public DeviceManager Devices { get; }
     public DeviceGuardService Guard { get; }
+    public WifiFailoverService Failover { get; }
 
     /// <summary>全局网络版本号：每次网络变化或守卫重认证时单调递增。</summary>
     public int NetworkEpoch => Volatile.Read(ref _networkEpoch);
@@ -48,7 +49,8 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         bool launchedAtStartup = false,
         Action<string>? guardLog = null,
         PortalClient? portal = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IWifiSwitcher? wifiSwitcher = null)
     {
         _access = access;
         _time = timeProvider ?? TimeProvider.System;
@@ -68,6 +70,16 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             CanGuardReauthenticate,
             Coordinator.TryDisconnectForGuardAsync,
             timeProvider: _time);
+        Failover = new WifiFailoverService(
+            store,
+            Probe,
+            wifiSwitcher,
+            OnFailoverTargetConnected,
+            shouldSkipRound: () => Guard.Status.State is DeviceGuardState.Disposing or DeviceGuardState.Reauthenticating,
+            isAuthenticating: () => Coordinator.State == ConnState.Connecting,
+            hasPendingCaptcha: () => Coordinator.HasPendingCaptcha,
+            log: guardLog,
+            timeProvider: _time);
     }
 
     public void Start()
@@ -75,6 +87,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         if (_disposed) return;
         Coordinator.Start();
         Guard.Start();
+        Failover.Start();
     }
 
     /// <summary>当前是否具备守卫重新认证的前置条件（无待输入验证码，且生效档案含账号与密码）。</summary>
@@ -97,6 +110,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         Devices.Invalidate();
         Coordinator.InvalidateNetwork();
         Guard.NotifyNetworkChanged();
+        Failover.NotifyExternalNetworkChanged();
     }
 
     /// <summary>系统从睡眠恢复：与网络切换一致，作废睡前缓存与待处理验证码并立即重新认证。</summary>
@@ -109,11 +123,13 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         bool wasPaused = Coordinator.PeriodicPaused;
         Coordinator.PeriodicPaused = paused;
         Guard.PeriodicPaused = paused;
+        Failover.PeriodicPaused = paused;
 
         if (wasPaused && !paused)
         {
             Coordinator.RequestImmediateCheck();
             Guard.NotifyNetworkChanged();
+            Failover.NotifyExternalNetworkChanged();
             return true;
         }
 
@@ -126,6 +142,17 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         if (_disposed) return;
         Coordinator.InvalidateNetwork();
         _ = Guard.EvaluateAsync();
+        _ = Failover.EvaluateAsync();
+    }
+
+    private void OnFailoverTargetConnected()
+    {
+        Interlocked.Increment(ref _networkEpoch);
+        _access.Invalidate();
+        Ports.Invalidate();
+        Devices.Invalidate();
+        Coordinator.InvalidateNetwork();
+        Guard.NotifyNetworkChanged();
     }
 
     private void RequestGuardReauthentication()
@@ -143,6 +170,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         try
         {
             await Task.WhenAll(
+                Failover.DisposeAsync().AsTask(),
                 Guard.DisposeAsync().AsTask(),
                 Coordinator.DisposeAsync().AsTask(),
                 Devices.DisposeAsync().AsTask()).ConfigureAwait(false);

@@ -125,6 +125,7 @@ public sealed partial class MainWindow
         RulesListPanel.Visibility = hasRules ? Visibility.Visible : Visibility.Collapsed;
         RulesFallbackHint.Visibility = hasRules ? Visibility.Visible : Visibility.Collapsed;
         RulesCopyBtn.IsEnabled = hasRules;
+        UpdateWifiFailoverUiState();
     }
 
     private void OnRulesCopyClicked(object sender, RoutedEventArgs e) => _ = CopyRulesAsync();

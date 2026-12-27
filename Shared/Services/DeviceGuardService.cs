@@ -577,13 +577,26 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     }
 
     /// <summary>执行一次探测，异常一律吞掉转成失败结果。</summary>
-    private (string Internal, string External, int Timeout) ProbeTargets()
-    {
-        var settings = _store.Settings;
-        return (NetworkProbeService.NormalizeTarget(settings.DeviceGuardProbeTarget),
+    internal static (string Internal, string External, int Timeout) ResolveProbeTargets(AppSettings settings)
+        => (NetworkProbeService.NormalizeTarget(settings.DeviceGuardProbeTarget),
             NetworkProbeService.IsValidTarget(settings.DeviceGuardExternalProbeTarget)
                 ? settings.DeviceGuardExternalProbeTarget.Trim() : NetworkProbeService.DefaultExternalTarget,
             NetworkProbeService.NormalizeTimeoutSeconds(settings.DeviceGuardProbeTimeoutSeconds));
+
+    private (string Internal, string External, int Timeout) ProbeTargets()
+        => ResolveProbeTargets(_store.Settings);
+
+    internal static async Task<ProbeResult> ProbeSingleTargetAsync(INetworkProbe probe, string target, TimeSpan timeout, CancellationToken ct)
+    {
+        try
+        {
+            return await probe.ProbeAsync(target, timeout, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            return new ProbeResult { Success = false, Detail = $"探测失败：{ex.Message}" };
+        }
     }
 
     private async Task<ProbeResult> RunProbeAsync((string Internal, string External, int Timeout) targets,
@@ -603,18 +616,8 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         return result;
     }
 
-    private async Task<ProbeResult> ProbeTargetAsync(string target, TimeSpan timeout, CancellationToken ct)
-    {
-        try
-        {
-            return await _probe.ProbeAsync(target, timeout, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex)
-        {
-            return new ProbeResult { Success = false, Detail = $"探测失败：{ex.Message}" };
-        }
-    }
+    private Task<ProbeResult> ProbeTargetAsync(string target, TimeSpan timeout, CancellationToken ct)
+        => ProbeSingleTargetAsync(_probe, target, timeout, ct);
 
     private bool IsCoolingDown()
     {

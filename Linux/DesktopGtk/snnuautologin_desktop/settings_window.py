@@ -390,6 +390,22 @@ class SettingsWindow(Adw.PreferencesWindow):
         check_button.connect("clicked", lambda *_: self._on_check_now())
         self._row_last_check.add_suffix(check_button)
         group.add(self._row_last_check)
+
+        self._switch_failover = Adw.SwitchRow(
+            title=S.Settings.wifi_failover_toggle,
+            subtitle=S.Settings.wifi_failover_description,
+        )
+        self._switch_failover.connect("notify::active", self._on_failover_toggled)
+        group.add(self._switch_failover)
+
+        self._spin_failover_rounds = Adw.SpinRow.new_with_range(2, 10, 1)
+        self._spin_failover_rounds.set_title(S.Settings.wifi_failover_rounds)
+        self._set_subtitle(self._spin_failover_rounds, S.Settings.wifi_failover_rounds_description)
+        self._set_digits(self._spin_failover_rounds)
+        _safe_connect(
+            self._spin_failover_rounds, "notify::value", self._on_failover_rounds_changed
+        )
+        group.add(self._spin_failover_rounds)
         return group
 
     def _build_probe_group(self) -> Any:
@@ -621,6 +637,37 @@ class SettingsWindow(Adw.PreferencesWindow):
 
         def mutate(current: dict) -> None:
             current["deviceGuardThreshold"] = value
+
+        self._parent.submit_settings(mutate, S.Main.settings_saved)
+
+    def _on_failover_toggled(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        active = bool(self._switch_failover.get_active())
+        self._spin_failover_rounds.set_visible(active)
+        settings = self._parent.current_settings()
+        if not isinstance(settings, dict):
+            return
+        if bool(settings.get("wifiFailoverEnabled")) == active:
+            return
+
+        def mutate(current: dict) -> None:
+            current["wifiFailoverEnabled"] = active
+
+        self._parent.submit_settings(mutate, S.Main.settings_saved)
+
+    def _on_failover_rounds_changed(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        settings = self._parent.current_settings()
+        if not isinstance(settings, dict):
+            return
+        value = max(2, min(10, _int(self._spin_failover_rounds.get_value(), 3)))
+        if _int(settings.get("wifiFailoverRounds"), 3) == value:
+            return
+
+        def mutate(current: dict) -> None:
+            current["wifiFailoverRounds"] = value
 
         self._parent.submit_settings(mutate, S.Main.settings_saved)
 
@@ -985,6 +1032,13 @@ class SettingsWindow(Adw.PreferencesWindow):
                 self._spin_threshold.set_value(threshold)
             self._spin_threshold.set_visible(guard_enabled)
             self._row_last_check.set_visible(guard_enabled)
+
+            failover_enabled = bool(settings.get("wifiFailoverEnabled"))
+            self._switch_failover.set_active(failover_enabled)
+            failover_rounds = max(2, min(10, _int(settings.get("wifiFailoverRounds"), 3)))
+            if _int(self._spin_failover_rounds.get_value(), 0) != failover_rounds:
+                self._spin_failover_rounds.set_value(failover_rounds)
+            self._spin_failover_rounds.set_visible(failover_enabled)
 
             guard = status.get("guard") if isinstance(status, dict) else None
             self._update_last_check(guard if isinstance(guard, dict) else {})

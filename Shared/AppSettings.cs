@@ -31,6 +31,12 @@ public sealed class AppSettings
     /// <summary>探测超时（秒）。</summary>
     public int DeviceGuardProbeTimeoutSeconds { get; set; } = NetworkProbeService.DefaultTimeoutSeconds;
 
+    /// <summary>联网守卫多轮不可达外网时，按连接规则顺序自动切换 Wi-Fi。默认关闭。</summary>
+    public bool WifiFailoverEnabled { get; set; }
+
+    /// <summary>连续多少轮不可达外网后触发 Wi-Fi 切换（2~10，默认 3）。</summary>
+    public int WifiFailoverRounds { get; set; } = 3;
+
     /// <summary>全局默认接入端口。未命中任何连接规则时用它。</summary>
     public int DefaultPort { get; set; } = 8603;
 
@@ -74,6 +80,8 @@ public sealed class AppSettings
             DeviceGuardProbeTarget = DeviceGuardProbeTarget,
             DeviceGuardExternalProbeTarget = DeviceGuardExternalProbeTarget,
             DeviceGuardProbeTimeoutSeconds = DeviceGuardProbeTimeoutSeconds,
+            WifiFailoverEnabled = WifiFailoverEnabled,
+            WifiFailoverRounds = WifiFailoverRounds,
             DefaultPort = DefaultPort,
             ConnectionRules = rules
         };

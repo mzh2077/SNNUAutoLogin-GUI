@@ -120,6 +120,8 @@
     <string name="header_guard">同时在线设备</string>
     <string name="label_guard">同时在线设备监测</string>
     <string name="desc_guard">设备超限且连续三轮网络不通时重新登录</string>
+    <string name="label_wifi_failover">断网自动换 Wi-Fi</string>
+    <string name="desc_wifi_failover_unsupported">Android 系统限制，暂不支持自动切换已保存的 Wi-Fi</string>
     <string name="hint_guard_threshold">设备数上限</string>
     <string name="helper_guard_threshold">包含本机</string>
     <string name="label_last_probe">上次检测</string>

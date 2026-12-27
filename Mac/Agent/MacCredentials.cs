@@ -118,6 +118,8 @@ internal sealed class MacCredentials : IAgentCredentials
         settings.DeviceGuardExternalProbeTarget = ValidateProbeTarget(settings.DeviceGuardExternalProbeTarget);
         if (settings.DeviceGuardProbeTimeoutSeconds is < 1 or > 30)
             throw new InvalidOperationException("探测超时应为 1–30 秒");
+        if (settings.WifiFailoverRounds is < WifiFailoverService.MinRounds or > WifiFailoverService.MaxRounds)
+            throw new InvalidOperationException("断网换 Wi-Fi 连续轮数应为 2–10");
         ValidateRules(settings);
     }
 

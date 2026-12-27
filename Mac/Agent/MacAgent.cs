@@ -23,11 +23,19 @@ internal sealed class MacAgent : IAsyncDisposable
 
     private sealed class MacPlatformAgent : IPlatformAgent
     {
+        public MacPlatformAgent()
+        {
+            var network = new MacNetworkAccess();
+            Network = network;
+            WifiSwitcher = new MacWifiSwitcher(network);
+        }
+
         public string LogTag => "MacAgent";
         public string RuntimeDirectory => MacPaths.AppDirectory;
         public string SocketPath => MacPaths.SocketPath;
         public IAgentCredentials Credentials { get; } = new MacCredentials();
-        public IAgentNetworkAccess Network { get; } = new MacNetworkAccess();
+        public IAgentNetworkAccess Network { get; }
+        public IWifiSwitcher? WifiSwitcher { get; }
         public string PasswordSaveFallbackMessage => "钥匙串不可写，密码仅保留在当前后台进程。";
         public string MissingPasswordStatusText => "未配置密码，或钥匙串不可用／尚未解锁";
 

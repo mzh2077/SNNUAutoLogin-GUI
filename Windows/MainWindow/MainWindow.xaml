@@ -1453,6 +1453,99 @@
                                     </StackPanel>
                                 </Expander>
 
+                                <Expander
+                                    x:Name="WifiFailoverCard"
+                                    Expanding="OnWifiFailoverExpanderExpanding"
+                                    Loaded="OnConditionalExpanderLoaded"
+                                    Style="{StaticResource SettingsExpanderStyle}">
+                                    <Expander.Header>
+                                        <Grid ColumnSpacing="12" Padding="4,8,4,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE701;" />
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Style="{StaticResource RowTitleStyle}" Text="断网自动换 Wi-Fi" />
+                                                <TextBlock Style="{StaticResource RowDescStyle}" Text="连续多轮不可达外网时按规则顺序切换 Wi-Fi 并重新认证" />
+                                            </StackPanel>
+                                            <StackPanel
+                                                Grid.Column="2"
+                                                HorizontalAlignment="Right"
+                                                Orientation="Horizontal"
+                                                Spacing="8">
+                                                <TextBlock x:Name="WifiFailoverStateLabel" Style="{StaticResource ToggleLabelStyle}" Text="关" />
+                                                <ToggleSwitch x:Name="WifiFailoverSwitch" Style="{StaticResource RowToggleStyle}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Expander.Header>
+
+                                    <StackPanel x:Name="WifiFailoverRows" Padding="16,0,16,8">
+                                        <Border
+                                            Height="1"
+                                            Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                                        <Grid
+                                            MinHeight="52"
+                                            Padding="0,6"
+                                            ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE895;" />
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Style="{StaticResource RowTitleStyle}" Text="连续不可达轮数" />
+                                                <TextBlock Style="{StaticResource RowDescStyle}" Text="按「连接规则」中指定 SSID 规则的先后顺序轮换" />
+                                            </StackPanel>
+                                            <NumberBox
+                                                x:Name="WifiFailoverRoundsBox"
+                                                Grid.Column="2"
+                                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                Style="{StaticResource RowNumberBoxStyle}"
+                                                Minimum="2"
+                                                Maximum="10" />
+                                        </Grid>
+
+                                        <Border
+                                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                            <Grid
+                                                MinHeight="44"
+                                                Padding="0,6"
+                                                ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE9D9;" />
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    VerticalAlignment="Center"
+                                                    Style="{StaticResource RowTitleStyle}"
+                                                    Text="当前状态" />
+                                                <TextBlock
+                                                    x:Name="WifiFailoverStatusText"
+                                                    Grid.Column="2"
+                                                    VerticalAlignment="Center"
+                                                    Style="{StaticResource HintStyle}"
+                                                    Text="尚未检测" />
+                                            </Grid>
+                                        </Border>
+
+                                        <TextBlock
+                                            x:Name="WifiFailoverRuleHint"
+                                            Margin="32,4,0,0"
+                                            Style="{StaticResource HintStyle}"
+                                            Text="需要至少 2 条启用的「无线（指定 SSID）」规则才能生效"
+                                            Visibility="Collapsed" />
+                                    </StackPanel>
+                                </Expander>
+
                                 <!--  连不上时的检查项：独立展开项，不嵌在别的卡片里  -->
                                 <Expander
                                     x:Name="GuardAdvancedExpander"

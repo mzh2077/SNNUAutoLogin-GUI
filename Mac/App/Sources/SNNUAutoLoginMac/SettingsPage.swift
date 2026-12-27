@@ -43,6 +43,10 @@ struct SettingsPage: View {
                 TextField("校内探测地址", text: $model.guardTarget)
                 TextField("校外探测地址", text: $model.guardExternalTarget)
                 Stepper("探测超时（秒）：\(model.guardTimeout)", value: $model.guardTimeout, in: 1...30)
+                Toggle("断网自动换 Wi-Fi", isOn: $model.wifiFailoverEnabled)
+                if model.wifiFailoverEnabled {
+                    Stepper("连续不可达轮数：\(model.wifiFailoverRounds)", value: $model.wifiFailoverRounds, in: 2...10)
+                }
                 HStack {
                     Spacer()
                     Button("保存守卫设置") {

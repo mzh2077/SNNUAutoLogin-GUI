@@ -38,7 +38,8 @@ public sealed record AgentStatus(
     DeviceGuardStatus Guard,
     bool AwaitingCaptcha,
     bool CanAuthenticate,
-    string CredentialStatus);
+    string CredentialStatus,
+    WifiFailoverStatus? Failover = null);
 
 public sealed record AgentReply(bool Success, string Message = "")
 {

@@ -123,6 +123,7 @@ public sealed partial class MainWindow : Window
         _rt.LegacyHostsChanged += OnLegacyHostsChanged;
         _rt.Devices.Changed += OnDeviceListChanged;
         _rt.Guard.Changed += OnGuardChanged;
+        _rt.Failover.Changed += OnWifiFailoverChanged;
 
         Activated += OnWindowActivated;
         Closed += OnClosed;
@@ -760,6 +761,7 @@ public sealed partial class MainWindow : Window
                 AdvancedPage.ChangeView(null, 0, null, true);
                 Reenter(IntervalCard, 0);
                 Reenter(DeviceGuardCard, 30);
+                Reenter(WifiFailoverCard, 35);
                 Reenter(RulesCard, 45);
                 break;
 
@@ -1039,6 +1041,7 @@ public sealed partial class MainWindow : Window
             case NavPage.Advanced:
                 Reenter(IntervalCard, 0);
                 Reenter(DeviceGuardCard, 30);
+                Reenter(WifiFailoverCard, 35);
                 Reenter(RulesCard, 45);
                 break;
 
@@ -1335,6 +1338,10 @@ public sealed partial class MainWindow : Window
         DeviceGuardTimeoutBox.Value = s.DeviceGuardProbeTimeoutSeconds;
         UpdateGuardUiEnabledState();
 
+        WifiFailoverSwitch.IsOn = s.WifiFailoverEnabled;
+        WifiFailoverRoundsBox.Value = WifiFailoverService.NormalizeRounds(s.WifiFailoverRounds);
+        UpdateWifiFailoverUiState();
+
         // 后台还没推过状态时，卡片底部的占位文案要跟开关一致：
         // 开关明明开着，下面却写「未启用」，看着像坏了。
         if (!_guardStatusSeen)
@@ -1369,6 +1376,7 @@ public sealed partial class MainWindow : Window
         TrayState.Text = TraySwitch.IsOn ? "开" : "关";
         ReauthState.Text = ReauthenticateSwitch.IsOn ? "开" : "关";
         GuardState.Text = DeviceGuardSwitch.IsOn ? "开" : "关";
+        WifiFailoverStateLabel.Text = WifiFailoverSwitch.IsOn ? "开" : "关";
     }
 
     /// <summary>
@@ -1386,7 +1394,7 @@ public sealed partial class MainWindow : Window
                      AutoStartSwitch, QuickAutoStartSwitch,
                      AutoReconnectSwitch, QuickReconnectSwitch,
                      LockKeepSwitch, TraySwitch,
-                     ReauthenticateSwitch, DeviceGuardSwitch
+                     ReauthenticateSwitch, DeviceGuardSwitch, WifiFailoverSwitch
                  })
         {
             if (toggle is null) continue;
@@ -1484,6 +1492,7 @@ public sealed partial class MainWindow : Window
         if (!_uiBuilt) return;
         SetExpanderExpandable(ReauthExpander, ReauthenticateSwitch.IsOn);
         SetExpanderExpandable(DeviceGuardCard, DeviceGuardSwitch.IsOn);
+        SetExpanderExpandable(WifiFailoverCard, WifiFailoverSwitch.IsOn);
     }
 
     private void OnConditionalExpanderLoaded(object sender, RoutedEventArgs e)
@@ -1612,6 +1621,17 @@ public sealed partial class MainWindow : Window
                 _rt.Store.Settings.DeviceGuardProbeTimeoutSeconds = Math.Clamp((int)Math.Round(args.NewValue), 1, 30);
             ScheduleSave();
         };
+
+        // 断网自动换 Wi-Fi
+        WifiFailoverSwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady) return;
+            UpdateWifiFailoverUiState();
+            UpdateWifiFailoverSettings();
+        };
+        WifiFailoverRoundsBox.ValueChanged += (_, _) => UpdateWifiFailoverSettings();
+        WifiFailoverRoundsBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
+            (_, _) => UpdateWifiFailoverSettings());
         // 「立即检测一次」与「添加规则」的点击在 XAML 里直接绑到处理器，这里不再重复接线
 
         // 验证码：点按钮或直接回车提交
@@ -2206,6 +2226,9 @@ public sealed partial class MainWindow : Window
 
         s.DeviceGuardThreshold = ReadGuardThreshold();
 
+        s.WifiFailoverEnabled = WifiFailoverSwitch.IsOn;
+        s.WifiFailoverRounds = ReadWifiFailoverRounds();
+
         UpdateGuardProbeSettings();
 
         bool settingsSaved = _rt.Store.Save();
@@ -2261,6 +2284,7 @@ public sealed partial class MainWindow : Window
         _rt.Coordinator.CaptchaChanged -= OnCaptchaChanged;
         _rt.Devices.Changed -= OnDeviceListChanged;
         _rt.Guard.Changed -= OnGuardChanged;
+        _rt.Failover.Changed -= OnWifiFailoverChanged;
 
         try { _closeHook?.Dispose(); } catch { }
         _closeHook = null;

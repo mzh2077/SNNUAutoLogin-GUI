@@ -28,5 +28,6 @@ public interface IPlatformAgent
     IAgentNetworkAccess Network { get; }
     string PasswordSaveFallbackMessage { get; }
     string MissingPasswordStatusText { get; }
+    IWifiSwitcher? WifiSwitcher => null;
     Task<(bool Success, string Error)> TryApplyAutoStartAsync(bool enabled, CancellationToken ct);
 }
