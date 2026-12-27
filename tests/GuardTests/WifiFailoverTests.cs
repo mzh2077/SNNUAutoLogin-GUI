@@ -8,6 +8,7 @@ public sealed class WifiFailoverTests
     private sealed class MemoryCredentialSource : ICredentialSource
     {
         public AppSettings Settings { get; set; } = new();
+        public bool HasPassword => true;
         public string LoadPassword() => "secret";
         public string LoadRulePassword(string key) => "rule-secret";
     }

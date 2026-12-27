@@ -4,7 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SNNUAutoLogin.Services;
 
-namespace SNNUAutoLogin.Android;
+namespace SnnuAndroid;
 
 /// <summary>
 /// Android 10+ 禁止第三方应用静默切换已保存的 Wi-Fi。

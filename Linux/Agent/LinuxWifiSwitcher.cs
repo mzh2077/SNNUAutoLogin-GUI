@@ -37,7 +37,7 @@ internal sealed class LinuxWifiSwitcher : IWifiSwitcher
             if (fields.Count < 4) continue;
 
             bool isConnected = string.Equals(fields[0].Trim(), "*", StringComparison.Ordinal);
-            uint.TryParse(fields[1].Trim(), out uint signal);
+            if (!uint.TryParse(fields[1].Trim(), out uint signal)) signal = 0;
             string security = fields[2].Trim();
             string ssid = fields[3];
             if (string.IsNullOrWhiteSpace(ssid)) continue;
@@ -87,7 +87,7 @@ internal sealed class LinuxWifiSwitcher : IWifiSwitcher
         return false;
     }
 
-    public NetworkAccessInfo CurrentAccess() => _network.GetCurrentWithSsid();
+    public NetworkAccessInfo CurrentAccess() => _network.GetCurrent();
 
     private static async Task<Dictionary<string, string>> LoadSavedWifiProfilesAsync(CancellationToken ct)
     {
