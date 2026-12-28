@@ -24,6 +24,7 @@ publish_cli() {
     dotnet publish "$root/Linux/Agent/SNNUAutoLogin.Linux.csproj" -c Release -r linux-x64 \
         --self-contained true \
         -p:PublishTrimmed=true -p:TrimMode=partial \
+        -p:JsonSerializerIsReflectionEnabledByDefault=true \
         -p:DebugType=none -p:DebugSymbols=false \
         "-p:Version=$assembly_version" \
         "-p:FileVersion=$assembly_version.0" -o "$stage/cli"

@@ -1,6 +1,8 @@
 using SNNUAutoLogin.Services;
 using Xunit;
 
+namespace PortalDiagnosticsTests;
+
 public sealed class LoginPageParserTests
 {
     private static readonly Uri BaseUri = new("http://202.117.144.205:8603/snnuportal/login");

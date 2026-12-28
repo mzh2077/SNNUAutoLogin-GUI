@@ -11,7 +11,7 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../Shared/SNNUAutoLogin.Core.csproj" />
+    <ProjectReference Include="../../Shared/AgentHost/SNNUAutoLogin.AgentHost.csproj" />
     <InternalsVisibleTo Include="LinuxCoreTests" />
   </ItemGroup>
 </Project>

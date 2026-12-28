@@ -42,6 +42,7 @@ echo "==> .NET 发布 macOS 后台"
 dotnet publish "$root/Mac/Agent/SNNUAutoLogin.Mac.Agent.csproj" -c Release -r "$rid" \
     --self-contained true \
     -p:PublishTrimmed=true -p:TrimMode=partial \
+    -p:JsonSerializerIsReflectionEnabledByDefault=true \
     -p:DebugType=none -p:DebugSymbols=false \
     "-p:Version=$version" -o "$app/Contents/Resources/agent"
 rm -f "$app/Contents/Resources/agent/createdump" "$app/Contents/Resources/agent"/*.pdb "$app/Contents/Resources/agent"/*.dbg
