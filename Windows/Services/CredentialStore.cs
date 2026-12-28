@@ -215,6 +215,7 @@ public sealed class CredentialStore : ICredentialSource
             Settings.DeviceGuardProbeTimeoutSeconds = NetworkProbeService.DefaultTimeoutSeconds;
 
         Settings.WifiFailoverRounds = WifiFailoverService.NormalizeRounds(Settings.WifiFailoverRounds);
+        Settings.WifiFailoverCooldownMinutes = WifiFailoverService.NormalizeCooldownMinutes(Settings.WifiFailoverCooldownMinutes);
 
         if (!PortalClient.IsKnownPort(Settings.DefaultPort)) Settings.DefaultPort = 8603;
 

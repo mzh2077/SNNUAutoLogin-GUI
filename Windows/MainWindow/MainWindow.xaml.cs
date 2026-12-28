@@ -1295,6 +1295,7 @@ public sealed partial class MainWindow : Window
 
         WifiFailoverSwitch.IsOn = s.WifiFailoverEnabled;
         WifiFailoverRoundsBox.Value = WifiFailoverService.NormalizeRounds(s.WifiFailoverRounds);
+        WifiFailoverCooldownBox.Value = WifiFailoverService.NormalizeCooldownMinutes(s.WifiFailoverCooldownMinutes);
         UpdateWifiFailoverUiState();
 
         // 后台还没推过状态时，卡片底部的占位文案要跟开关一致：
@@ -1586,6 +1587,9 @@ public sealed partial class MainWindow : Window
         };
         WifiFailoverRoundsBox.ValueChanged += (_, _) => UpdateWifiFailoverSettings();
         WifiFailoverRoundsBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
+            (_, _) => UpdateWifiFailoverSettings());
+        WifiFailoverCooldownBox.ValueChanged += (_, _) => UpdateWifiFailoverSettings();
+        WifiFailoverCooldownBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
             (_, _) => UpdateWifiFailoverSettings());
         // 「立即检测一次」与「添加规则」的点击在 XAML 里直接绑到处理器，这里不再重复接线
 
@@ -2183,6 +2187,7 @@ public sealed partial class MainWindow : Window
 
         s.WifiFailoverEnabled = WifiFailoverSwitch.IsOn;
         s.WifiFailoverRounds = ReadWifiFailoverRounds();
+        s.WifiFailoverCooldownMinutes = ReadWifiFailoverCooldownMinutes();
 
         UpdateGuardProbeSettings();
 

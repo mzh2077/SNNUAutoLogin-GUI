@@ -46,6 +46,7 @@ struct SettingsPage: View {
                 Toggle("断网自动换 Wi-Fi", isOn: $model.wifiFailoverEnabled)
                 if model.wifiFailoverEnabled {
                     Stepper("连续不可达轮数：\(model.wifiFailoverRounds)", value: $model.wifiFailoverRounds, in: 2...10)
+                    Stepper("全失败冷却（分钟）：\(model.wifiFailoverCooldownMinutes)", value: $model.wifiFailoverCooldownMinutes, in: 1...60)
                 }
                 HStack {
                     Spacer()

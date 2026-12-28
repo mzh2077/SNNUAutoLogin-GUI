@@ -37,6 +37,9 @@ public sealed class AppSettings
     /// <summary>连续多少轮不可达外网后触发 Wi-Fi 切换（2~10，默认 3）。</summary>
     public int WifiFailoverRounds { get; set; } = 3;
 
+    /// <summary>一圈候选 Wi-Fi 全部失败后的冷却时间（分钟，1~60，默认 10）。</summary>
+    public int WifiFailoverCooldownMinutes { get; set; } = 10;
+
     /// <summary>全局默认接入端口。未命中任何连接规则时用它。</summary>
     public int DefaultPort { get; set; } = 8603;
 
@@ -82,6 +85,7 @@ public sealed class AppSettings
             DeviceGuardProbeTimeoutSeconds = DeviceGuardProbeTimeoutSeconds,
             WifiFailoverEnabled = WifiFailoverEnabled,
             WifiFailoverRounds = WifiFailoverRounds,
+            WifiFailoverCooldownMinutes = WifiFailoverCooldownMinutes,
             DefaultPort = DefaultPort,
             ConnectionRules = rules
         };

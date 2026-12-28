@@ -269,6 +269,7 @@ public sealed class AndroidCredentials : ICredentialSource
             : NetworkProbeService.DefaultExternalTarget;
         settings.DeviceGuardProbeTimeoutSeconds = NetworkProbeService.NormalizeTimeoutSeconds(settings.DeviceGuardProbeTimeoutSeconds);
         settings.WifiFailoverRounds = WifiFailoverService.NormalizeRounds(settings.WifiFailoverRounds);
+        settings.WifiFailoverCooldownMinutes = WifiFailoverService.NormalizeCooldownMinutes(settings.WifiFailoverCooldownMinutes);
         if (settings.ReauthenticateIntervalHours is < 0 or > 8760) settings.ReauthenticateIntervalHours = 0;
         if (!PortalClient.IsKnownPort(settings.DefaultPort)) settings.DefaultPort = 8603;
 

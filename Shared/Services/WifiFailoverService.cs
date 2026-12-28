@@ -71,19 +71,24 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
     public const int MinRounds = 2;
     public const int MaxRounds = 10;
     public const int DefaultRounds = 3;
+    public const int MinCooldownMinutes = 1;
+    public const int MaxCooldownMinutes = 60;
+    public const int DefaultCooldownMinutes = 10;
     public const int AssociateTimeoutSeconds = 15;
     public const int SettleTimeoutSeconds = 45;
     public const int SettlePollSeconds = 2;
-    public const int CooldownSeconds = 600;
-    public const int SuppressSeconds = 600;
 
     public static int NormalizeRounds(int rounds)
         => rounds is < MinRounds or > MaxRounds ? DefaultRounds : rounds;
+
+    public static int NormalizeCooldownMinutes(int minutes)
+        => minutes is < MinCooldownMinutes or > MaxCooldownMinutes ? DefaultCooldownMinutes : minutes;
 
     private readonly ICredentialSource _store;
     private readonly INetworkProbe _probe;
     private readonly IWifiSwitcher? _switcher;
     private readonly Action _onTargetConnected;
+    private readonly Func<CancellationToken, Task>? _recoverCurrentWifi;
     private readonly Func<bool> _shouldSkipRound;
     private readonly Func<bool> _isAuthenticating;
     private readonly Func<bool> _hasPendingCaptcha;
@@ -93,7 +98,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _stateGate = new();
     private readonly OperationLifetime _operations = new();
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _suppressed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, byte> _suppressed = new(StringComparer.OrdinalIgnoreCase);
 
     private CancellationTokenSource? _cts;
     private Task? _loop;
@@ -154,6 +159,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         INetworkProbe probe,
         IWifiSwitcher? switcher,
         Action onTargetConnected,
+        Func<CancellationToken, Task>? recoverCurrentWifi = null,
         Func<bool>? shouldSkipRound = null,
         Func<bool>? isAuthenticating = null,
         Func<bool>? hasPendingCaptcha = null,
@@ -164,6 +170,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         _probe = probe;
         _switcher = switcher;
         _onTargetConnected = onTargetConnected;
+        _recoverCurrentWifi = recoverCurrentWifi;
         _shouldSkipRound = shouldSkipRound ?? (() => false);
         _isAuthenticating = isAuthenticating ?? (() => false);
         _hasPendingCaptcha = hasPendingCaptcha ?? (() => false);
@@ -180,32 +187,32 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         _loop = Task.Run(() => LoopAsync(token), CancellationToken.None);
     }
 
-    /// <summary>外部网络变化（非故障转移自己触发）时重置连续失败计数。</summary>
+    /// <summary>外部网络变化（非故障转移自己触发）时重置连续失败计数并解除故障抑制。</summary>
     public void NotifyExternalNetworkChanged()
     {
         if (IsBusy) return;
         Interlocked.Increment(ref _networkVersion);
+        _suppressed.Clear();
         lock (_stateGate)
         {
             _failedRounds = 0;
         }
     }
 
-    /// <summary>判断某个 SSID 当前是否处于故障抑制期（供自动重连避让）。</summary>
+    /// <summary>
+    /// 判断某个 SSID 当前是否处于故障抑制状态（供自动重连避让）。
+    /// 恢复上线后将持续抑制原故障 SSID，直到当前 Wi-Fi 也断网进入新一轮切换、用户手动换网或关闭功能。
+    /// </summary>
     public bool IsSuppressed(string? ssid)
     {
         if (string.IsNullOrWhiteSpace(ssid)) return false;
-        string key = ssid.Trim();
-        if (!_suppressed.TryGetValue(key, out var until)) return false;
-        if (_time.GetUtcNow() < until) return true;
-        _suppressed.TryRemove(key, out _);
-        return false;
+        return _suppressed.ContainsKey(ssid.Trim());
     }
 
     private void SuppressSsid(string? ssid)
     {
         if (string.IsNullOrWhiteSpace(ssid)) return;
-        _suppressed[ssid.Trim()] = _time.GetUtcNow().AddSeconds(SuppressSeconds);
+        _suppressed[ssid.Trim()] = 0;
     }
 
     private async Task LoopAsync(CancellationToken ct)
@@ -278,6 +285,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
 
         if (!settings.WifiFailoverEnabled)
         {
+            _suppressed.Clear();
             SetState(WifiFailoverState.Disabled, 0, eligibleCount, "", "断网自动换 Wi-Fi 已关闭", null);
             return;
         }
@@ -341,7 +349,44 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
             return;
         }
 
-        Write($"联网守卫连续 {failed} 轮不可达外网，开始按规则顺序切换 Wi-Fi");
+        // 阶段一：先在当前 Wi-Fi 上尝试在线设备检测与重新登录；确认无效后再切换其他 Wi-Fi
+        if (_recoverCurrentWifi is not null)
+        {
+            string label = string.IsNullOrWhiteSpace(currentSsid) ? "当前 Wi-Fi" : $"「{currentSsid}」";
+            Write($"外网连续 {failed} 轮不可达，先对 {label} 检查在线设备并尝试重新登录");
+            SetState(WifiFailoverState.Settling, 0, eligibleCount, currentSsid ?? "", $"正在尝试重新登录 {label}…", null);
+
+            try
+            {
+                await _recoverCurrentWifi(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                Write($"当前 Wi-Fi 重新登录异常：{ex.Message}");
+            }
+
+            var currentOutcome = await PollExternalRecoveryAsync(targets, ct).ConfigureAwait(false);
+            if (currentOutcome == SettleOutcome.Recovered)
+            {
+                Write($"{label} 重新登录后已恢复外网，无需切换 Wi-Fi");
+                SetState(WifiFailoverState.Watching, 0, eligibleCount, currentSsid ?? "", "当前 Wi-Fi 重新登录后已恢复外网", null);
+                return;
+            }
+            if (currentOutcome == SettleOutcome.CaptchaRequired)
+            {
+                Write($"{label} 重新登录需要输入验证码，已暂停切换等待处理");
+                SetState(WifiFailoverState.Watching, 0, eligibleCount, currentSsid ?? "", "需要输入验证码，已暂停切换", null);
+                return;
+            }
+
+            Write($"{label} 重新登录未能恢复外网，开始按规则顺序切换其他 Wi-Fi");
+        }
+        else
+        {
+            Write($"外网连续 {failed} 轮不可达，开始按规则顺序切换 Wi-Fi");
+        }
+
         await RunFailoverCycleAsync(settings, currentSsid, targets, eligibleCount, ct).ConfigureAwait(false);
     }
 
@@ -352,6 +397,8 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         int eligibleCount,
         CancellationToken ct)
     {
+        // 进入新一圈切换时清理旧抑制集合，以便在当前 Wi-Fi 也失效时可重新尝试先前故障过的候选
+        _suppressed.Clear();
         var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var failedSsids = new List<string>();
         string? currentSsid = startingSsid;
@@ -412,8 +459,9 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
                 foreach (var ssid in failedSsids)
                     SuppressSsid(ssid);
 
-                var until = _time.GetLocalNow().DateTime.AddSeconds(CooldownSeconds);
-                Write("本圈 Wi-Fi 均不可用，10 分钟后重试");
+                int cooldownMinutes = NormalizeCooldownMinutes(settings.WifiFailoverCooldownMinutes);
+                var until = _time.GetLocalNow().DateTime.AddMinutes(cooldownMinutes);
+                Write($"本圈 Wi-Fi 均不可用，{cooldownMinutes} 分钟后重试");
                 SetState(WifiFailoverState.Cooldown, 0, eligibleCount, "", DescribeCooldown(until), until);
                 return;
             }
@@ -515,6 +563,17 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         try { _onTargetConnected(); }
         catch (Exception ex) { Write($"触发目标 Wi-Fi 认证异常：{ex.Message}"); }
 
+        var outcome = await PollExternalRecoveryAsync(targets, ct, settleDeadline).ConfigureAwait(false);
+        return (outcome, true);
+    }
+
+    private async Task<SettleOutcome> PollExternalRecoveryAsync(
+        (string Internal, string External, int Timeout) targets,
+        CancellationToken ct,
+        DateTimeOffset? deadlineOverride = null)
+    {
+        var settleDeadline = deadlineOverride ?? _time.GetUtcNow().AddSeconds(SettleTimeoutSeconds);
+
         await Task.Delay(TimeSpan.FromSeconds(SettlePollSeconds), _time, ct).ConfigureAwait(false);
 
         while (_time.GetUtcNow() < settleDeadline)
@@ -522,14 +581,14 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
             ct.ThrowIfCancellationRequested();
 
             if (_hasPendingCaptcha())
-                return (SettleOutcome.CaptchaRequired, true);
+                return SettleOutcome.CaptchaRequired;
 
             if (!_isAuthenticating())
             {
                 var probe = await DeviceGuardService.ProbeSingleTargetAsync(
                     _probe, targets.External, TimeSpan.FromSeconds(targets.Timeout), ct).ConfigureAwait(false);
                 if (probe.Success)
-                    return (SettleOutcome.Recovered, true);
+                    return SettleOutcome.Recovered;
             }
 
             var remaining = settleDeadline - _time.GetUtcNow();
@@ -540,7 +599,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
             await Task.Delay(delay, _time, ct).ConfigureAwait(false);
         }
 
-        return (SettleOutcome.Failed, true);
+        return SettleOutcome.Failed;
     }
 
     private bool IsCoolingDown()

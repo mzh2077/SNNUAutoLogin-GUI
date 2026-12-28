@@ -221,11 +221,58 @@ public sealed class WifiFailoverTests
         Assert.Equal("SNNU-B", service.Status.CurrentTargetSsid);
         Assert.Equal(1, targetConnectedCalls);
 
-        // 故障 SSID A 被抑制 10 分钟，之后过期
+        // 故障 SSID A 持续抑制（不随时间过期），直到用户手动换网或关闭功能才解除
         Assert.True(service.IsSuppressed("SNNU-A"));
-        time.Advance(TimeSpan.FromSeconds(WifiFailoverService.SuppressSeconds - 1));
+        time.Advance(TimeSpan.FromHours(2));
         Assert.True(service.IsSuppressed("SNNU-A"));
-        time.Advance(TimeSpan.FromSeconds(2));
+        service.NotifyExternalNetworkChanged();
+        Assert.False(service.IsSuppressed("SNNU-A"));
+    }
+
+    [Fact]
+    public async Task Service_RecoversOnCurrentWifiFirst_WithoutSwitching()
+    {
+        var store = new MemoryCredentialSource
+        {
+            Settings = new AppSettings
+            {
+                WifiFailoverEnabled = true,
+                WifiFailoverRounds = 2,
+                ConnectionRules = new List<ConnectionRule>
+                {
+                    SsidRule("r1", "SNNU-A"),
+                    SsidRule("r2", "SNNU-B")
+                }
+            }
+        };
+        var probe = new FakeNetworkProbe { Result = false };
+        var switcher = new FakeWifiSwitcher
+        {
+            Available = new List<AvailableWifiNetwork> { Net("SNNU-A", isConnected: true), Net("SNNU-B") }
+        };
+        int recoverCalls = 0;
+
+        await using var service = new WifiFailoverService(
+            store,
+            probe,
+            switcher,
+            () => { },
+            recoverCurrentWifi: _ =>
+            {
+                recoverCalls++;
+                // 重新登录后当前 Wi-Fi 恢复外网
+                probe.Result = true;
+                return Task.CompletedTask;
+            },
+            timeProvider: new FastForwardTimeProvider());
+
+        await service.EvaluateAsync();
+        Assert.Equal(0, recoverCalls);
+
+        await service.EvaluateAsync();
+        Assert.Equal(1, recoverCalls);
+        Assert.Empty(switcher.ConnectAttempts);
+        Assert.Equal(WifiFailoverState.Watching, service.Status.State);
         Assert.False(service.IsSuppressed("SNNU-A"));
     }
 
@@ -238,6 +285,7 @@ public sealed class WifiFailoverTests
             {
                 WifiFailoverEnabled = true,
                 WifiFailoverRounds = 2,
+                WifiFailoverCooldownMinutes = 5,
                 ConnectionRules = new List<ConnectionRule>
                 {
                     SsidRule("r1", "SNNU-A"),
@@ -258,24 +306,36 @@ public sealed class WifiFailoverTests
         };
         var time = new FastForwardTimeProvider();
 
+        int recoverCalls = 0;
         await using var service = new WifiFailoverService(
-            store, probe, switcher, () => { }, timeProvider: time);
+            store,
+            probe,
+            switcher,
+            () => { },
+            recoverCurrentWifi: _ =>
+            {
+                recoverCalls++;
+                return Task.CompletedTask;
+            },
+            timeProvider: time);
 
         await service.EvaluateAsync();
         await service.EvaluateAsync();
 
+        Assert.Equal(1, recoverCalls);
         Assert.Equal(WifiFailoverState.Cooldown, service.Status.State);
         Assert.Equal(ExpectedSwitchBThenC, switcher.ConnectAttempts);
         Assert.True(service.IsSuppressed("SNNU-A"));
         Assert.True(service.IsSuppressed("SNNU-B"));
         Assert.True(service.IsSuppressed("SNNU-C"));
 
-        // 冷却期内不再尝试切换
+        // 5 分钟冷却期内不再尝试切换
+        time.Advance(TimeSpan.FromMinutes(4));
         await service.EvaluateAsync();
         Assert.Equal(2, switcher.ConnectAttempts.Count);
 
         // 冷却结束后重新进入监视并重试新一圈
-        time.Advance(TimeSpan.FromSeconds(WifiFailoverService.CooldownSeconds + 1));
+        time.Advance(TimeSpan.FromMinutes(2));
         await service.EvaluateAsync();
         Assert.Equal(WifiFailoverState.Watching, service.Status.State);
         Assert.Equal(1, service.Status.FailedRounds);
@@ -366,15 +426,26 @@ public sealed class WifiFailoverTests
     [Fact]
     public void Settings_CloneAndNormalizeFailoverFields()
     {
-        var original = new AppSettings { WifiFailoverEnabled = true, WifiFailoverRounds = 5 };
+        var original = new AppSettings
+        {
+            WifiFailoverEnabled = true,
+            WifiFailoverRounds = 5,
+            WifiFailoverCooldownMinutes = 15
+        };
         var cloned = original.Clone();
         Assert.True(cloned.WifiFailoverEnabled);
         Assert.Equal(5, cloned.WifiFailoverRounds);
+        Assert.Equal(15, cloned.WifiFailoverCooldownMinutes);
 
         Assert.Equal(3, WifiFailoverService.NormalizeRounds(0));
         Assert.Equal(3, WifiFailoverService.NormalizeRounds(1));
         Assert.Equal(2, WifiFailoverService.NormalizeRounds(2));
         Assert.Equal(10, WifiFailoverService.NormalizeRounds(10));
         Assert.Equal(3, WifiFailoverService.NormalizeRounds(99));
+
+        Assert.Equal(10, WifiFailoverService.NormalizeCooldownMinutes(0));
+        Assert.Equal(1, WifiFailoverService.NormalizeCooldownMinutes(1));
+        Assert.Equal(60, WifiFailoverService.NormalizeCooldownMinutes(60));
+        Assert.Equal(10, WifiFailoverService.NormalizeCooldownMinutes(120));
     }
 }

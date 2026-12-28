@@ -1468,7 +1468,7 @@
                                             <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE701;" />
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock Style="{StaticResource RowTitleStyle}" Text="断网自动换 Wi-Fi" />
-                                                <TextBlock Style="{StaticResource RowDescStyle}" Text="连续多轮不可达外网时按规则顺序切换 Wi-Fi 并重新认证" />
+                                                <TextBlock Style="{StaticResource RowDescStyle}" Text="连续多轮外网不可达时先重登当前 Wi-Fi，无效再按规则顺序切换" />
                                             </StackPanel>
                                             <StackPanel
                                                 Grid.Column="2"
@@ -1509,6 +1509,34 @@
                                                 Minimum="2"
                                                 Maximum="10" />
                                         </Grid>
+
+                                        <Border
+                                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                            <Grid
+                                                MinHeight="52"
+                                                Padding="0,6"
+                                                ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE823;" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Style="{StaticResource RowTitleStyle}" Text="全失败冷却（分钟）" />
+                                                    <TextBlock Style="{StaticResource RowDescStyle}" Text="本圈规则 Wi-Fi 均不可用后的等待时长" />
+                                                </StackPanel>
+                                                <NumberBox
+                                                    x:Name="WifiFailoverCooldownBox"
+                                                    Grid.Column="2"
+                                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    Style="{StaticResource RowNumberBoxStyle}"
+                                                    Minimum="1"
+                                                    Maximum="60" />
+                                            </Grid>
+                                        </Border>
 
                                         <Border
                                             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
@@ -1560,7 +1588,7 @@
                                             <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE774;" />
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock Style="{StaticResource RowTitleStyle}" Text="网络连通性检测" />
-                                                <TextBlock Style="{StaticResource RowDescStyle}" Text="用于判断当前网络是否可用" />
+                                                <TextBlock Style="{StaticResource RowDescStyle}" Text="同时用于设备监测与断网自动换 Wi-Fi" />
                                             </StackPanel>
                                         </Grid>
                                     </Expander.Header>

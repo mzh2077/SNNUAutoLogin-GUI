@@ -19,6 +19,16 @@ public sealed partial class MainWindow
         return Math.Clamp((int)Math.Round(raw), WifiFailoverService.MinRounds, WifiFailoverService.MaxRounds);
     }
 
+    private int ReadWifiFailoverCooldownMinutes()
+    {
+        double raw = double.TryParse(WifiFailoverCooldownBox.Text, out double parsed)
+            ? parsed
+            : WifiFailoverCooldownBox.Value;
+        if (!double.IsFinite(raw))
+            return WifiFailoverService.NormalizeCooldownMinutes(_rt.Store.Settings.WifiFailoverCooldownMinutes);
+        return Math.Clamp((int)Math.Round(raw), WifiFailoverService.MinCooldownMinutes, WifiFailoverService.MaxCooldownMinutes);
+    }
+
     private void UpdateWifiFailoverUiState()
     {
         if (!_uiBuilt) return;
@@ -81,6 +91,7 @@ public sealed partial class MainWindow
         var s = _rt.Store.Settings;
         s.WifiFailoverEnabled = WifiFailoverSwitch.IsOn;
         s.WifiFailoverRounds = ReadWifiFailoverRounds();
+        s.WifiFailoverCooldownMinutes = ReadWifiFailoverCooldownMinutes();
         ScheduleSave();
         _rt.Engine.OnSettingsSaved();
     }

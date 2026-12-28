@@ -120,6 +120,8 @@ internal sealed class MacCredentials : IAgentCredentials
             throw new InvalidOperationException("探测超时应为 1–30 秒");
         if (settings.WifiFailoverRounds is < WifiFailoverService.MinRounds or > WifiFailoverService.MaxRounds)
             throw new InvalidOperationException("断网换 Wi-Fi 连续轮数应为 2–10");
+        if (settings.WifiFailoverCooldownMinutes is < WifiFailoverService.MinCooldownMinutes or > WifiFailoverService.MaxCooldownMinutes)
+            throw new InvalidOperationException("断网换 Wi-Fi 冷却时间应为 1–60 分钟");
         ValidateRules(settings);
     }
 

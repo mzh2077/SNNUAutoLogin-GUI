@@ -107,6 +107,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var deviceGuardProbeTimeoutSeconds: Int = 3
     public var wifiFailoverEnabled: Bool = false
     public var wifiFailoverRounds: Int = 3
+    public var wifiFailoverCooldownMinutes: Int = 10
     public var defaultPort: Int = 8603
     public var connectionRules: [ConnectionRule] = []
 
@@ -115,7 +116,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
              keepAliveOnLock, checkIntervalSeconds, reauthenticateIntervalHours,
              deviceGuardEnabled, deviceGuardThreshold, deviceGuardProbeTarget,
              deviceGuardExternalProbeTarget, deviceGuardProbeTimeoutSeconds,
-             wifiFailoverEnabled, wifiFailoverRounds, defaultPort,
+             wifiFailoverEnabled, wifiFailoverRounds, wifiFailoverCooldownMinutes, defaultPort,
              connectionRules
     }
 
@@ -140,6 +141,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         deviceGuardProbeTimeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .deviceGuardProbeTimeoutSeconds) ?? 3
         wifiFailoverEnabled = try c.decodeIfPresent(Bool.self, forKey: .wifiFailoverEnabled) ?? false
         wifiFailoverRounds = try c.decodeIfPresent(Int.self, forKey: .wifiFailoverRounds) ?? 3
+        wifiFailoverCooldownMinutes = try c.decodeIfPresent(Int.self, forKey: .wifiFailoverCooldownMinutes) ?? 10
         defaultPort = try c.decodeIfPresent(Int.self, forKey: .defaultPort) ?? 8603
         connectionRules = try c.decodeIfPresent([ConnectionRule].self, forKey: .connectionRules) ?? []
     }

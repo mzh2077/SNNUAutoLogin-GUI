@@ -12,6 +12,7 @@ namespace SNNUAutoLogin.Services;
 /// </summary>
 public sealed class AutoLoginEngine : IAsyncDisposable
 {
+    private readonly ICredentialSource _store;
     private readonly INetworkAccessService _access;
     private readonly TimeProvider _time;
     private int _networkEpoch;
@@ -52,6 +53,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         TimeProvider? timeProvider = null,
         IWifiSwitcher? wifiSwitcher = null)
     {
+        _store = store;
         _access = access;
         _time = timeProvider ?? TimeProvider.System;
         Portal = portal ?? new PortalClient();
@@ -75,6 +77,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             Probe,
             wifiSwitcher,
             OnFailoverTargetConnected,
+            recoverCurrentWifi: RecoverCurrentWifiForFailoverAsync,
             shouldSkipRound: () => Guard.Status.State is DeviceGuardState.Disposing or DeviceGuardState.Reauthenticating,
             isAuthenticating: () => Coordinator.State == ConnState.Connecting,
             hasPendingCaptcha: () => Coordinator.HasPendingCaptcha,
@@ -153,6 +156,30 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         Devices.Invalidate();
         Coordinator.InvalidateNetwork();
         Guard.NotifyNetworkChanged();
+    }
+
+    private async Task RecoverCurrentWifiForFailoverAsync(CancellationToken ct)
+    {
+        if (!CanGuardReauthenticate()) return;
+
+        int port = Profiles.Resolve().Port;
+        int threshold = _store.Settings.DeviceGuardThreshold is < 1 or > 50 ? 2 : _store.Settings.DeviceGuardThreshold;
+
+        try
+        {
+            var list = await Portal.GetOnlineDevicesAsync(port, ct).ConfigureAwait(false);
+            if (list.Success && list.Devices.Count > threshold)
+            {
+                _ = await Coordinator.TryDisconnectForGuardAsync(port, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch
+        {
+            // 查设备失败仍继续触发一次重新认证，尽量给当前 Wi-Fi 自救机会
+        }
+
+        RequestGuardReauthentication();
     }
 
     private void RequestGuardReauthentication()
