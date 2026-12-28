@@ -40,14 +40,11 @@ public sealed partial class MainWindow
 
         var argv = Environment.GetCommandLineArgs();
 
-        // 自检：把一张假验证码塞进来，检查面板布局与交互（配合 --snapshot 出图）
-        if (argv.AsSpan().Contains("--captcha-demo")) Guard(RunCaptchaDemoAsync);
-
-        // 自检：用 AutomationPeer.Invoke 走一遍「点导航项」的路径，定位点击闪退
-        if (argv.AsSpan().Contains("--click-nav")) Guard(RunClickNavAsync);
-
         if (argv.AsSpan().Contains("--snapshot")) Guard(RunSnapshotAsync);
         else if (argv.AsSpan().Contains("--ui-test")) Guard(RunUiSelfTestAsync);
+#if DEBUG
+        else if (argv.AsSpan().Contains("--captcha-demo")) Guard(RunCaptchaDemoAsync);
+        else if (argv.AsSpan().Contains("--click-nav")) Guard(RunClickNavAsync);
         else if (argv.AsSpan().Contains("--motion")) Guard(RunMotionTestAsync);
         else if (argv.AsSpan().Contains("--mem")) Guard(RunMemReportAsync);
         else if (argv.AsSpan().Contains("--lock-test")) Guard(RunLockKeepTestAsync);
@@ -55,6 +52,7 @@ public sealed partial class MainWindow
         else if (argv.AsSpan().Contains("--test-tray")) Guard(RunTrayFootprintTestAsync);
         else if (argv.AsSpan().Contains("--test-min")) Guard(RunMinimizeTestAsync);
         else if (argv.AsSpan().Contains("--test-exit")) Guard(RunExitWhileHiddenAsync);
+#endif
     }
 
     /// <summary>开发钩子异常不能静默吞掉（fire-and-forget 的 async 方法默认会）。</summary>
@@ -82,6 +80,7 @@ public sealed partial class MainWindow
         }
     }
 
+#if DEBUG
     /// <summary>用 AutomationPeer 的 Invoke 走一遍导航项「点击」，把每一步写进 snnu_nav.txt。</summary>
     private async Task RunClickNavAsync()
     {
@@ -147,6 +146,7 @@ public sealed partial class MainWindow
 
         _rt.Exit();
     }
+#endif
 
     private void CheckFormInputBorders()
     {
@@ -168,12 +168,14 @@ public sealed partial class MainWindow
             throw new InvalidOperationException("数字框的内部文本框未使用实色边框");
     }
 
+#if DEBUG
     private async Task RunMinimizeTestAsync()
     {
         await Task.Delay(3000);
         if (_appWindow?.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p)
             p.Minimize();
     }
+#endif
 
     private Microsoft.UI.Xaml.Controls.ScrollViewer CurrentPageScroll() => _page switch
     {
@@ -350,6 +352,7 @@ public sealed partial class MainWindow
         public void Dispose() { }
     }
 
+#if DEBUG
     /// <summary>模拟点右上角关闭：应转成托盘驻留 + 释放内容树，召回后应能重建。</summary>
     private async Task RunCloseTestAsync()
     {
@@ -632,6 +635,7 @@ public sealed partial class MainWindow
         await Task.Delay(800);
         _rt.Exit();
     }
+#endif
 
     /// <summary>把窗口内容渲染为 PNG（仅用于开发期视觉验证）。</summary>
     internal async Task CaptureAsync()

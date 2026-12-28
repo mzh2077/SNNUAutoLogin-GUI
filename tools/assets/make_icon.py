@@ -10,9 +10,8 @@ LANCZOS 降采样，避免小尺寸各画一遍导致笔画粗细不一致。
 
 产出：
   Windows/Assets/app.ico                          16/20/24 tiny、32 small、40/48/64/256 main
-  Windows/Assets/app_16.png (tiny) app_32.png (small) app_64/256.png (main)
+  Windows/Assets/app_256.png (main，关于页)
   Windows/Assets/titlebar/icon.scale-{100,125,150,200}.png   16/20/24/32，标题栏按 DPI 挑
-  Windows/Assets/Square44x44.png 等 MSIX 磁贴                main，居中，四周 15% 边距
   Windows/Assets/tray/tray_{connected,disconnected,error}_{dark,light}.ico   16/20/24/32/40，与主图标一致
 
 说明：源 SVG 的画布是 1024，图形本身只占左下约 66%。这里按「墨迹外框」等比裁切并
@@ -252,25 +251,14 @@ def main():
     write_ico(ASSETS / "app.ico", entries)
     print("app.ico", (ASSETS / "app.ico").stat().st_size, "bytes", [s for s, _ in entries])
 
-    # 单独 PNG
-    scale(tiny, 16).save(ASSETS / "app_16.png")
-    scale(small, 32).save(ASSETS / "app_32.png")
-    scale(big, 64).save(ASSETS / "app_64.png")
+    # 单独 PNG（仅保留关于页实际引用的 256px）
     scale(big, 256).save(ASSETS / "app_256.png")
-    print("app_16(tiny) / app_32(small) / app_64,256(main)")
+    print("app_256(main)")
 
     # 标题栏：按系统缩放给 16/20/24/32 各一张
     for suffix, s in ((100, 16), (125, 20), (150, 24), (200, 32)):
         scale(tiny, s).save(TITLEBAR / f"icon.scale-{suffix}.png")
     print("titlebar icon.scale-100/125/150/200 = 16/20/24/32")
-
-    # MSIX 磁贴
-    tile(big, 44, 44).save(ASSETS / "Square44x44.png")
-    tile(big, 44, 44).save(ASSETS / "Square44x44.targetsize-44_altform-unplated.png")
-    tile(big, 150, 150).save(ASSETS / "Square150x150.png")
-    tile(big, 310, 150).save(ASSETS / "Wide310x150.png")
-    tile(big, 256, 256).save(ASSETS / "StoreLogo-256.png")
-    print("tiles 44/150/310x150/256")
 
     # 托盘：与窗口统一使用彩色主图标（保留状态/主题文件名以兼容现有加载逻辑）
     tray_entries = ([(s, scale(tiny, s)) for s in ICO_TINY]

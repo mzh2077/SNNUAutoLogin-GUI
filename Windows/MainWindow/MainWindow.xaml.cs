@@ -82,8 +82,6 @@ public sealed partial class MainWindow : Window
     private double _titleBarInset = 146;
     private string _titleBarInsetText = "unset";
     private bool _logScrollQueued;
-    private bool _legacyDismissed;
-    private bool _legacyCleaning;
     private bool _hasSystemBackdrop;
 
     internal bool IsHiddenToTray => _hiddenToTray;
@@ -118,7 +116,6 @@ public sealed partial class MainWindow : Window
         _rt.RawLogged += OnRuntimeRawLog;
         _rt.UpdateAvailable += ShowUpdateLink;
         _rt.SettingsChanged += OnRuntimeSettings;
-        _rt.LegacyHostsChanged += OnLegacyHostsChanged;
         _rt.Devices.Changed += OnDeviceListChanged;
         _rt.Guard.Changed += OnGuardChanged;
         _rt.Failover.Changed += OnWifiFailoverChanged;
@@ -1308,7 +1305,6 @@ public sealed partial class MainWindow : Window
         if (!_guardStatusSeen)
             DeviceGuardStateText.Text = "尚未检测";
 
-        SyncLegacyHostsBar();
         _uiReady = ready;
 
         UpdateGuideCard();
@@ -1656,14 +1652,6 @@ public sealed partial class MainWindow : Window
             catch (Exception ex) { _rt.AddLog("打开原始日志失败：" + ex.Message); _rt.AddDiagnostic(ex.ToString()); }
         };
         RawLogExpander.Expanding += (_, _) => FillRawLogs();
-
-        LegacyCleanBtn.Click += (_, _) =>
-            Safe.FireAndForget(OnLegacyCleanClickedAsync, ex => _rt.AddDiagnostic("LEGACY-CLEAN " + ex), "MainWindow.LegacyClean");
-        LegacyDismissBtn.Click += (_, _) =>
-        {
-            _legacyDismissed = true;
-            Fx.Conceal(LegacyHostsBar);
-        };
 
         // ── 主页上的快捷设置（和设置页是同一份配置，双向镜像） ──
         QuickEditAccountBtn.Click += (_, _) =>
@@ -2069,86 +2057,6 @@ public sealed partial class MainWindow : Window
     // ────────────────────────── 交互 ──────────────────────────
 
 
-    // ────────────────────────── 旧版 hosts 残留 ──────────────────────────
-
-    private void OnLegacyHostsChanged()
-    {
-        if (!_uiBuilt) return;
-        SyncLegacyHostsBar();
-    }
-
-    /// <summary>只在检测到旧标记块时显示提示条；用户手动关掉后本次运行不再弹。</summary>
-    private void SyncLegacyHostsBar()
-    {
-        if (!_uiBuilt || _legacyCleaning) return;
-
-        if (!_rt.HasLegacyHosts || _legacyDismissed)
-        {
-            if (LegacyHostsBar.Visibility == Visibility.Visible) Fx.Conceal(LegacyHostsBar);
-            return;
-        }
-
-        LegacyHostsText.Text = _rt.LegacyHostsEntries > 0
-            ? $"旧版「网络加速」留下 {_rt.LegacyHostsEntries} 条 hosts 记录，可还原为系统默认解析。"
-            : "旧版「网络加速」改过系统解析，可还原为系统默认。";
-
-        LegacyCleanBtn.Content = "还原解析";
-        LegacyCleanBtn.IsEnabled = true;
-        LegacyCleanBtn.Visibility = Visibility.Visible;
-
-        if (LegacyHostsBar.Visibility != Visibility.Visible)
-            Fx.Reveal(LegacyHostsBar, 6f, Fx.NormalMs);
-    }
-
-    private async Task OnLegacyCleanClickedAsync()
-    {
-        if (!_uiBuilt || _legacyCleaning) return;
-
-        var root = Root;
-        _legacyCleaning = true;
-        LegacyCleanBtn.IsEnabled = false;
-        LegacyCleanBtn.Content = "还原中…";
-        LegacyHostsText.Text = "正在还原系统 hosts，会请求一次管理员授权…";
-
-        try
-        {
-            var r = await _rt.CleanLegacyHostsAsync();
-            if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
-
-            if (r.Status is HostsCleanStatus.Cleaned or HostsCleanStatus.NothingToDo)
-            {
-                LegacyHostsText.Text = r.Message;
-                LegacyCleanBtn.Visibility = Visibility.Collapsed;
-
-                await Task.Delay(2200);
-                if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
-                Fx.Conceal(LegacyHostsBar);
-            }
-            else
-            {
-                LegacyHostsText.Text = r.Message;
-                LegacyCleanBtn.Content = "重试";
-                LegacyCleanBtn.IsEnabled = true;
-                if (LegacyHostsBar.Visibility != Visibility.Visible)
-                    Fx.Reveal(LegacyHostsBar, 6f, Fx.NormalMs);
-            }
-        }
-        catch (Exception ex)
-        {
-            if (!_uiBuilt || !ReferenceEquals(root, Root)) return;
-            LegacyHostsText.Text = "还原失败：" + ex.Message;
-            LegacyCleanBtn.Content = "重试";
-            LegacyCleanBtn.IsEnabled = true;
-            if (LegacyHostsBar.Visibility != Visibility.Visible)
-                Fx.Reveal(LegacyHostsBar, 6f, Fx.NormalMs);
-        }
-        finally
-        {
-            _legacyCleaning = false;
-        }
-    }
-
-
     // ────────────────────────── 持久化 ──────────────────────────
 
     private void ScheduleSave()
@@ -2269,7 +2177,6 @@ public sealed partial class MainWindow : Window
         _rt.RawLogged -= OnRuntimeRawLog;
         _rt.UpdateAvailable -= ShowUpdateLink;
         _rt.SettingsChanged -= OnRuntimeSettings;
-        _rt.LegacyHostsChanged -= OnLegacyHostsChanged;
         _rt.Coordinator.CaptchaChanged -= OnCaptchaChanged;
         _rt.Devices.Changed -= OnDeviceListChanged;
         _rt.Guard.Changed -= OnGuardChanged;

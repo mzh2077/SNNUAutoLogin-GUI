@@ -19,8 +19,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
 $setup = Join-Path $destination "SNNUAutoLogin-Setup-$($bundle.Version).exe"
 if (!(Test-Path -LiteralPath $setup)) { throw 'Installer output missing' }
 
-# 便携包：每次发布都必须带上，这里一键顺带产出，不能再等发完才想起来补。
-$portable = & (Join-Path $PSScriptRoot 'build_portable.ps1') -OutputDirectory $destination -PassThru
+# 便携包：直接复用同一份 publish 产物打包，不再重复编译发布。
+$portable = & (Join-Path $PSScriptRoot 'build_portable.ps1') -OutputDirectory $destination -SourcePublishDirectory $bundle.PublishDirectory -PassThru
 if (!$portable -or !(Test-Path -LiteralPath $portable.Archive)) { throw 'Portable archive missing' }
 
 $lines = foreach ($file in @($setup, $portable.Archive)) {

@@ -336,66 +336,6 @@
                                 IsOpen="False"
                                 IsClosable="True" />
 
-                            <!--  旧版 hosts 残留：只在检测到时出现  -->
-                            <Border
-                                x:Name="LegacyHostsBar"
-                                Margin="0,0,0,8"
-                                Padding="12,8,8,8"
-                                Background="{ThemeResource SystemFillColorAttentionBackgroundBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1"
-                                CornerRadius="8"
-                                Visibility="Collapsed">
-                                <Grid ColumnSpacing="8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-
-                                    <FontIcon
-                                        VerticalAlignment="Center"
-                                        FontSize="13"
-                                        Foreground="{ThemeResource SystemFillColorAttentionBrush}"
-                                        Glyph="&#xE946;" />
-
-                                    <TextBlock
-                                        x:Name="LegacyHostsText"
-                                        Grid.Column="1"
-                                        VerticalAlignment="Center"
-                                        FontSize="12"
-                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-                                        TextWrapping="Wrap" />
-
-                                    <Button
-                                        x:Name="LegacyCleanBtn"
-                                        Grid.Column="2"
-                                        Height="26"
-                                        Padding="10,0"
-                                        VerticalAlignment="Center"
-                                        Content="还原"
-                                        FontSize="12"
-                                        Style="{StaticResource AccentButtonStyle}" />
-
-                                    <Button
-                                        x:Name="LegacyDismissBtn"
-                                        Grid.Column="3"
-                                        Width="26"
-                                        Height="26"
-                                        Padding="0"
-                                        VerticalAlignment="Center"
-                                        Background="Transparent"
-                                        BorderThickness="0"
-                                        ToolTipService.ToolTip="本次不再提示">
-                                        <FontIcon
-                                            FontSize="10"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Glyph="&#xE711;" />
-                                    </Button>
-                                </Grid>
-                            </Border>
-
                             <!--  ────── 首次使用：登录引导  ──────  -->
                             <Border
                                 x:Name="GuideCard"

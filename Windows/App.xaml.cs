@@ -155,14 +155,6 @@ public partial class App : Application
             return;
         }
 
-        // 登录页解析自检（不联网）：确认验证码字段/图片/表单地址认得出来
-        if (Has("--login-selftest"))
-        {
-            Services.LoginSelfTest.Run();
-            Exit();
-            return;
-        }
-
         // Visual checks use empty temporary settings and never start authentication or register startup.
         if (Has("--ui-test") || Has("--snapshot"))
         {

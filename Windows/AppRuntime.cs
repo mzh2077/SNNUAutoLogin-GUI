@@ -69,9 +69,6 @@ public sealed class AppRuntime : IAsyncDisposable
     /// <summary>断网自动换 Wi-Fi。</summary>
     public WifiFailoverService Failover => Engine.Failover;
 
-    /// <summary>旧版本「网络加速」在系统 hosts 里留下的标记块是否还在。</summary>
-    public bool HasLegacyHosts { get; private set; }
-
     public ConnState State { get; private set; } = ConnState.Idle;
     public LoginResult? LastResult { get; private set; }
     public bool Exiting { get; private set; }
@@ -106,9 +103,6 @@ public sealed class AppRuntime : IAsyncDisposable
 
     /// <summary>托盘菜单里改了配置（窗口若开着需要回读）。</summary>
     public event Action? SettingsChanged;
-
-    /// <summary>旧 hosts 残留状态变化（清理完成后界面收起提示条）。</summary>
-    public event Action? LegacyHostsChanged;
 
     public AppRuntime(DispatcherQueue dispatcher, bool launchedAtStartup = false, bool uiTest = false)
     {
@@ -147,9 +141,6 @@ public sealed class AppRuntime : IAsyncDisposable
         Coordinator.Log += AddLog;
         // The shared portal has one diagnostic subscription below, including login requests.
         Engine.Portal.Diagnostics += AddDiagnostic;
-
-        HasLegacyHosts = HostsCleanup.HasLegacyBlock();
-        LegacyHostsEntries = HasLegacyHosts ? HostsCleanup.CountLegacyEntries() : 0;
 
         if (!string.IsNullOrWhiteSpace(Store.LastNotice))
             AddLog(Store.LastNotice);
@@ -673,39 +664,6 @@ public sealed class AppRuntime : IAsyncDisposable
             }
         }
         System.IO.File.AppendAllText(tracePath, chunk);
-    }
-
-    // ────────────────────────── 旧版 hosts 残留 ──────────────────────────
-
-    /// <summary>旧标记块里的记录条数，用于提示文案（启动时算一次）。</summary>
-    public int LegacyHostsEntries { get; private set; }
-
-    /// <summary>
-    /// 把旧版本写进 hosts 的标记块删掉。需要管理员权限，会弹一次 UAC。
-    /// 成功后清掉标记，界面据此收起提示条。
-    /// </summary>
-    public async Task<HostsCleanResult> CleanLegacyHostsAsync()
-    {
-        if (!HasLegacyHosts)
-            return new(HostsCleanStatus.NothingToDo, 0, "没有需要还原的条目");
-
-        AddLog("正在还原系统 hosts（需要管理员权限）…");
-
-        var r = await HostsCleanup.RemoveAsync(
-            onElevating: () => AddLog("等待管理员授权…")).ConfigureAwait(false);
-
-        if (r.Status is HostsCleanStatus.Cleaned or HostsCleanStatus.NothingToDo)
-        {
-            HasLegacyHosts = false;
-            LegacyHostsEntries = 0;
-            Dispatcher.TryEnqueue(() =>
-            {
-                Safe.Try(() => LegacyHostsChanged?.Invoke(), context: "AppRuntime.LegacyHostsChanged");
-            });
-        }
-
-        AddLog(r.Message);
-        return r;
     }
 
     // ────────────────────────── 窗口生命周期 ──────────────────────────

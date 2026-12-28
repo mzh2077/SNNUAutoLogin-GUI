@@ -37,10 +37,6 @@
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <TieredCompilationQuickJitForLoops>true</TieredCompilationQuickJitForLoops>
-
-    <!-- 用自建 Program.Main 取代 XAML 生成入口：提权写 hosts 的子进程不必初始化 WinUI，
-         启动时间从 ~800ms 降到几十毫秒，也不会闪出窗口 -->
-    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
 
   <!-- 发布版不带调试符号；分层 PGO 让热路径（巡检循环、日志派发）跑几条后自动优化 -->
@@ -163,7 +159,6 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
-    <PackageReference Include="System.Text.Encoding.CodePages" />
     <!-- System.Net.Http 在运行期要加载它，publish 不会自动带（2.0.7 首包就这么崩在启动阶段） -->
     <PackageReference Include="System.Diagnostics.DiagnosticSource" />
   </ItemGroup>

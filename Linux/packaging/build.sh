@@ -22,8 +22,12 @@ informational_version="${version//~/-}"
 # 一个字的原因都不写。预览版的身份靠 deb 的 Version 字段和文件名体现就够了。
 publish_cli() {
     dotnet publish "$root/Linux/Agent/SNNUAutoLogin.Linux.csproj" -c Release -r linux-x64 \
-        --self-contained true "-p:Version=$assembly_version" \
+        --self-contained true \
+        -p:PublishTrimmed=true -p:TrimMode=partial \
+        -p:DebugType=none -p:DebugSymbols=false \
+        "-p:Version=$assembly_version" \
         "-p:FileVersion=$assembly_version.0" -o "$stage/cli"
+    rm -f "$stage/cli/createdump" "$stage/cli"/*.pdb "$stage/cli"/*.dbg
 }
 # runner 上偶尔会因为下载 runtime pack 失败，清一下 obj 再来一次就够了
 if ! publish_cli; then
