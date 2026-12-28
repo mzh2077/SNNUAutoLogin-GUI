@@ -286,6 +286,8 @@ public sealed class AgentHostServer : IAsyncDisposable
                 var probe = await _engine.Guard.ProbeNowAsync().ConfigureAwait(false);
                 return new(probe.Success, probe.Detail) { Probe = probe, Status = Status() };
             case "guard-reconnect":
+                if (_engine.Failover.IsBusy)
+                    return new(false, "正在执行断网自动换 Wi-Fi，请稍后再试。");
                 if (!_engine.CanGuardReauthenticate())
                     return new(false, "请先设置当前账号密码，并完成待处理的验证码。");
                 bool reconnected = await _engine.Guard.DisposeNowAsync().ConfigureAwait(false);

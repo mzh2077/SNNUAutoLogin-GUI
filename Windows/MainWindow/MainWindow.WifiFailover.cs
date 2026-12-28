@@ -53,6 +53,11 @@ public sealed partial class MainWindow
             WifiFailoverSwitch.IsOn = false;
             _rt.Store.Settings.WifiFailoverEnabled = false;
             _uiReady = prevReady;
+            if (_uiReady)
+            {
+                ScheduleSave();
+                _rt.Engine.OnSettingsSaved();
+            }
         }
 
         WifiFailoverSwitch.IsEnabled = canEnable;
