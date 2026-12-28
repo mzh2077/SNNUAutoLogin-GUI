@@ -93,11 +93,12 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
             return Array.Empty<string>();
 
         var list = new System.Collections.Generic.List<string>();
+        var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var part in raw.Split(TargetListSeparators, StringSplitOptions.RemoveEmptyEntries))
         {
             string item = part.Trim();
             if (!IsValidTarget(item)) continue;
-            if (!list.Contains(item, StringComparer.OrdinalIgnoreCase))
+            if (seen.Add(item))
                 list.Add(item);
             if (list.Count >= 5) break;
         }
