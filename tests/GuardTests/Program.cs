@@ -3,8 +3,13 @@ using System.Net.NetworkInformation;
 using SNNUAutoLogin.Services;
 using Xunit;
 
+namespace GuardTests;
+
 public sealed class GuardSuiteTests
 {
+    private static readonly string[] ExpectedMovedUpIds = ["w1", "w3", "w2"];
+    private static readonly string[] ExpectedMovedDownIds = ["w3", "w1", "w2"];
+    private static readonly string[] ExpectedExportedSsids = ["SNNU-Lab", "SNNU-5G", "SNNU-Dorm"];
     [Fact]
     public async Task Guard_DeviceGuardAndConnectionRules_Pass()
     {
@@ -457,16 +462,16 @@ try
     var w2 = new ConnectionRule { Id = "w2", MatchType = ConnectionMatchType.WirelessSsid, Ssid = "SNNU-Dorm", Account = "a2", Operator = Operator.Mobile, Enabled = true };
     var w3 = new ConnectionRule { Id = "w3", MatchType = ConnectionMatchType.WirelessSsid, Ssid = "SNNU-Lab", Account = "a3", Operator = Operator.Unicom, Enabled = true };
     var movedUp = ConnectionRuleSet.Move(new List<ConnectionRule> { w1, w2, w3 }, "w3", -1);
-    Check(movedUp.Select(r => r.Id).SequenceEqual(new[] { "w1", "w3", "w2" }), "规则上移一位后顺序正确");
+    Check(movedUp.Select(r => r.Id).SequenceEqual(ExpectedMovedUpIds), "规则上移一位后顺序正确");
     var movedClamped = ConnectionRuleSet.Move(movedUp, "w1", -1);
-    Check(movedClamped.Select(r => r.Id).SequenceEqual(new[] { "w1", "w3", "w2" }), "首条规则上移不会越界");
+    Check(movedClamped.Select(r => r.Id).SequenceEqual(ExpectedMovedUpIds), "首条规则上移不会越界");
     var movedDown = ConnectionRuleSet.Move(movedUp, "w1", +1);
-    Check(movedDown.Select(r => r.Id).SequenceEqual(new[] { "w3", "w1", "w2" }), "规则下移一位后顺序正确");
+    Check(movedDown.Select(r => r.Id).SequenceEqual(ExpectedMovedDownIds), "规则下移一位后顺序正确");
 
     string orderedExport = ConnectionRuleSync.Export(movedDown, includePasswords: false);
     var parsedOrdered = ConnectionRuleSync.Parse(orderedExport);
     Check(parsedOrdered.Success
-        && parsedOrdered.Entries.Select(e => e.Rule.Ssid).SequenceEqual(new[] { "SNNU-Lab", "SNNU-5G", "SNNU-Dorm" }),
+        && parsedOrdered.Entries.Select(e => e.Rule.Ssid).SequenceEqual(ExpectedExportedSsids),
         "复制同步导出保留用户设定的规则顺序");
 
     var ifGuid = Guid.NewGuid();

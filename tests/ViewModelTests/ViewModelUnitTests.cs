@@ -78,6 +78,8 @@ public sealed class ViewModelUnitTests
         Assert.False(vm.CanSubmit);
     }
 
+    private static readonly string[] ExpectedMovedRuleIds = ["r2", "r1", "r3"];
+
     [Fact]
     public void RulesViewModel_MovesRulesSafelyWithinBounds()
     {
@@ -91,7 +93,7 @@ public sealed class ViewModelUnitTests
         Assert.False(RulesViewModel.MoveRule(rules, 0, -1));
         Assert.False(RulesViewModel.MoveRule(rules, 2, 1));
         Assert.True(RulesViewModel.MoveRule(rules, 1, -1));
-        Assert.Equal(new[] { "r2", "r1", "r3" }, new[] { rules[0].Id, rules[1].Id, rules[2].Id });
+        Assert.Equal(ExpectedMovedRuleIds, new[] { rules[0].Id, rules[1].Id, rules[2].Id });
         Assert.Contains("回落", RulesViewModel.DescribeFallbackHint(true));
         Assert.Contains("尚未添加", RulesViewModel.DescribeFallbackHint(false));
     }

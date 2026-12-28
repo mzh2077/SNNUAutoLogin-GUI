@@ -9,7 +9,7 @@
 安装命令行与后台服务包后，按需安装同版本的桌面包。
 
 ```bash
-version=2.1.2
+version=2.2.0
 sudo apt install "./snnuautologin_${version}_amd64.deb"
 sudo apt install "./snnuautologin-desktop_${version}_amd64.deb"
 systemctl --user daemon-reload
@@ -50,7 +50,8 @@ snnuautologin config set autostart true
 - 验证码用 `captcha save FILE` 保存到一个新文件，查看后用 `captcha submit` 输入。`captcha refresh FILE` 生成新图。
 - 规则用 `rule add wired ACCOUNT OPERATOR`、`rule add wifi ACCOUNT OPERATOR` 或 `rule add ssid ACCOUNT OPERATOR SSID` 创建。出口可选 `campus`、`mobile`、`unicom` 和 `telecom`。用 `rule list` 查看 ID，再用 `password RULE-ID --save` 为规则配置密码。
 - 用 `devices` 查看列表，用 `device-offline DEVICE-ID` 下线其他设备。每次刷新生成新的设备 ID。`disconnect` 断开本机，后续行为取决于自动重连开关。
-- `probe` 单独测试探测目标。`config set guard true` 启用守卫。可调整 `guard-threshold`、`probe-target`、`probe-timeout`，巡检间隔通过 `interval` 设置。
+- `probe` 单独测试探测目标。`config set guard true` 启用守卫。可调整 `guard-threshold`、`probe-target`、`external-probe-target`、`fallback-probe-targets`、`probe-proxy-fallback`、`probe-timeout`，巡检间隔通过 `interval` 设置。
+- `config set wifi-failover true` 启用断网自动换 Wi-Fi，可配合 `wifi-failover-rounds`、`wifi-failover-cooldown`、`wifi-failover-settle-timeout`、`wifi-failover-keep-fallback` 自定义参数。
 - 配置位于 `${XDG_CONFIG_HOME:-$HOME/.config}/snnuautologin/settings.json`。停止后台使用 `systemctl --user stop snnuautologin.service`。
 - 安装了 NetworkManager 时可识别有线、Wi-Fi 和 SSID。无法判定接入方式时使用默认账号。桌面和命令行通过当前用户专用 socket 通信。
 
@@ -94,7 +95,7 @@ sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-pango-1.0
 dotnet run --project tests/LinuxCoreTests -c Release
 python3 Linux/DesktopGtk/tests/test_client.py   # 帧格式与错误分支，不需要图形环境
 python3 Linux/DesktopGtk/tests/ui_smoke.py      # 窗口构造与状态渲染，不需要 GTK
-bash Linux/packaging/build.sh 2.1.0
+bash Linux/packaging/build.sh 2.2.0
 ```
 
 产物在 `artifacts/linux/`。发布前需要在两种发行版上完成桌面、密钥环、自启和安装卸载实测，并用校园网测试账号完成门户认证和设备守卫验收。

@@ -3,6 +3,8 @@ using Microsoft.Win32;
 using SNNUAutoLogin.Services;
 using Xunit;
 
+namespace StartupTests;
+
 public sealed class StartupSuiteTests
 {
     [Fact]

@@ -66,6 +66,9 @@ public sealed class AppRuntime : IAsyncDisposable
     /// <summary>同时在线设备监测。</summary>
     public DeviceGuardService Guard => Engine.Guard;
 
+    /// <summary>断网自动换 Wi-Fi。</summary>
+    public WifiFailoverService Failover => Engine.Failover;
+
     /// <summary>旧版本「网络加速」在系统 hosts 里留下的标记块是否还在。</summary>
     public bool HasLegacyHosts { get; private set; }
 
@@ -137,7 +140,8 @@ public sealed class AppRuntime : IAsyncDisposable
             eventDispatcher,
             allowDefaultRulePassword: true,
             launchedAtStartup: launchedAtStartup,
-            guardLog: AddLog);
+            guardLog: AddLog,
+            wifiSwitcher: uiTest ? null : new WindowsWifiSwitcher(Access));
 
         Coordinator.StateChanged += OnStateChanged;
         Coordinator.Log += AddLog;
@@ -338,13 +342,15 @@ public sealed class AppRuntime : IAsyncDisposable
                 Store,
                 Access,
                 () => OnNetworkChanged(null, triggerWifiScan: false),
-                () => Exiting || _disposed || Coordinator.PeriodicPaused,
-                AddLog);
+                () => Exiting || _disposed || Coordinator.PeriodicPaused || Failover.IsBusy,
+                AddLog,
+                isSuppressed: ssid => Failover.IsSuppressed(ssid));
             _wifiAuto.Start();
         }
 
         // 同时在线设备监测：自己一个后台循环，不占巡检的锁
         Guard.Start();
+        Failover.Start();
 
         // 启动期的临时分配（XAML 解析、字体排版、图标解码）仅在无可见窗口时回收，
         // 避免交互期间 EmptyWorkingSet 触发页面错误导致窗口卡顿。

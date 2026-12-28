@@ -390,6 +390,51 @@ class SettingsWindow(Adw.PreferencesWindow):
         check_button.connect("clicked", lambda *_: self._on_check_now())
         self._row_last_check.add_suffix(check_button)
         group.add(self._row_last_check)
+
+        self._switch_failover = Adw.SwitchRow(
+            title=S.Settings.wifi_failover_toggle,
+            subtitle=S.Settings.wifi_failover_description,
+        )
+        self._switch_failover.connect("notify::active", self._on_failover_toggled)
+        group.add(self._switch_failover)
+
+        self._spin_failover_rounds = Adw.SpinRow.new_with_range(2, 10, 1)
+        self._spin_failover_rounds.set_title(S.Settings.wifi_failover_rounds)
+        self._set_subtitle(self._spin_failover_rounds, S.Settings.wifi_failover_rounds_description)
+        self._set_digits(self._spin_failover_rounds)
+        _safe_connect(
+            self._spin_failover_rounds, "notify::value", self._on_failover_rounds_changed
+        )
+        group.add(self._spin_failover_rounds)
+
+        self._spin_failover_cooldown = Adw.SpinRow.new_with_range(1, 60, 1)
+        self._spin_failover_cooldown.set_title(S.Settings.wifi_failover_cooldown)
+        self._set_subtitle(
+            self._spin_failover_cooldown, S.Settings.wifi_failover_cooldown_description
+        )
+        self._set_digits(self._spin_failover_cooldown)
+        _safe_connect(
+            self._spin_failover_cooldown, "notify::value", self._on_failover_cooldown_changed
+        )
+        group.add(self._spin_failover_cooldown)
+
+        self._spin_failover_settle = Adw.SpinRow.new_with_range(15, 120, 1)
+        self._spin_failover_settle.set_title(S.Settings.wifi_failover_settle_timeout)
+        self._set_subtitle(
+            self._spin_failover_settle, S.Settings.wifi_failover_settle_timeout_description
+        )
+        self._set_digits(self._spin_failover_settle)
+        _safe_connect(
+            self._spin_failover_settle, "notify::value", self._on_failover_settle_changed
+        )
+        group.add(self._spin_failover_settle)
+
+        self._switch_failover_keep = Adw.SwitchRow(
+            title=S.Settings.wifi_failover_keep_fallback,
+            subtitle=S.Settings.wifi_failover_keep_fallback_description,
+        )
+        self._switch_failover_keep.connect("notify::active", self._on_failover_keep_toggled)
+        group.add(self._switch_failover_keep)
         return group
 
     def _build_probe_group(self) -> Any:
@@ -432,6 +477,33 @@ class SettingsWindow(Adw.PreferencesWindow):
             ),
         )
         group.add(self._row_probe_external)
+
+        self._row_probe_fallback, self._entry_probe_fallback = self._entry_with_subtitle(
+            S.Settings.probe_fallback,
+            S.Settings.probe_fallback_description,
+            S.Settings.probe_fallback_placeholder,
+        )
+        _safe_connect(
+            self._entry_probe_fallback,
+            "activate",
+            lambda *_: self._commit_probe_entry(
+                "deviceGuardFallbackExternalProbeTargets", self._entry_probe_fallback
+            ),
+        )
+        _connect_focus_commit(
+            self._entry_probe_fallback,
+            lambda: self._commit_probe_entry(
+                "deviceGuardFallbackExternalProbeTargets", self._entry_probe_fallback
+            ),
+        )
+        group.add(self._row_probe_fallback)
+
+        self._switch_probe_proxy = Adw.SwitchRow(
+            title=S.Settings.probe_proxy_fallback,
+            subtitle=S.Settings.probe_proxy_fallback_description,
+        )
+        self._switch_probe_proxy.connect("notify::active", self._on_probe_proxy_toggled)
+        group.add(self._switch_probe_proxy)
 
         self._spin_probe_timeout = Adw.SpinRow.new_with_range(1, 30, 1)
         self._spin_probe_timeout.set_title(S.Settings.probe_timeout_label())
@@ -623,6 +695,88 @@ class SettingsWindow(Adw.PreferencesWindow):
             current["deviceGuardThreshold"] = value
 
         self._parent.submit_settings(mutate, S.Main.settings_saved)
+
+    def _on_failover_toggled(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        active = bool(self._switch_failover.get_active())
+        self._spin_failover_rounds.set_visible(active)
+        self._spin_failover_cooldown.set_visible(active)
+        self._spin_failover_settle.set_visible(active)
+        self._switch_failover_keep.set_visible(active)
+        settings = self._parent.current_settings()
+        if not isinstance(settings, dict):
+            return
+        if bool(settings.get("wifiFailoverEnabled")) == active:
+            return
+
+        def mutate(current: dict) -> None:
+            current["wifiFailoverEnabled"] = active
+
+        self._parent.submit_settings(mutate, S.Main.settings_saved)
+
+    def _on_failover_rounds_changed(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        settings = self._parent.current_settings()
+        if not isinstance(settings, dict):
+            return
+        value = max(2, min(10, _int(self._spin_failover_rounds.get_value(), 3)))
+        if _int(settings.get("wifiFailoverRounds"), 3) == value:
+            return
+
+        def mutate(current: dict) -> None:
+            current["wifiFailoverRounds"] = value
+
+        self._parent.submit_settings(mutate, S.Main.settings_saved)
+
+    def _on_failover_cooldown_changed(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        settings = self._parent.current_settings()
+        if not isinstance(settings, dict):
+            return
+        value = max(1, min(60, _int(self._spin_failover_cooldown.get_value(), 10)))
+        if _int(settings.get("wifiFailoverCooldownMinutes"), 10) == value:
+            return
+
+        def mutate(current: dict) -> None:
+            current["wifiFailoverCooldownMinutes"] = value
+
+        self._parent.submit_settings(mutate, S.Main.settings_saved)
+
+    def _on_failover_settle_changed(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        settings = self._parent.current_settings()
+        if not isinstance(settings, dict):
+            return
+        value = max(15, min(120, _int(self._spin_failover_settle.get_value(), 45)))
+        if _int(settings.get("wifiFailoverSettleTimeoutSeconds"), 45) == value:
+            return
+
+        def mutate(current: dict) -> None:
+            current["wifiFailoverSettleTimeoutSeconds"] = value
+
+        self._parent.submit_settings(mutate, S.Main.settings_saved)
+
+    def _on_failover_keep_toggled(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        self._save_switch(
+            "wifiFailoverKeepFallback",
+            bool(self._switch_failover_keep.get_active()),
+            S.Main.settings_saved,
+        )
+
+    def _on_probe_proxy_toggled(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        self._save_switch(
+            "deviceGuardProbeUseProxyFallback",
+            bool(self._switch_probe_proxy.get_active()),
+            S.Main.settings_saved,
+        )
 
     def _on_timeout_changed(self, *_args: Any) -> None:
         if self._syncing:
@@ -986,6 +1140,29 @@ class SettingsWindow(Adw.PreferencesWindow):
             self._spin_threshold.set_visible(guard_enabled)
             self._row_last_check.set_visible(guard_enabled)
 
+            failover_enabled = bool(settings.get("wifiFailoverEnabled"))
+            self._switch_failover.set_active(failover_enabled)
+            failover_rounds = max(2, min(10, _int(settings.get("wifiFailoverRounds"), 3)))
+            if _int(self._spin_failover_rounds.get_value(), 0) != failover_rounds:
+                self._spin_failover_rounds.set_value(failover_rounds)
+            self._spin_failover_rounds.set_visible(failover_enabled)
+            failover_cooldown = max(
+                1, min(60, _int(settings.get("wifiFailoverCooldownMinutes"), 10))
+            )
+            if _int(self._spin_failover_cooldown.get_value(), 0) != failover_cooldown:
+                self._spin_failover_cooldown.set_value(failover_cooldown)
+            self._spin_failover_cooldown.set_visible(failover_enabled)
+            failover_settle = max(
+                15, min(120, _int(settings.get("wifiFailoverSettleTimeoutSeconds"), 45))
+            )
+            if _int(self._spin_failover_settle.get_value(), 0) != failover_settle:
+                self._spin_failover_settle.set_value(failover_settle)
+            self._spin_failover_settle.set_visible(failover_enabled)
+            self._switch_failover_keep.set_active(
+                bool(settings.get("wifiFailoverKeepFallback", True))
+            )
+            self._switch_failover_keep.set_visible(failover_enabled)
+
             guard = status.get("guard") if isinstance(status, dict) else None
             self._update_last_check(guard if isinstance(guard, dict) else {})
 
@@ -1001,6 +1178,17 @@ class SettingsWindow(Adw.PreferencesWindow):
                 and self._entry_probe_external.get_text() != external
             ):
                 self._entry_probe_external.set_text(external)
+            fallback_targets = str(
+                settings.get("deviceGuardFallbackExternalProbeTargets") or ""
+            )
+            if (
+                not _has_focus(self._entry_probe_fallback)
+                and self._entry_probe_fallback.get_text() != fallback_targets
+            ):
+                self._entry_probe_fallback.set_text(fallback_targets)
+            self._switch_probe_proxy.set_active(
+                bool(settings.get("deviceGuardProbeUseProxyFallback", True))
+            )
             timeout = _int(settings.get("deviceGuardProbeTimeoutSeconds"), 3)
             if _int(self._spin_probe_timeout.get_value(), 0) != timeout:
                 self._spin_probe_timeout.set_value(timeout)

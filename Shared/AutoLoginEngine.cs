@@ -12,9 +12,12 @@ namespace SNNUAutoLogin.Services;
 /// </summary>
 public sealed class AutoLoginEngine : IAsyncDisposable
 {
+    private readonly ICredentialSource _store;
     private readonly INetworkAccessService _access;
+    private readonly IWifiSwitcher? _wifiSwitcher;
     private readonly TimeProvider _time;
     private int _networkEpoch;
+    private long _lastReauthUtcTicks;
     private bool _disposed;
 
     public PortalClient Portal { get; }
@@ -24,6 +27,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     public LoginCoordinator Coordinator { get; }
     public DeviceManager Devices { get; }
     public DeviceGuardService Guard { get; }
+    public WifiFailoverService Failover { get; }
 
     /// <summary>全局网络版本号：每次网络变化或守卫重认证时单调递增。</summary>
     public int NetworkEpoch => Volatile.Read(ref _networkEpoch);
@@ -48,9 +52,12 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         bool launchedAtStartup = false,
         Action<string>? guardLog = null,
         PortalClient? portal = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IWifiSwitcher? wifiSwitcher = null)
     {
+        _store = store;
         _access = access;
+        _wifiSwitcher = wifiSwitcher;
         _time = timeProvider ?? TimeProvider.System;
         Portal = portal ?? new PortalClient();
         Ports = new PortalPortDiscovery(Portal);
@@ -68,6 +75,18 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             CanGuardReauthenticate,
             Coordinator.TryDisconnectForGuardAsync,
             timeProvider: _time);
+        Failover = new WifiFailoverService(
+            store,
+            Probe,
+            wifiSwitcher,
+            OnFailoverTargetConnected,
+            recoverCurrentWifi: RecoverCurrentWifiForFailoverAsync,
+            recentlyReauthenticated: WasRecentlyReauthenticated,
+            shouldSkipRound: () => Guard.Status.State is DeviceGuardState.Disposing or DeviceGuardState.Reauthenticating,
+            isAuthenticating: () => Coordinator.State == ConnState.Connecting,
+            hasPendingCaptcha: () => Coordinator.HasPendingCaptcha,
+            log: guardLog,
+            timeProvider: _time);
     }
 
     public void Start()
@@ -75,10 +94,14 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         if (_disposed) return;
         Coordinator.Start();
         Guard.Start();
+        Failover.Start();
     }
 
-    /// <summary>当前是否具备守卫重新认证的前置条件（无待输入验证码，且生效档案含账号与密码）。</summary>
+    /// <summary>当前是否具备守卫重新认证的前置条件（故障转移未在切网、无待输入验证码，且生效档案含账号与密码）。</summary>
     public bool CanGuardReauthenticate()
+        => Failover is not { IsBusy: true } && HasReauthenticateCredentials();
+
+    private bool HasReauthenticateCredentials()
     {
         var profile = Profiles.Resolve();
         return !Coordinator.HasPendingCaptcha && profile.Account.Length != 0 && profile.Password.Length != 0;
@@ -97,6 +120,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         Devices.Invalidate();
         Coordinator.InvalidateNetwork();
         Guard.NotifyNetworkChanged();
+        Failover.NotifyExternalNetworkChanged();
     }
 
     /// <summary>系统从睡眠恢复：与网络切换一致，作废睡前缓存与待处理验证码并立即重新认证。</summary>
@@ -109,11 +133,13 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         bool wasPaused = Coordinator.PeriodicPaused;
         Coordinator.PeriodicPaused = paused;
         Guard.PeriodicPaused = paused;
+        Failover.PeriodicPaused = paused;
 
         if (wasPaused && !paused)
         {
             Coordinator.RequestImmediateCheck();
             Guard.NotifyNetworkChanged();
+            Failover.NotifyExternalNetworkChanged();
             return true;
         }
 
@@ -126,10 +152,58 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         if (_disposed) return;
         Coordinator.InvalidateNetwork();
         _ = Guard.EvaluateAsync();
+        _ = Failover.EvaluateAsync();
+    }
+
+    private void OnFailoverTargetConnected()
+    {
+        Interlocked.Increment(ref _networkEpoch);
+        if (_wifiSwitcher?.InvalidateAccessOnSwitch != false)
+            _access.Invalidate();
+        Ports.Invalidate();
+        Devices.Invalidate();
+        Coordinator.InvalidateNetwork();
+        // 即使关闭「掉线自动重连」，切换到目标 Wi-Fi 后也必须按对应规则执行一次认证
+        Coordinator.RequestReauthenticate();
+        Guard.NotifyNetworkChanged();
+    }
+
+    private bool WasRecentlyReauthenticated()
+    {
+        long last = Interlocked.Read(ref _lastReauthUtcTicks);
+        if (last == 0) return false;
+        long elapsed = _time.GetUtcNow().UtcTicks - last;
+        return elapsed >= 0 && elapsed < TimeSpan.FromSeconds(90).Ticks;
+    }
+
+    private async Task<bool> RecoverCurrentWifiForFailoverAsync(CancellationToken ct)
+    {
+        if (!HasReauthenticateCredentials()) return false;
+
+        int port = Profiles.Resolve().Port;
+        int threshold = _store.Settings.DeviceGuardThreshold is < 1 or > 50 ? 2 : _store.Settings.DeviceGuardThreshold;
+
+        try
+        {
+            var list = await Portal.GetOnlineDevicesAsync(port, ct).ConfigureAwait(false);
+            if (list.Success && list.Devices.Count > threshold)
+            {
+                _ = await Coordinator.TryDisconnectForGuardAsync(port, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch
+        {
+            // 查设备失败仍继续触发一次重新认证，尽量给当前 Wi-Fi 自救机会
+        }
+
+        RequestGuardReauthentication();
+        return true;
     }
 
     private void RequestGuardReauthentication()
     {
+        Interlocked.Exchange(ref _lastReauthUtcTicks, _time.GetUtcNow().UtcTicks);
         Devices.Invalidate();
         Interlocked.Increment(ref _networkEpoch);
         Coordinator.RequestReauthenticate();
@@ -143,6 +217,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         try
         {
             await Task.WhenAll(
+                Failover.DisposeAsync().AsTask(),
                 Guard.DisposeAsync().AsTask(),
                 Coordinator.DisposeAsync().AsTask(),
                 Devices.DisposeAsync().AsTask()).ConfigureAwait(false);

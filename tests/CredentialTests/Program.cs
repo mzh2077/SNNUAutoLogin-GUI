@@ -2,6 +2,8 @@ using System.Text;
 using SNNUAutoLogin.Services;
 using Xunit;
 
+namespace CredentialTests;
+
 public sealed class CredentialSuiteTests
 {
     [Fact]

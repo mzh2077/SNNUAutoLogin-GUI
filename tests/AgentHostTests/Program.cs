@@ -4,6 +4,8 @@ using SNNUAutoLogin.AgentHost;
 using SNNUAutoLogin.Services;
 using Xunit;
 
+namespace AgentHostTests;
+
 public sealed class AgentHostSuiteTests
 {
     [Fact]

@@ -58,7 +58,6 @@ public sealed partial class MainWindow : Window
 
     private AppWindow? _appWindow;
     private WindowCloseHook? _closeHook;
-    private WindowCornerRounding? _windowRounding;
     private ConnState _lastState = ConnState.Idle;
     private bool _uiReady;
     private bool _uiBuilt;
@@ -66,7 +65,6 @@ public sealed partial class MainWindow : Window
     private bool _windowClosed;
     private bool _closeQueued;
     private DispatcherQueueTimer? _displayRefreshTimer;
-    private bool _roundingVisualsQueued;
     private bool _titleBarLayoutQueued;
     private bool _titleBarRegionQueued;
     private bool _settingsInputLayoutQueued;
@@ -123,6 +121,7 @@ public sealed partial class MainWindow : Window
         _rt.LegacyHostsChanged += OnLegacyHostsChanged;
         _rt.Devices.Changed += OnDeviceListChanged;
         _rt.Guard.Changed += OnGuardChanged;
+        _rt.Failover.Changed += OnWifiFailoverChanged;
 
         Activated += OnWindowActivated;
         Closed += OnClosed;
@@ -165,7 +164,6 @@ public sealed partial class MainWindow : Window
         {
             InterceptClose = OnCloseRequested,
             DisplayChanged = QueueDisplayLayoutRefresh,
-            SizeChanged = OnWindowSizeChanged,
             Error = ex => _rt.AddDiagnostic("CLOSEHOOK " + ex)
         };
         if (!_closeHook.Installed)
@@ -199,83 +197,6 @@ public sealed partial class MainWindow : Window
             }
             catch { }
         }
-
-        _windowRounding = new WindowCornerRounding(hwnd);
-        UpdateWindowRounding();
-    }
-
-    private void OnWindowSizeChanged()
-    {
-        if (_windowRounding?.Enabled != true || _hiddenToTray || _windowClosed || _rt.Exiting) return;
-        _windowRounding.UpdateRegion(_appWindow, redraw: false);
-        QueueWindowRoundingVisuals();
-    }
-
-    private void UpdateWindowRounding()
-    {
-        if (_windowRounding is null || _hiddenToTray || _windowClosed || _rt.Exiting) return;
-        try
-        {
-            _windowRounding.UpdateRegion(_appWindow, redraw: true);
-            ApplyWindowRoundingVisuals();
-        }
-        catch (Exception ex)
-        {
-            _rt.AddDiagnostic("ROUNDING " + ex);
-        }
-    }
-
-    private void QueueWindowRoundingVisuals()
-    {
-        if (_windowRounding?.Enabled != true || _hiddenToTray || _windowClosed || _rt.Exiting || _roundingVisualsQueued) return;
-        _roundingVisualsQueued = true;
-        if (!DispatcherQueue.TryEnqueue(() =>
-        {
-            _roundingVisualsQueued = false;
-            ApplyWindowRoundingVisuals();
-        })) _roundingVisualsQueued = false;
-    }
-
-    private void ApplyWindowRoundingVisuals()
-    {
-        if (_windowRounding is null || _hiddenToTray || _windowClosed || _rt.Exiting) return;
-        try
-        {
-            int titleBarHeightPx = GetTitleBarHeightPx();
-            _windowRounding.UpdateResizeBorders(_appWindow, titleBarHeightPx);
-            if (_uiBuilt && Root is not null)
-            {
-                bool rounded = _windowRounding.IsRoundedActive;
-                var nextRadius = rounded ? new CornerRadius(WindowCornerGeometry.LogicalCornerRadius) : new CornerRadius(0);
-                if (Root.CornerRadius != nextRadius)
-                    Root.CornerRadius = nextRadius;
-                if (WindowCornerFrame is not null)
-                {
-                    var nextVis = rounded ? Visibility.Visible : Visibility.Collapsed;
-                    if (WindowCornerFrame.Visibility != nextVis)
-                        WindowCornerFrame.Visibility = nextVis;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _rt.AddDiagnostic("ROUNDING " + ex);
-        }
-    }
-
-    private int GetTitleBarHeightPx()
-    {
-        int titleBarHeightPx = 32;
-        try
-        {
-            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            double scale = Math.Max(96u, GetDpiForWindow(hwnd)) / 96.0;
-            int tbHeight = AppWindowTitleBar.IsCustomizationSupported() && _appWindow is not null
-                ? _appWindow.TitleBar.Height : 0;
-            titleBarHeightPx = tbHeight > 0 ? tbHeight : (int)Math.Round(32 * scale);
-        }
-        catch { }
-        return titleBarHeightPx;
     }
 
     private void QueueDisplayLayoutRefresh()
@@ -354,13 +275,10 @@ public sealed partial class MainWindow : Window
             if (!_uiBuilt) return;
             _titleBarInset = double.NaN;
             _titleBarRegionApplied = false;
-            _windowRounding?.Reset();
             ApplyTitleBarMetrics();
             UpdateTitleBarInset();
             QueueTitleBarInteractiveRegion();
             QueueSettingsInputLayout();
-            _windowRounding?.UpdateRegion(_appWindow, redraw: true);
-            QueueWindowRoundingVisuals();
         }
         catch (Exception ex) { _rt.AddLog("显示布局更新失败：" + ex.Message); }
     }
@@ -374,6 +292,7 @@ public sealed partial class MainWindow : Window
             AppTitleBar.Background = new SolidColorBrush(Colors.Transparent);
             SetTitleBar(AppTitleBar);
             ApplyTitleBarMetrics();
+            ApplyTitleBarTheme();
         }
         catch { }
 
@@ -385,9 +304,9 @@ public sealed partial class MainWindow : Window
             try
             {
                 ApplyTitleBarMetrics();
+                ApplyTitleBarTheme();
                 UpdateTitleBarInset();
                 UpdateTitleBarInteractiveRegion();
-                UpdateWindowRounding();
             }
             catch (Exception ex)
             {
@@ -687,6 +606,7 @@ public sealed partial class MainWindow : Window
         ApplyInputRow(OperatorIcon, DefaultOperatorBox, OperatorColumn, stacked);
         ApplyInputRow(ProbeInternalIcon, DeviceGuardProbeTargetBox, ProbeInternalColumn, stacked);
         ApplyInputRow(ProbeExternalIcon, DeviceGuardExternalProbeTargetBox, ProbeExternalColumn, stacked);
+        ApplyInputRow(ProbeFallbackIcon, DeviceGuardFallbackExternalProbeTargetsBox, ProbeFallbackColumn, stacked);
     }
 
     private static void ApplyInputRow(FontIcon icon, FrameworkElement input, ColumnDefinition column, bool stacked)
@@ -760,6 +680,7 @@ public sealed partial class MainWindow : Window
                 AdvancedPage.ChangeView(null, 0, null, true);
                 Reenter(IntervalCard, 0);
                 Reenter(DeviceGuardCard, 30);
+                Reenter(WifiFailoverCard, 35);
                 Reenter(RulesCard, 45);
                 break;
 
@@ -825,12 +746,6 @@ public sealed partial class MainWindow : Window
             // 齿轮的点击区按客户区坐标算，窗口一改尺寸就得重报
             if (args.DidSizeChange)
                 QueueTitleBarInteractiveRegion();
-            if (args.DidSizeChange || args.DidPresenterChange)
-            {
-                if (_windowRounding?.Enabled == true && !_hiddenToTray)
-                    _windowRounding.UpdateRegion(_appWindow, redraw: false);
-                QueueWindowRoundingVisuals();
-            }
 
             if (!args.DidPresenterChange) return;
             if (sender.Presenter is not OverlappedPresenter presenter) return;
@@ -861,6 +776,9 @@ public sealed partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     internal string RectOf(FrameworkElement el)
     {
@@ -916,7 +834,7 @@ public sealed partial class MainWindow : Window
 
         ApplyThemeColors();
         ApplyBackdropFallbackBackground();
-        UpdateWindowRounding();
+        ApplyTitleBarTheme();
         ApplyState(_rt.State, _rt.LastResult, animate: false);
 
         // 重建窗口时验证码可能已经在了（从托盘召回的情形）
@@ -1039,6 +957,7 @@ public sealed partial class MainWindow : Window
             case NavPage.Advanced:
                 Reenter(IntervalCard, 0);
                 Reenter(DeviceGuardCard, 30);
+                Reenter(WifiFailoverCard, 35);
                 Reenter(RulesCard, 45);
                 break;
 
@@ -1066,7 +985,6 @@ public sealed partial class MainWindow : Window
         try { _appWindow?.Show(); } catch { }
         Activate();
         RefreshDisplayLayout();
-        UpdateWindowRounding();
 
         try { SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)); } catch { }
 
@@ -1086,7 +1004,6 @@ public sealed partial class MainWindow : Window
         try { _displayRefreshTimer?.Stop(); } catch { }
 
         try { _appWindow?.Hide(); } catch { }
-        _windowRounding?.Reset();
 
         TeardownUi();
         _rt.AddLog("窗口已收进托盘，界面资源已释放");
@@ -1146,6 +1063,7 @@ public sealed partial class MainWindow : Window
         {
             ApplyThemeColors();
             ApplyBackdropFallbackBackground();
+            ApplyTitleBarTheme();
             ApplyState(_lastState, _rt.LastResult, animate: false);
         }
         catch (Exception ex)
@@ -1162,6 +1080,47 @@ public sealed partial class MainWindow : Window
         {
             _theme.Refresh(Root.ActualTheme == ElementTheme.Dark);
             RepaintState(_lastState);
+        }
+        catch { }
+    }
+
+    private void ApplyTitleBarTheme()
+    {
+        if (!_uiBuilt || Root is null) return;
+        try
+        {
+            bool dark = Root.ActualTheme == ElementTheme.Dark;
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if (hwnd != IntPtr.Zero && Environment.OSVersion.Version.Build >= 19041)
+            {
+                int useDark = dark ? 1 : 0;
+                _ = DwmSetWindowAttribute(hwnd, 20, ref useDark, sizeof(int));
+            }
+
+            if (AppWindowTitleBar.IsCustomizationSupported() && _appWindow is not null)
+            {
+                var tb = _appWindow.TitleBar;
+                tb.ButtonBackgroundColor = Colors.Transparent;
+                tb.ButtonInactiveBackgroundColor = Colors.Transparent;
+                if (dark)
+                {
+                    tb.ButtonForegroundColor = Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+                    tb.ButtonHoverForegroundColor = Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+                    tb.ButtonHoverBackgroundColor = Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF);
+                    tb.ButtonPressedForegroundColor = Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF);
+                    tb.ButtonPressedBackgroundColor = Color.FromArgb(0x0D, 0xFF, 0xFF, 0xFF);
+                    tb.ButtonInactiveForegroundColor = Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF);
+                }
+                else
+                {
+                    tb.ButtonForegroundColor = Color.FromArgb(0xFF, 0x1A, 0x1A, 0x1A);
+                    tb.ButtonHoverForegroundColor = Color.FromArgb(0xFF, 0x00, 0x00, 0x00);
+                    tb.ButtonHoverBackgroundColor = Color.FromArgb(0x0F, 0x00, 0x00, 0x00);
+                    tb.ButtonPressedForegroundColor = Color.FromArgb(0x9E, 0x00, 0x00, 0x00);
+                    tb.ButtonPressedBackgroundColor = Color.FromArgb(0x0A, 0x00, 0x00, 0x00);
+                    tb.ButtonInactiveForegroundColor = Color.FromArgb(0x88, 0x1A, 0x1A, 0x1A);
+                }
+            }
         }
         catch { }
     }
@@ -1332,8 +1291,17 @@ public sealed partial class MainWindow : Window
         DeviceGuardThresholdBox.Value = s.DeviceGuardThreshold;
         DeviceGuardProbeTargetBox.Text = s.DeviceGuardProbeTarget;
         DeviceGuardExternalProbeTargetBox.Text = s.DeviceGuardExternalProbeTarget;
+        DeviceGuardFallbackExternalProbeTargetsBox.Text = s.DeviceGuardFallbackExternalProbeTargets;
+        DeviceGuardProbeProxySwitch.IsOn = s.DeviceGuardProbeUseProxyFallback;
         DeviceGuardTimeoutBox.Value = s.DeviceGuardProbeTimeoutSeconds;
         UpdateGuardUiEnabledState();
+
+        WifiFailoverSwitch.IsOn = s.WifiFailoverEnabled;
+        WifiFailoverRoundsBox.Value = WifiFailoverService.NormalizeRounds(s.WifiFailoverRounds);
+        WifiFailoverCooldownBox.Value = WifiFailoverService.NormalizeCooldownMinutes(s.WifiFailoverCooldownMinutes);
+        WifiFailoverSettleTimeoutBox.Value = WifiFailoverService.NormalizeSettleTimeoutSeconds(s.WifiFailoverSettleTimeoutSeconds);
+        WifiFailoverKeepFallbackSwitch.IsOn = s.WifiFailoverKeepFallback;
+        UpdateWifiFailoverUiState();
 
         // 后台还没推过状态时，卡片底部的占位文案要跟开关一致：
         // 开关明明开着，下面却写「未启用」，看着像坏了。
@@ -1369,6 +1337,9 @@ public sealed partial class MainWindow : Window
         TrayState.Text = TraySwitch.IsOn ? "开" : "关";
         ReauthState.Text = ReauthenticateSwitch.IsOn ? "开" : "关";
         GuardState.Text = DeviceGuardSwitch.IsOn ? "开" : "关";
+        WifiFailoverStateLabel.Text = WifiFailoverSwitch.IsOn ? "开" : "关";
+        WifiFailoverKeepFallbackState.Text = WifiFailoverKeepFallbackSwitch.IsOn ? "开" : "关";
+        ProbeProxyFallbackState.Text = DeviceGuardProbeProxySwitch.IsOn ? "开" : "关";
     }
 
     /// <summary>
@@ -1386,7 +1357,8 @@ public sealed partial class MainWindow : Window
                      AutoStartSwitch, QuickAutoStartSwitch,
                      AutoReconnectSwitch, QuickReconnectSwitch,
                      LockKeepSwitch, TraySwitch,
-                     ReauthenticateSwitch, DeviceGuardSwitch
+                     ReauthenticateSwitch, DeviceGuardSwitch, WifiFailoverSwitch,
+                     WifiFailoverKeepFallbackSwitch, DeviceGuardProbeProxySwitch
                  })
         {
             if (toggle is null) continue;
@@ -1484,6 +1456,7 @@ public sealed partial class MainWindow : Window
         if (!_uiBuilt) return;
         SetExpanderExpandable(ReauthExpander, ReauthenticateSwitch.IsOn);
         SetExpanderExpandable(DeviceGuardCard, DeviceGuardSwitch.IsOn);
+        SetExpanderExpandable(WifiFailoverCard, WifiFailoverSwitch.IsOn);
     }
 
     private void OnConditionalExpanderLoaded(object sender, RoutedEventArgs e)
@@ -1605,12 +1578,42 @@ public sealed partial class MainWindow : Window
             (_, _) => UpdateGuardSummarySettings());
         DeviceGuardProbeTargetBox.TextChanged += (_, _) => ScheduleSave();
         DeviceGuardExternalProbeTargetBox.TextChanged += (_, _) => ScheduleSave();
+        DeviceGuardFallbackExternalProbeTargetsBox.TextChanged += (_, _) => ScheduleSave();
+        DeviceGuardProbeProxySwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady) return;
+            SyncToggleLabels();
+            ScheduleSave();
+        };
         DeviceGuardTimeoutBox.ValueChanged += (_, args) =>
         {
             if (!_uiReady) return;
             if (!double.IsNaN(args.NewValue))
                 _rt.Store.Settings.DeviceGuardProbeTimeoutSeconds = Math.Clamp((int)Math.Round(args.NewValue), 1, 30);
             ScheduleSave();
+        };
+
+        // 断网自动换 Wi-Fi
+        WifiFailoverSwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady) return;
+            UpdateWifiFailoverUiState();
+            UpdateWifiFailoverSettings();
+        };
+        WifiFailoverRoundsBox.ValueChanged += (_, _) => UpdateWifiFailoverSettings();
+        WifiFailoverRoundsBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
+            (_, _) => UpdateWifiFailoverSettings());
+        WifiFailoverCooldownBox.ValueChanged += (_, _) => UpdateWifiFailoverSettings();
+        WifiFailoverCooldownBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
+            (_, _) => UpdateWifiFailoverSettings());
+        WifiFailoverSettleTimeoutBox.ValueChanged += (_, _) => UpdateWifiFailoverSettings();
+        WifiFailoverSettleTimeoutBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
+            (_, _) => UpdateWifiFailoverSettings());
+        WifiFailoverKeepFallbackSwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady) return;
+            SyncToggleLabels();
+            UpdateWifiFailoverSettings();
         };
         // 「立即检测一次」与「添加规则」的点击在 XAML 里直接绑到处理器，这里不再重复接线
 
@@ -2169,6 +2172,9 @@ public sealed partial class MainWindow : Window
         s.DeviceGuardProbeTarget = NetworkProbeService.NormalizeTarget(DeviceGuardProbeTargetBox.Text);
         s.DeviceGuardExternalProbeTarget = NetworkProbeService.IsValidTarget(DeviceGuardExternalProbeTargetBox.Text)
             ? DeviceGuardExternalProbeTargetBox.Text.Trim() : NetworkProbeService.DefaultExternalTarget;
+        s.DeviceGuardFallbackExternalProbeTargets =
+            NetworkProbeService.NormalizeTargetList(DeviceGuardFallbackExternalProbeTargetsBox.Text);
+        s.DeviceGuardProbeUseProxyFallback = DeviceGuardProbeProxySwitch.IsOn;
 
         s.DeviceGuardProbeTimeoutSeconds = ReadGuardProbeTimeout();
     }
@@ -2205,6 +2211,12 @@ public sealed partial class MainWindow : Window
         s.DeviceGuardEnabled = DeviceGuardSwitch.IsOn;
 
         s.DeviceGuardThreshold = ReadGuardThreshold();
+
+        s.WifiFailoverEnabled = WifiFailoverSwitch.IsOn;
+        s.WifiFailoverRounds = ReadWifiFailoverRounds();
+        s.WifiFailoverCooldownMinutes = ReadWifiFailoverCooldownMinutes();
+        s.WifiFailoverSettleTimeoutSeconds = ReadWifiFailoverSettleTimeoutSeconds();
+        s.WifiFailoverKeepFallback = WifiFailoverKeepFallbackSwitch.IsOn;
 
         UpdateGuardProbeSettings();
 
@@ -2261,10 +2273,10 @@ public sealed partial class MainWindow : Window
         _rt.Coordinator.CaptchaChanged -= OnCaptchaChanged;
         _rt.Devices.Changed -= OnDeviceListChanged;
         _rt.Guard.Changed -= OnGuardChanged;
+        _rt.Failover.Changed -= OnWifiFailoverChanged;
 
         try { _closeHook?.Dispose(); } catch { }
         _closeHook = null;
-        _windowRounding = null;
 
         _rt.OnWindowTornDown(this);
     }

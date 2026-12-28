@@ -2,6 +2,8 @@ using System.Diagnostics;
 using SNNUAutoLogin.Services;
 using Xunit;
 
+namespace WindowBehaviorTests;
+
 public sealed class WindowBehaviorSuiteTests
 {
     [Fact]
@@ -88,36 +90,6 @@ using (var action = new TimedDeviceAction(TimeSpan.FromSeconds(5)))
     Check(await operation.WaitAsync(TimeSpan.FromSeconds(2)) == DeviceActionOutcome.Cancelled, "window exit cancels its outstanding device action");
     Check(await action.RunAsync(_ => Task.FromResult(true)) == DeviceActionOutcome.Cancelled, "closed window accepts no new actions");
 }
-
-Check(WindowCornerGeometry.ShouldUseCustomRounding(19045), "Windows 10 build uses custom window rounding");
-Check(!WindowCornerGeometry.ShouldUseCustomRounding(22621), "Windows 11 build relies on native DWM rounding");
-
-var rawWin = new DockRect(93, 100, 534, 687);
-var visibleWin = new DockRect(100, 100, 520, 680);
-Check(WindowCornerGeometry.ComputeRegion(rawWin, visibleWin, 1.0, false) == new RoundedWindowRegion(7, 0, 527, 680, 16),
-    "rounded region strips DWM shadow insets at 100% DPI");
-Check(WindowCornerGeometry.ComputeRegion(rawWin, visibleWin, 1.5, false) == new RoundedWindowRegion(7, 0, 527, 680, 24),
-    "rounded region scales corner diameter at 150% DPI");
-Check(WindowCornerGeometry.ComputeRegion(rawWin, visibleWin, 1.0, true) is null,
-    "maximized window clears custom rounded region");
-
-var win10ClassicFrameWin = new DockRect(93, 99, 534, 688);
-var win10ClientWin = new DockRect(100, 100, 520, 680);
-Check(WindowCornerGeometry.ComputeRegion(win10ClassicFrameWin, win10ClientWin, 1.0, false) == new RoundedWindowRegion(7, 1, 527, 681, 16),
-    "rounded region strips Win10 classic 7px side/bottom and 1px top border at 100% DPI");
-Check(WindowCornerGeometry.ComputeRegion(win10ClassicFrameWin, win10ClientWin, 1.5, false) == new RoundedWindowRegion(7, 1, 527, 681, 24),
-    "rounded region strips Win10 classic border at 150% DPI");
-Check(WindowCornerGeometry.ComputeRegion(win10ClassicFrameWin, win10ClientWin, 1.0, true) is null,
-    "maximized window clears Win10 client-clipped region");
-
-var borders = WindowCornerGeometry.ComputeResizeBorders(520, 680, 32, 1.0, false);
-Check(borders.Valid
-    && borders.Left == new DockRect(0, 32, 5, 648)
-    && borders.Right == new DockRect(515, 32, 5, 648)
-    && borders.Bottom == new DockRect(5, 675, 510, 5),
-    "custom resize borders start below titlebar without overlapping");
-Check(!WindowCornerGeometry.ComputeResizeBorders(520, 680, 32, 1.0, true).Valid,
-    "maximized window disables custom resize borders");
 
 // 后台监听线程：反复启停不能把事件/等待句柄踩坏，Dispose 必须幂等（崩溃级回归）
 for (int i = 0; i < 20; i++)

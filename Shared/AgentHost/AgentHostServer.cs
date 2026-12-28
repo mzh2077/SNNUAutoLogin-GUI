@@ -32,7 +32,8 @@ public sealed class AgentHostServer : IAsyncDisposable
             allowDefaultRulePassword: false,
             launchedAtStartup: autoStart,
             guardLog: null,
-            portal: portal);
+            portal: portal,
+            wifiSwitcher: _platform.WifiSwitcher);
     }
 
     [SupportedOSPlatform("linux")]
@@ -285,6 +286,8 @@ public sealed class AgentHostServer : IAsyncDisposable
                 var probe = await _engine.Guard.ProbeNowAsync().ConfigureAwait(false);
                 return new(probe.Success, probe.Detail) { Probe = probe, Status = Status() };
             case "guard-reconnect":
+                if (_engine.Failover.IsBusy)
+                    return new(false, "正在执行断网自动换 Wi-Fi，请稍后再试。");
                 if (!_engine.CanGuardReauthenticate())
                     return new(false, "请先设置当前账号密码，并完成待处理的验证码。");
                 bool reconnected = await _engine.Guard.DisposeNowAsync().ConfigureAwait(false);
@@ -313,7 +316,8 @@ public sealed class AgentHostServer : IAsyncDisposable
                 ? "正在读取配置"
                 : profile.Password.Length == 0
                     ? _platform.MissingPasswordStatusText
-                    : "密码可用");
+                    : "密码可用",
+            _engine.Failover.Status);
     }
 
     private AgentReply StatusReply(bool success = true, string message = "") =>

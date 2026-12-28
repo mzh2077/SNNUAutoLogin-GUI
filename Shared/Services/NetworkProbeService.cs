@@ -46,6 +46,10 @@ public interface INetworkProbe
     /// 任何异常都转成失败结果，不向调用方抛。
     /// </summary>
     Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, CancellationToken ct);
+
+    /// <summary>允许调用方按用户设置控制是否启用系统代理兜底；默认退回 <see cref="ProbeAsync(string, TimeSpan, CancellationToken)"/>。</summary>
+    Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, bool allowProxyFallback, CancellationToken ct)
+        => ProbeAsync(target, timeout, ct);
 }
 
 /// <summary>
@@ -68,6 +72,44 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
     public const string DefaultExternalTarget = "www.baidu.com";
 
     /// <summary>
+    /// 默认外网探测备用端点（国内高可用 HTTPS 204 连通性检测地址，无大页面与反爬重定向）。
+    /// 用户可在设置中自由修改或留空关闭备用探测。
+    /// </summary>
+    public const string DefaultFallbackExternalTargets =
+        "https://connect.rom.miui.com/generate_204, https://connectivitycheck.platform.hicloud.com/generate_204";
+
+    public static readonly System.Collections.Generic.IReadOnlyList<string> FallbackExternalTargets =
+    [
+        "https://connect.rom.miui.com/generate_204",
+        "https://connectivitycheck.platform.hicloud.com/generate_204"
+    ];
+
+    private static readonly char[] TargetListSeparators = [',', ';', '\r', '\n'];
+
+    /// <summary>将逗号、分号或换行分隔的备用目标字符串解析为合法目标列表（最多 5 条）。</summary>
+    public static System.Collections.Generic.IReadOnlyList<string> ParseTargetList(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return Array.Empty<string>();
+
+        var list = new System.Collections.Generic.List<string>();
+        var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in raw.Split(TargetListSeparators, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string item = part.Trim();
+            if (!IsValidTarget(item)) continue;
+            if (seen.Add(item))
+                list.Add(item);
+            if (list.Count >= 5) break;
+        }
+        return list;
+    }
+
+    /// <summary>将备用目标列表规整为标准逗号分隔字符串（允许为空字符串，表示关闭备用探测）。</summary>
+    public static string NormalizeTargetList(string? raw)
+        => string.Join(", ", ParseTargetList(raw));
+
+    /// <summary>
     /// 旧版默认探测目标（公网 DNS）。留着只为识别「还没自定义过」的老配置，
     /// 迁移到 <see cref="DefaultTarget"/> 后就不再出现。
     /// </summary>
@@ -76,29 +118,48 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
     /// <summary>默认探测超时（秒）。</summary>
     public const int DefaultTimeoutSeconds = 3;
 
+    private const string ProbeUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
     private readonly HttpClient _http;
+    private readonly HttpClient? _proxyHttp;
     private bool _disposed;
 
-    public NetworkProbeService() : this(new SocketsHttpHandler
-    {
-        AllowAutoRedirect = false,   // 门户会把请求 302 到登录页，跟随重定向会把「被劫持」当成「能出网」
-        UseProxy = false,             // 校园网门户在内网，走代理反而连不上
-        Proxy = null,
-        ConnectTimeout = Timeout.InfiniteTimeSpan,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(1)
-    })
+    public NetworkProbeService() : this(
+        new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,   // 门户会把请求 302 到登录页，跟随重定向会把「被劫持」当成「能出网」
+            UseProxy = false,             // 默认直连，避免内网门户/校内目标被系统代理绕偏
+            Proxy = null,
+            ConnectTimeout = Timeout.InfiniteTimeSpan,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(1)
+        },
+        new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = true,              // 仅用于公网目标直连失败时的系统代理兜底，与浏览器行为对齐
+            ConnectTimeout = Timeout.InfiniteTimeSpan,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(1)
+        })
     {
     }
 
-    internal NetworkProbeService(HttpMessageHandler handler)
+    internal NetworkProbeService(HttpMessageHandler handler, HttpMessageHandler? proxyHandler = null)
     {
         _http = new HttpClient(handler)
         {
             Timeout = Timeout.InfiniteTimeSpan   // 超时由我们自己按预算控制
         };
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd(ProbeUserAgent);
 
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) SNNUAutoLogin/1.0");
+        if (proxyHandler is not null)
+        {
+            _proxyHttp = new HttpClient(proxyHandler)
+            {
+                Timeout = Timeout.InfiniteTimeSpan
+            };
+            _proxyHttp.DefaultRequestHeaders.UserAgent.ParseAdd(ProbeUserAgent);
+        }
     }
 
     /// <summary>
@@ -137,14 +198,17 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
         return ProbeTransport.Http;
     }
 
-    public async Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, CancellationToken ct)
+    public Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, CancellationToken ct)
+        => ProbeAsync(target, timeout, allowProxyFallback: true, ct);
+
+    public async Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, bool allowProxyFallback, CancellationToken ct)
     {
         string t = NormalizeTarget(target);
         if (timeout <= TimeSpan.Zero) timeout = TimeSpan.FromSeconds(DefaultTimeoutSeconds);
 
         return TransportOf(t) == ProbeTransport.Icmp
             ? await ProbeIcmpAsync(t, timeout, ct).ConfigureAwait(false)
-            : await ProbeHttpAsync(t, timeout, ct).ConfigureAwait(false);
+            : await ProbeHttpAsync(t, timeout, allowProxyFallback, ct).ConfigureAwait(false);
     }
 
     private async Task<ProbeResult> ProbeIcmpAsync(string target, TimeSpan timeout, CancellationToken ct)
@@ -205,9 +269,8 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
         }
     }
 
-    private async Task<ProbeResult> ProbeHttpAsync(string target, TimeSpan timeout, CancellationToken ct)
+    private async Task<ProbeResult> ProbeHttpAsync(string target, TimeSpan timeout, bool allowProxyFallback, CancellationToken ct)
     {
-        var sw = Stopwatch.StartNew();
         string url = target.Contains("://") ? target : "https://" + target;
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
             || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
@@ -216,6 +279,53 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
             return new ProbeResult { Transport = ProbeTransport.Http, Detail = "探测地址无效" };
         }
 
+        var direct = await ProbeHttpWithClientAsync(_http, uri, timeout, ct).ConfigureAwait(false);
+        if (direct.Success || ct.IsCancellationRequested)
+            return direct;
+
+        // 公网目标直连失败时，若用户允许且配置了系统代理，再通过系统代理兜底一次（与浏览器能打开网页的真实路径一致）。
+        // 校内域名（*.snnu.edu.cn）与 IP 目标不走代理兜底，避免内网误判。
+        if (allowProxyFallback && _proxyHttp is not null && ShouldTryProxyFallback(uri))
+        {
+            var viaProxy = await ProbeHttpWithClientAsync(_proxyHttp, uri, timeout, ct).ConfigureAwait(false);
+            if (viaProxy.Success)
+                return viaProxy with { Detail = $"代理 {viaProxy.Detail}" };
+        }
+
+        return direct;
+    }
+
+    private static bool ShouldTryProxyFallback(Uri uri)
+    {
+        if (System.Net.IPAddress.TryParse(uri.IdnHost, out _)) return false;
+        if (uri.IdnHost.EndsWith(".snnu.edu.cn", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.IdnHost, "snnu.edu.cn", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return System.Net.Http.HttpClient.DefaultProxy.GetProxy(uri) is { } proxyUri
+               && !Uri.Equals(proxyUri, uri);
+    }
+
+    private static bool IsSafeSameSiteHttpsRedirect(Uri original, Uri redirect)
+    {
+        if (redirect.Scheme != Uri.UriSchemeHttps || redirect.UserInfo.Length != 0)
+            return false;
+
+        string a = original.IdnHost;
+        string b = redirect.IdnHost;
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // 允许同根域仅差 www. 前缀的 HTTPS 规范化跳转（如 https://baidu.com → https://www.baidu.com）
+        static string StripWww(string host)
+            => host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? host[4..] : host;
+
+        return string.Equals(StripWww(a), StripWww(b), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<ProbeResult> ProbeHttpWithClientAsync(
+        HttpClient client, Uri uri, TimeSpan timeout, CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(timeout);
 
@@ -229,19 +339,16 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
 
         try
         {
-            using var response = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead,
+            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead,
                 budget.Token).ConfigureAwait(false);
             int status = (int)response.StatusCode;
-            // 只接受同主机的 HTTP 到 HTTPS 升级，门户重定向仍判失败。
+            // 仅接受同站点（同主机或 www. 规范化）的 HTTPS 跳转；跨主机门户重定向仍判失败。
             if (status is 301 or 302 or 303 or 307 or 308
-                && uri.Scheme == Uri.UriSchemeHttp
                 && Uri.TryCreate(uri, response.Headers.Location, out var redirect)
-                && redirect.Scheme == Uri.UriSchemeHttps
-                && redirect.UserInfo.Length == 0
-                && string.Equals(uri.IdnHost, redirect.IdnHost, StringComparison.OrdinalIgnoreCase))
+                && IsSafeSameSiteHttpsRedirect(uri, redirect))
             {
                 uri = redirect;
-                using var upgraded = await _http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead,
+                using var upgraded = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead,
                     budget.Token).ConfigureAwait(false);
                 status = (int)upgraded.StatusCode;
             }
@@ -273,5 +380,6 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
         if (_disposed) return;
         _disposed = true;
         _http.Dispose();
+        _proxyHttp?.Dispose();
     }
 }

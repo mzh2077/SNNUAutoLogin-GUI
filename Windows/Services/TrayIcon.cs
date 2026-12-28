@@ -116,6 +116,7 @@ public sealed class TrayIcon : IDisposable
 
     public TrayIcon()
     {
+        ApplyMenuTheme();
         _wndProc = WndProc;
         _className = "SNNUAutoLogin.TrayHost." + Guid.NewGuid().ToString("N");
         _taskbarCreatedMsg = RegisterWindowMessageW("TaskbarCreated");
@@ -262,15 +263,18 @@ public sealed class TrayIcon : IDisposable
             }
 
             // 保留主题通知和资源命名兼容；两套资源现在都使用统一的彩色主图标。
-            if ((msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED)
-                && _added && IsLightTaskbar() != _lightTaskbar)
+            if (msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED)
             {
-                _lightTaskbar = !_lightTaskbar;
-                _icon = PickIcon();
-                var d = BuildData();
-                d.uFlags = NIF_ICON;
-                d.hIcon = _icon;
-                Shell_NotifyIconW(NIM_MODIFY, ref d);
+                ApplyMenuTheme();
+                if (_added && IsLightTaskbar() != _lightTaskbar)
+                {
+                    _lightTaskbar = !_lightTaskbar;
+                    _icon = PickIcon();
+                    var d = BuildData();
+                    d.uFlags = NIF_ICON;
+                    d.hIcon = _icon;
+                    Shell_NotifyIconW(NIM_MODIFY, ref d);
+                }
             }
 
             if (msg == _taskbarCreatedMsg && _taskbarCreatedMsg != 0)
@@ -325,6 +329,7 @@ public sealed class TrayIcon : IDisposable
     private void ShowMenu()
     {
         if (_menuOpen || _disposed) return;
+        ApplyMenuTheme();
         var menu = CreatePopupMenu();
         if (menu == IntPtr.Zero) return;
 
@@ -583,6 +588,24 @@ public sealed class TrayIcon : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool DestroyIcon(IntPtr icon);
+
+    /// <summary>启用 Windows 10 1903+ / Windows 11 原生现代深浅色托盘菜单样式。</summary>
+    private static void ApplyMenuTheme()
+    {
+        try
+        {
+            if (Environment.OSVersion.Version.Build < 18362) return;
+            _ = SetPreferredAppMode(1); // AllowDark: 跟随系统浅色/深色主题
+            FlushMenuThemes();
+        }
+        catch { }
+    }
+
+    [DllImport("uxtheme.dll", EntryPoint = "#135")]
+    private static extern int SetPreferredAppMode(int preferredAppMode);
+
+    [DllImport("uxtheme.dll", EntryPoint = "#136")]
+    private static extern void FlushMenuThemes();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr LoadIconW(IntPtr hInstance, IntPtr iconName);

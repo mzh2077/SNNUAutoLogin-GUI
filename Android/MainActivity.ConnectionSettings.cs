@@ -40,6 +40,8 @@ public sealed partial class MainActivity
     private Button _btnGuardProbe = null!;
     private EditText _probeTarget = null!;
     private EditText _probeExternal = null!;
+    private EditText _probeFallbackExternal = null!;
+    private CompoundButton _switchProbeProxy = null!;
     private EditText _probeTimeout = null!;
     private TextView _probePort = null!;
 
@@ -74,6 +76,8 @@ public sealed partial class MainActivity
         _btnGuardProbe = FindViewById<Button>(Resource.Id.btn_guard_probe)!;
         _probeTarget = FindViewById<EditText>(Resource.Id.probe_target)!;
         _probeExternal = FindViewById<EditText>(Resource.Id.probe_external)!;
+        _probeFallbackExternal = FindViewById<EditText>(Resource.Id.probe_fallback_external)!;
+        _switchProbeProxy = FindViewById<CompoundButton>(Resource.Id.switch_probe_proxy)!;
         _probeTimeout = FindViewById<EditText>(Resource.Id.probe_timeout)!;
         _probePort = FindViewById<TextView>(Resource.Id.probe_port)!;
 
@@ -146,7 +150,13 @@ public sealed partial class MainActivity
 
         WireProbeField(_probeTarget);
         WireProbeField(_probeExternal);
+        WireProbeField(_probeFallbackExternal);
         WireProbeField(_probeTimeout);
+        _switchProbeProxy.CheckedChange += (_, _) =>
+        {
+            if (_savingConnectionSettings || _syncing || !_uiReady) return;
+            PersistProbeSettings();
+        };
         _btnGuardProbe.Click += async (_, _) => await ProbeNowAsync();
 
         _btnRuleAdd.Click += (_, _) => ShowRuleDialog(null);
@@ -202,6 +212,8 @@ public sealed partial class MainActivity
 
             _probeTarget.Text = s.DeviceGuardProbeTarget;
             _probeExternal.Text = s.DeviceGuardExternalProbeTarget;
+            _probeFallbackExternal.Text = s.DeviceGuardFallbackExternalProbeTargets;
+            _switchProbeProxy.Checked = s.DeviceGuardProbeUseProxyFallback;
             _probeTimeout.Text = s.DeviceGuardProbeTimeoutSeconds.ToString();
         }
         finally
@@ -284,15 +296,21 @@ public sealed partial class MainActivity
         string external = NetworkProbeService.IsValidTarget(_probeExternal.Text)
             ? _probeExternal.Text!.Trim()
             : NetworkProbeService.DefaultExternalTarget;
+        string fallbackExternal = NetworkProbeService.NormalizeTargetList(_probeFallbackExternal.Text);
+        bool useProxyFallback = _switchProbeProxy.Checked;
         int timeout = int.TryParse(_probeTimeout.Text?.Trim(), out int parsed)
             ? Math.Clamp(parsed, 1, 30)
             : s.DeviceGuardProbeTimeoutSeconds;
 
         bool changed = s.DeviceGuardProbeTarget != target
             || s.DeviceGuardExternalProbeTarget != external
+            || s.DeviceGuardFallbackExternalProbeTargets != fallbackExternal
+            || s.DeviceGuardProbeUseProxyFallback != useProxyFallback
             || s.DeviceGuardProbeTimeoutSeconds != timeout;
         s.DeviceGuardProbeTarget = target;
         s.DeviceGuardExternalProbeTarget = external;
+        s.DeviceGuardFallbackExternalProbeTargets = fallbackExternal;
+        s.DeviceGuardProbeUseProxyFallback = useProxyFallback;
         s.DeviceGuardProbeTimeoutSeconds = timeout;
 
         if (changed && !_runtime.SaveSettings(out var error))
@@ -307,6 +325,8 @@ public sealed partial class MainActivity
         {
             _probeTarget.Text = target;
             _probeExternal.Text = external;
+            _probeFallbackExternal.Text = fallbackExternal;
+            _switchProbeProxy.Checked = useProxyFallback;
             _probeTimeout.Text = timeout.ToString();
         }
         finally

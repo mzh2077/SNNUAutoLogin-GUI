@@ -19,11 +19,19 @@ internal sealed class LinuxAgent : IAsyncDisposable
 
     private sealed class LinuxPlatformAgent : IPlatformAgent
     {
+        public LinuxPlatformAgent()
+        {
+            var network = new LinuxNetworkAccess();
+            Network = network;
+            WifiSwitcher = new LinuxWifiSwitcher(network);
+        }
+
         public string LogTag => "LinuxAgent";
         public string RuntimeDirectory => AgentPaths.RuntimeDirectory;
         public string SocketPath => AgentPaths.SocketPath;
         public IAgentCredentials Credentials { get; } = new LinuxCredentials();
-        public IAgentNetworkAccess Network { get; } = new LinuxNetworkAccess();
+        public IAgentNetworkAccess Network { get; }
+        public IWifiSwitcher? WifiSwitcher { get; }
         public string PasswordSaveFallbackMessage => "密钥环不可写，密码仅保留在当前后台进程。";
         public string MissingPasswordStatusText => "未配置密码或密钥环不可用／尚未解锁";
 

@@ -120,6 +120,8 @@
     <string name="header_guard">同时在线设备</string>
     <string name="label_guard">同时在线设备监测</string>
     <string name="desc_guard">设备超限且连续三轮网络不通时重新登录</string>
+    <string name="label_wifi_failover">断网自动换 Wi-Fi</string>
+    <string name="desc_wifi_failover_unsupported">Android 系统限制，暂不支持自动切换已保存的 Wi-Fi</string>
     <string name="hint_guard_threshold">设备数上限</string>
     <string name="helper_guard_threshold">包含本机</string>
     <string name="label_last_probe">上次检测</string>
@@ -131,6 +133,10 @@
     <string name="helper_probe_target">留空用默认地址</string>
     <string name="hint_probe_external">外网网址</string>
     <string name="helper_probe_external">判断是否真的断网</string>
+    <string name="hint_probe_fallback_external">外网备用探测地址</string>
+    <string name="helper_probe_fallback_external">逗号分隔，主外网探测失败时补测；留空表示关闭</string>
+    <string name="label_probe_proxy_fallback">外网探测允许走系统代理兜底</string>
+    <string name="desc_probe_proxy_fallback">开启后，公网直连失败时会按系统代理复测一次，减少开代理时的误报</string>
     <string name="hint_probe_timeout">超时（秒）</string>
     <string name="helper_probe_timeout">单次探测等待秒数</string>
     <string name="probe_port_format">当前连接入口 %1$d</string>

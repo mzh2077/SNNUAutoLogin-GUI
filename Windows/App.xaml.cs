@@ -11,6 +11,8 @@ using SNNUAutoLogin.Services;
 
 namespace SNNUAutoLogin;
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "WinUI Application lifetime is framework-managed; _runtime is disposed in ExitAsync and _singleInstance is held for process lifetime.")]
 public partial class App : Application
 {
     private const int RecoveryWindowMs = 15_000;

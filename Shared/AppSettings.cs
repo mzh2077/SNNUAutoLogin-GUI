@@ -28,8 +28,29 @@ public sealed class AppSettings
     public string DeviceGuardProbeTarget { get; set; } = NetworkProbeService.DefaultTarget;
     public string DeviceGuardExternalProbeTarget { get; set; } = NetworkProbeService.DefaultExternalTarget;
 
+    /// <summary>主外网目标失败时的备用外网探测地址（逗号或换行分隔，留空则不启用备用）。</summary>
+    public string DeviceGuardFallbackExternalProbeTargets { get; set; } = NetworkProbeService.DefaultFallbackExternalTargets;
+
+    /// <summary>公网探测直连失败时是否尝试通过系统代理兜底（默认开启）。</summary>
+    public bool DeviceGuardProbeUseProxyFallback { get; set; } = true;
+
     /// <summary>探测超时（秒）。</summary>
     public int DeviceGuardProbeTimeoutSeconds { get; set; } = NetworkProbeService.DefaultTimeoutSeconds;
+
+    /// <summary>联网守卫多轮不可达外网时，按连接规则顺序自动切换 Wi-Fi。默认关闭。</summary>
+    public bool WifiFailoverEnabled { get; set; }
+
+    /// <summary>连续多少轮不可达外网后触发 Wi-Fi 切换（2~10，默认 3）。</summary>
+    public int WifiFailoverRounds { get; set; } = 3;
+
+    /// <summary>一圈候选 Wi-Fi 全部失败后的冷却时间（分钟，1~60，默认 10）。</summary>
+    public int WifiFailoverCooldownMinutes { get; set; } = 10;
+
+    /// <summary>单次重登或切换 Wi-Fi 后等待认证并恢复外网的超时秒数（15~120，默认 45）。</summary>
+    public int WifiFailoverSettleTimeoutSeconds { get; set; } = 45;
+
+    /// <summary>切换到备用 Wi-Fi 恢复上线后是否持续停留在该 Wi-Fi、不自动回切原故障 Wi-Fi（默认开启）。</summary>
+    public bool WifiFailoverKeepFallback { get; set; } = true;
 
     /// <summary>全局默认接入端口。未命中任何连接规则时用它。</summary>
     public int DefaultPort { get; set; } = 8603;
@@ -73,7 +94,14 @@ public sealed class AppSettings
             DeviceGuardThreshold = DeviceGuardThreshold,
             DeviceGuardProbeTarget = DeviceGuardProbeTarget,
             DeviceGuardExternalProbeTarget = DeviceGuardExternalProbeTarget,
+            DeviceGuardFallbackExternalProbeTargets = DeviceGuardFallbackExternalProbeTargets,
+            DeviceGuardProbeUseProxyFallback = DeviceGuardProbeUseProxyFallback,
             DeviceGuardProbeTimeoutSeconds = DeviceGuardProbeTimeoutSeconds,
+            WifiFailoverEnabled = WifiFailoverEnabled,
+            WifiFailoverRounds = WifiFailoverRounds,
+            WifiFailoverCooldownMinutes = WifiFailoverCooldownMinutes,
+            WifiFailoverSettleTimeoutSeconds = WifiFailoverSettleTimeoutSeconds,
+            WifiFailoverKeepFallback = WifiFailoverKeepFallback,
             DefaultPort = DefaultPort,
             ConnectionRules = rules
         };

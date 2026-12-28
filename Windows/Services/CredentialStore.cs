@@ -210,9 +210,17 @@ public sealed class CredentialStore : ICredentialSource
             Settings.DeviceGuardProbeTarget = NetworkProbeService.DefaultTarget;
         Settings.DeviceGuardExternalProbeTarget = NetworkProbeService.IsValidTarget(Settings.DeviceGuardExternalProbeTarget)
             ? Settings.DeviceGuardExternalProbeTarget.Trim() : NetworkProbeService.DefaultExternalTarget;
+        Settings.DeviceGuardFallbackExternalProbeTargets =
+            Settings.DeviceGuardFallbackExternalProbeTargets is null
+                ? NetworkProbeService.DefaultFallbackExternalTargets
+                : NetworkProbeService.NormalizeTargetList(Settings.DeviceGuardFallbackExternalProbeTargets);
 
         if (Settings.DeviceGuardProbeTimeoutSeconds is < 1 or > 30)
             Settings.DeviceGuardProbeTimeoutSeconds = NetworkProbeService.DefaultTimeoutSeconds;
+
+        Settings.WifiFailoverRounds = WifiFailoverService.NormalizeRounds(Settings.WifiFailoverRounds);
+        Settings.WifiFailoverCooldownMinutes = WifiFailoverService.NormalizeCooldownMinutes(Settings.WifiFailoverCooldownMinutes);
+        Settings.WifiFailoverSettleTimeoutSeconds = WifiFailoverService.NormalizeSettleTimeoutSeconds(Settings.WifiFailoverSettleTimeoutSeconds);
 
         if (!PortalClient.IsKnownPort(Settings.DefaultPort)) Settings.DefaultPort = 8603;
 

@@ -2,6 +2,8 @@ using System.Net;
 using SNNUAutoLogin.Services;
 using Xunit;
 
+namespace PortalDiagnosticsTests;
+
 public sealed class PortalDiagnosticsSuiteTests
 {
     [Fact]
@@ -46,7 +48,7 @@ Check(all.Contains("HTTP !!") && all.Contains("System.IO.IOException: fixture tr
     && all.Contains(" at "), "transport failures retain exception type and stack trace");
 
 using (var http = new HttpClient(new PortalRequestHandler(new Transport((_, _) =>
-    Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))), _ => throw new Exception("logger failure"))))
+    Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))), _ => throw new InvalidOperationException("logger failure"))))
 {
     using var response = await http.GetAsync("http://202.117.144.205:8603/snnuportal/login");
     Check(response.IsSuccessStatusCode, "a diagnostic observer cannot break authentication");

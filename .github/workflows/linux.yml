@@ -208,7 +208,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v7
         with:
           name: SNNUAutoLogin-linux-x64-ubuntu-24.04
           path: pkg
