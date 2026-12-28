@@ -13,7 +13,7 @@ LANCZOS 降采样，避免小尺寸各画一遍导致笔画粗细不一致。
   Windows/Assets/app_16.png (tiny) app_32.png (small) app_64/256.png (main)
   Windows/Assets/titlebar/icon.scale-{100,125,150,200}.png   16/20/24/32，标题栏按 DPI 挑
   Windows/Assets/Square44x44.png 等 MSIX 磁贴                main，居中，四周 15% 边距
-  Windows/Assets/tray/tray_{connected,disconnected,error}_{dark,light}.ico   单色，16/20/24
+  Windows/Assets/tray/tray_{connected,disconnected,error}_{dark,light}.ico   16/20/24/32/40，与主图标一致
 
 说明：源 SVG 的画布是 1024，图形本身只占左下约 66%。这里按「墨迹外框」等比裁切并
 四周留 5% 空隙再缩放，图形的形状、比例、颜色都不动——不裁的话 16px 下会挤在角落里
@@ -272,15 +272,14 @@ def main():
     tile(big, 256, 256).save(ASSETS / "StoreLogo-256.png")
     print("tiles 44/150/310x150/256")
 
-    # 托盘：tiny 的单色版，三态 × 两种任务栏主题
-    # 帧要覆盖各档缩放下的 SM_CXSMICON：100%→16、125%→20、150%→24、175%→28、200%→32。
-    # 少一帧 ExtractIconEx 就会拿邻近那帧拉伸，175% 下原来从 24 拉到 28，糊得很明显。
+    # 托盘：与窗口统一使用彩色主图标（保留状态/主题文件名以兼容现有加载逻辑）
+    tray_entries = ([(s, scale(tiny, s)) for s in ICO_TINY]
+                    + [(s, scale(small, s)) for s in ICO_SMALL]
+                    + [(40, scale(big, 40))])
     for state in ("connected", "disconnected", "error"):
-        for theme, color in (("dark", INK_LIGHT_TASKBAR), ("light", INK_DARK_TASKBAR)):
-            mono = master(tray_svg(color, state), pad_ratio=0.06, size=1024)
-            write_ico(TRAY / f"tray_{state}_{theme}.ico",
-                      [(s, scale(mono, s)) for s in (16, 20, 24, 28, 32, 40)])
-    print("tray 6 个 ico（16/20/24/28/32/40，单色）")
+        for theme in ("dark", "light"):
+            write_ico(TRAY / f"tray_{state}_{theme}.ico", tray_entries)
+    print("tray 6 个 ico（16/20/24/32/40，与彩色主图标一致）")
 
 
 if __name__ == "__main__":
