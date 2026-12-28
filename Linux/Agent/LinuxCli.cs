@@ -134,10 +134,14 @@ internal static class LinuxCli
                 case "guard-threshold": settings.DeviceGuardThreshold = ParseNumber(value); break;
                 case "probe-target": settings.DeviceGuardProbeTarget = value; break;
                 case "external-probe-target": settings.DeviceGuardExternalProbeTarget = value; break;
+                case "fallback-probe-targets": settings.DeviceGuardFallbackExternalProbeTargets = value; break;
+                case "probe-proxy-fallback": settings.DeviceGuardProbeUseProxyFallback = ParseBool(value); break;
                 case "probe-timeout": settings.DeviceGuardProbeTimeoutSeconds = ParseNumber(value); break;
                 case "wifi-failover": settings.WifiFailoverEnabled = ParseBool(value); break;
                 case "wifi-failover-rounds": settings.WifiFailoverRounds = ParseNumber(value); break;
                 case "wifi-failover-cooldown": settings.WifiFailoverCooldownMinutes = ParseNumber(value); break;
+                case "wifi-failover-settle-timeout": settings.WifiFailoverSettleTimeoutSeconds = ParseNumber(value); break;
+                case "wifi-failover-keep-fallback": settings.WifiFailoverKeepFallback = ParseBool(value); break;
                 default: throw new ArgumentException("未知配置项，请查看 Linux 使用说明。");
             }
         }

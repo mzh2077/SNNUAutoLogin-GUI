@@ -52,10 +52,14 @@ final class AppModel: ObservableObject {
     @Published var guardThreshold = 2
     @Published var guardTarget = ""
     @Published var guardExternalTarget = ""
+    @Published var guardFallbackExternalTargets = ""
+    @Published var guardProbeUseProxyFallback = true
     @Published var guardTimeout = 3
     @Published var wifiFailoverEnabled = false
     @Published var wifiFailoverRounds = 3
     @Published var wifiFailoverCooldownMinutes = 10
+    @Published var wifiFailoverSettleTimeoutSeconds = 45
+    @Published var wifiFailoverKeepFallback = true
 
     // 规则编辑
     @Published var rules: [ConnectionRule] = []
@@ -167,10 +171,14 @@ final class AppModel: ObservableObject {
         guardThreshold = saved.deviceGuardThreshold
         guardTarget = saved.deviceGuardProbeTarget
         guardExternalTarget = saved.deviceGuardExternalProbeTarget
+        guardFallbackExternalTargets = saved.deviceGuardFallbackExternalProbeTargets
+        guardProbeUseProxyFallback = saved.deviceGuardProbeUseProxyFallback
         guardTimeout = saved.deviceGuardProbeTimeoutSeconds
         wifiFailoverEnabled = saved.wifiFailoverEnabled
         wifiFailoverRounds = saved.wifiFailoverRounds
         wifiFailoverCooldownMinutes = saved.wifiFailoverCooldownMinutes
+        wifiFailoverSettleTimeoutSeconds = saved.wifiFailoverSettleTimeoutSeconds
+        wifiFailoverKeepFallback = saved.wifiFailoverKeepFallback
         rules = saved.connectionRules
         if let selected = selectedRuleId, let rule = rules.first(where: { $0.id == selected }) {
             fillRule(rule)
@@ -471,19 +479,27 @@ final class AppModel: ObservableObject {
         let threshold = min(50, max(1, guardThreshold))
         let target = guardTarget.trimmingCharacters(in: .whitespacesAndNewlines)
         let external = guardExternalTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackTargets = guardFallbackExternalTargets.trimmingCharacters(in: .whitespacesAndNewlines)
+        let proxyFallback = guardProbeUseProxyFallback
         let timeout = min(30, max(1, guardTimeout))
         let failoverEnabled = wifiFailoverEnabled
         let failoverRounds = min(10, max(2, wifiFailoverRounds))
         let failoverCooldown = min(60, max(1, wifiFailoverCooldownMinutes))
+        let failoverSettle = min(120, max(15, wifiFailoverSettleTimeoutSeconds))
+        let failoverKeep = wifiFailoverKeepFallback
         _ = await submitSettings(mutate: { settings in
             settings.deviceGuardEnabled = enabled
             settings.deviceGuardThreshold = threshold
             settings.deviceGuardProbeTarget = target
             settings.deviceGuardExternalProbeTarget = external
+            settings.deviceGuardFallbackExternalProbeTargets = fallbackTargets
+            settings.deviceGuardProbeUseProxyFallback = proxyFallback
             settings.deviceGuardProbeTimeoutSeconds = timeout
             settings.wifiFailoverEnabled = failoverEnabled
             settings.wifiFailoverRounds = failoverRounds
             settings.wifiFailoverCooldownMinutes = failoverCooldown
+            settings.wifiFailoverSettleTimeoutSeconds = failoverSettle
+            settings.wifiFailoverKeepFallback = failoverKeep
         }, done: "守卫设置已保存")
     }
 

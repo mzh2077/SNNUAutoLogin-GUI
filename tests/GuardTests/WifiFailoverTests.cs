@@ -430,12 +430,28 @@ public sealed class WifiFailoverTests
         {
             WifiFailoverEnabled = true,
             WifiFailoverRounds = 5,
-            WifiFailoverCooldownMinutes = 15
+            WifiFailoverCooldownMinutes = 15,
+            WifiFailoverSettleTimeoutSeconds = 60,
+            WifiFailoverKeepFallback = false,
+            DeviceGuardFallbackExternalProbeTargets = "https://a.test/204, https://b.test/204",
+            DeviceGuardProbeUseProxyFallback = false
         };
         var cloned = original.Clone();
         Assert.True(cloned.WifiFailoverEnabled);
         Assert.Equal(5, cloned.WifiFailoverRounds);
         Assert.Equal(15, cloned.WifiFailoverCooldownMinutes);
+        Assert.Equal(60, cloned.WifiFailoverSettleTimeoutSeconds);
+        Assert.False(cloned.WifiFailoverKeepFallback);
+        Assert.Equal("https://a.test/204, https://b.test/204", cloned.DeviceGuardFallbackExternalProbeTargets);
+        Assert.False(cloned.DeviceGuardProbeUseProxyFallback);
+
+        Assert.Equal(45, WifiFailoverService.NormalizeSettleTimeoutSeconds(5));
+        Assert.Equal(15, WifiFailoverService.NormalizeSettleTimeoutSeconds(15));
+        Assert.Equal(120, WifiFailoverService.NormalizeSettleTimeoutSeconds(120));
+        Assert.Equal(45, WifiFailoverService.NormalizeSettleTimeoutSeconds(300));
+        Assert.Equal("https://a.test/204, https://b.test/204",
+            NetworkProbeService.NormalizeTargetList(" https://a.test/204 ; https://b.test/204\nhttps://a.test/204 "));
+        Assert.Equal("", NetworkProbeService.NormalizeTargetList("   "));
 
         Assert.Equal(3, WifiFailoverService.NormalizeRounds(0));
         Assert.Equal(3, WifiFailoverService.NormalizeRounds(1));
@@ -462,5 +478,10 @@ public sealed class WifiFailoverTests
 
         Assert.True(result.Success);
         Assert.Contains("备用检测通过", result.Detail);
+
+        // 用户清空备用外网地址时，不再发起备用补测
+        var noFallback = await DeviceGuardService.ProbeExternalWithFallbackAsync(
+            probe, "www.baidu.com", TimeSpan.FromSeconds(3), CancellationToken.None, fallbackTargetsRaw: "");
+        Assert.False(noFallback.Success);
     }
 }

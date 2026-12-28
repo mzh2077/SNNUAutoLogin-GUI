@@ -586,11 +586,12 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private (string Internal, string External, int Timeout) ProbeTargets()
         => ResolveProbeTargets(_store.Settings);
 
-    internal static async Task<ProbeResult> ProbeSingleTargetAsync(INetworkProbe probe, string target, TimeSpan timeout, CancellationToken ct)
+    internal static async Task<ProbeResult> ProbeSingleTargetAsync(
+        INetworkProbe probe, string target, TimeSpan timeout, CancellationToken ct, bool allowProxyFallback = true)
     {
         try
         {
-            return await probe.ProbeAsync(target, timeout, ct).ConfigureAwait(false);
+            return await probe.ProbeAsync(target, timeout, allowProxyFallback, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
@@ -600,21 +601,29 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// 外网连通性探测（带多端点兜底）：
-    /// 先测主外网目标，若失败再并发补测国内高可用 HTTPS 204 端点，避免单点站点抖动或风控误判外网不通。
+    /// 外网连通性探测（带用户可配置的多端点与系统代理兜底）：
+    /// 先测主外网目标，若失败再并发补测用户配置的备用外网端点（留空则不补测）。
     /// </summary>
     internal static async Task<ProbeResult> ProbeExternalWithFallbackAsync(
-        INetworkProbe probe, string primaryTarget, TimeSpan timeout, CancellationToken ct)
+        INetworkProbe probe,
+        string primaryTarget,
+        TimeSpan timeout,
+        CancellationToken ct,
+        string? fallbackTargetsRaw = NetworkProbeService.DefaultFallbackExternalTargets,
+        bool allowProxyFallback = true)
     {
-        var primary = await ProbeSingleTargetAsync(probe, primaryTarget, timeout, ct).ConfigureAwait(false);
+        var primary = await ProbeSingleTargetAsync(probe, primaryTarget, timeout, ct, allowProxyFallback).ConfigureAwait(false);
         if (primary.Success || ct.IsCancellationRequested)
             return primary;
 
-        var fallbacks = NetworkProbeService.FallbackExternalTargets;
+        var fallbacks = NetworkProbeService.ParseTargetList(fallbackTargetsRaw);
+        if (fallbacks.Count == 0)
+            return primary;
+
         var tasks = new Task<ProbeResult>[fallbacks.Count];
         for (int i = 0; i < fallbacks.Count; i++)
         {
-            tasks[i] = ProbeSingleTargetAsync(probe, fallbacks[i], timeout, ct);
+            tasks[i] = ProbeSingleTargetAsync(probe, fallbacks[i], timeout, ct, allowProxyFallback);
         }
 
         var results = await Task.WhenAll(tasks).ConfigureAwait(false);
@@ -630,10 +639,18 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private async Task<ProbeResult> RunProbeAsync((string Internal, string External, int Timeout) targets,
         int networkVersion, CancellationToken ct, bool updateState = true)
     {
+        var settings = _store.Settings;
         var timeout = TimeSpan.FromSeconds(targets.Timeout);
         if (updateState) SetState(DeviceGuardState.Probing, "正在检测校内和校外连通性…");
-        var results = await Task.WhenAll(ProbeTargetAsync(targets.Internal, timeout, ct),
-            ProbeExternalWithFallbackAsync(_probe, targets.External, timeout, ct)).ConfigureAwait(false);
+        var results = await Task.WhenAll(
+            ProbeTargetAsync(targets.Internal, timeout, ct),
+            ProbeExternalWithFallbackAsync(
+                _probe,
+                targets.External,
+                timeout,
+                ct,
+                settings.DeviceGuardFallbackExternalProbeTargets,
+                settings.DeviceGuardProbeUseProxyFallback)).ConfigureAwait(false);
         var result = new ProbeResult
         {
             Success = results[0].Success || results[1].Success,

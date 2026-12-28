@@ -75,6 +75,8 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
     public const int MaxCooldownMinutes = 60;
     public const int DefaultCooldownMinutes = 10;
     public const int AssociateTimeoutSeconds = 15;
+    public const int MinSettleTimeoutSeconds = 15;
+    public const int MaxSettleTimeoutSeconds = 120;
     public const int SettleTimeoutSeconds = 45;
     public const int SettlePollSeconds = 2;
 
@@ -83,6 +85,9 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
 
     public static int NormalizeCooldownMinutes(int minutes)
         => minutes is < MinCooldownMinutes or > MaxCooldownMinutes ? DefaultCooldownMinutes : minutes;
+
+    public static int NormalizeSettleTimeoutSeconds(int seconds)
+        => seconds is < MinSettleTimeoutSeconds or > MaxSettleTimeoutSeconds ? SettleTimeoutSeconds : seconds;
 
     private readonly ICredentialSource _store;
     private readonly INetworkProbe _probe;
@@ -206,6 +211,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
     public bool IsSuppressed(string? ssid)
     {
         if (string.IsNullOrWhiteSpace(ssid)) return false;
+        if (!_store.Settings.WifiFailoverKeepFallback) return false;
         return _suppressed.ContainsKey(ssid.Trim());
     }
 
@@ -328,7 +334,12 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         int networkVersion = Volatile.Read(ref _networkVersion);
         var targets = DeviceGuardService.ResolveProbeTargets(settings);
         var probe = await DeviceGuardService.ProbeExternalWithFallbackAsync(
-            _probe, targets.External, TimeSpan.FromSeconds(targets.Timeout), ct).ConfigureAwait(false);
+            _probe,
+            targets.External,
+            TimeSpan.FromSeconds(targets.Timeout),
+            ct,
+            settings.DeviceGuardFallbackExternalProbeTargets,
+            settings.DeviceGuardProbeUseProxyFallback).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
 
         if (networkVersion != Volatile.Read(ref _networkVersion))
@@ -531,8 +542,9 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         CancellationToken ct)
     {
         var start = _time.GetUtcNow();
-        var associateDeadline = start.AddSeconds(AssociateTimeoutSeconds);
-        var settleDeadline = start.AddSeconds(SettleTimeoutSeconds);
+        int settleSeconds = NormalizeSettleTimeoutSeconds(_store.Settings.WifiFailoverSettleTimeoutSeconds);
+        var associateDeadline = start.AddSeconds(Math.Min(AssociateTimeoutSeconds, settleSeconds));
+        var settleDeadline = start.AddSeconds(settleSeconds);
 
         bool associated = false;
         while (_time.GetUtcNow() < associateDeadline)
@@ -572,7 +584,9 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         CancellationToken ct,
         DateTimeOffset? deadlineOverride = null)
     {
-        var settleDeadline = deadlineOverride ?? _time.GetUtcNow().AddSeconds(SettleTimeoutSeconds);
+        var settings = _store.Settings;
+        int settleSeconds = NormalizeSettleTimeoutSeconds(settings.WifiFailoverSettleTimeoutSeconds);
+        var settleDeadline = deadlineOverride ?? _time.GetUtcNow().AddSeconds(settleSeconds);
 
         await Task.Delay(TimeSpan.FromSeconds(SettlePollSeconds), _time, ct).ConfigureAwait(false);
 
@@ -586,7 +600,12 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
             if (!_isAuthenticating())
             {
                 var probe = await DeviceGuardService.ProbeExternalWithFallbackAsync(
-                    _probe, targets.External, TimeSpan.FromSeconds(targets.Timeout), ct).ConfigureAwait(false);
+                    _probe,
+                    targets.External,
+                    TimeSpan.FromSeconds(targets.Timeout),
+                    ct,
+                    settings.DeviceGuardFallbackExternalProbeTargets,
+                    settings.DeviceGuardProbeUseProxyFallback).ConfigureAwait(false);
                 if (probe.Success)
                     return SettleOutcome.Recovered;
             }

@@ -46,6 +46,10 @@ public interface INetworkProbe
     /// 任何异常都转成失败结果，不向调用方抛。
     /// </summary>
     Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, CancellationToken ct);
+
+    /// <summary>允许调用方按用户设置控制是否启用系统代理兜底；默认退回 <see cref="ProbeAsync(string, TimeSpan, CancellationToken)"/>。</summary>
+    Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, bool allowProxyFallback, CancellationToken ct)
+        => ProbeAsync(target, timeout, ct);
 }
 
 /// <summary>
@@ -68,14 +72,41 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
     public const string DefaultExternalTarget = "www.baidu.com";
 
     /// <summary>
-    /// 外网探测备用端点（国内高可用 HTTPS 204 连通性检测地址，无大页面与反爬重定向）。
-    /// 仅在主外网目标探测失败时并发补测，避免单点站点风控/抖动导致“浏览器能上网但软件报外网不通”。
+    /// 默认外网探测备用端点（国内高可用 HTTPS 204 连通性检测地址，无大页面与反爬重定向）。
+    /// 用户可在设置中自由修改或留空关闭备用探测。
     /// </summary>
+    public const string DefaultFallbackExternalTargets =
+        "https://connect.rom.miui.com/generate_204, https://connectivitycheck.platform.hicloud.com/generate_204";
+
     public static readonly System.Collections.Generic.IReadOnlyList<string> FallbackExternalTargets =
     [
         "https://connect.rom.miui.com/generate_204",
         "https://connectivitycheck.platform.hicloud.com/generate_204"
     ];
+
+    private static readonly char[] TargetListSeparators = [',', ';', '\r', '\n'];
+
+    /// <summary>将逗号、分号或换行分隔的备用目标字符串解析为合法目标列表（最多 5 条）。</summary>
+    public static System.Collections.Generic.IReadOnlyList<string> ParseTargetList(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return Array.Empty<string>();
+
+        var list = new System.Collections.Generic.List<string>();
+        foreach (var part in raw.Split(TargetListSeparators, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string item = part.Trim();
+            if (!IsValidTarget(item)) continue;
+            if (!list.Contains(item, StringComparer.OrdinalIgnoreCase))
+                list.Add(item);
+            if (list.Count >= 5) break;
+        }
+        return list;
+    }
+
+    /// <summary>将备用目标列表规整为标准逗号分隔字符串（允许为空字符串，表示关闭备用探测）。</summary>
+    public static string NormalizeTargetList(string? raw)
+        => string.Join(", ", ParseTargetList(raw));
 
     /// <summary>
     /// 旧版默认探测目标（公网 DNS）。留着只为识别「还没自定义过」的老配置，
@@ -166,14 +197,17 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
         return ProbeTransport.Http;
     }
 
-    public async Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, CancellationToken ct)
+    public Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, CancellationToken ct)
+        => ProbeAsync(target, timeout, allowProxyFallback: true, ct);
+
+    public async Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, bool allowProxyFallback, CancellationToken ct)
     {
         string t = NormalizeTarget(target);
         if (timeout <= TimeSpan.Zero) timeout = TimeSpan.FromSeconds(DefaultTimeoutSeconds);
 
         return TransportOf(t) == ProbeTransport.Icmp
             ? await ProbeIcmpAsync(t, timeout, ct).ConfigureAwait(false)
-            : await ProbeHttpAsync(t, timeout, ct).ConfigureAwait(false);
+            : await ProbeHttpAsync(t, timeout, allowProxyFallback, ct).ConfigureAwait(false);
     }
 
     private async Task<ProbeResult> ProbeIcmpAsync(string target, TimeSpan timeout, CancellationToken ct)
@@ -234,7 +268,7 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
         }
     }
 
-    private async Task<ProbeResult> ProbeHttpAsync(string target, TimeSpan timeout, CancellationToken ct)
+    private async Task<ProbeResult> ProbeHttpAsync(string target, TimeSpan timeout, bool allowProxyFallback, CancellationToken ct)
     {
         string url = target.Contains("://") ? target : "https://" + target;
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
@@ -248,9 +282,9 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
         if (direct.Success || ct.IsCancellationRequested)
             return direct;
 
-        // 公网目标直连失败时，若配置了系统代理，再通过系统代理兜底一次（与浏览器能打开网页的真实路径一致）。
+        // 公网目标直连失败时，若用户允许且配置了系统代理，再通过系统代理兜底一次（与浏览器能打开网页的真实路径一致）。
         // 校内域名（*.snnu.edu.cn）与 IP 目标不走代理兜底，避免内网误判。
-        if (_proxyHttp is not null && ShouldTryProxyFallback(uri))
+        if (allowProxyFallback && _proxyHttp is not null && ShouldTryProxyFallback(uri))
         {
             var viaProxy = await ProbeHttpWithClientAsync(_proxyHttp, uri, timeout, ct).ConfigureAwait(false);
             if (viaProxy.Success)

@@ -606,6 +606,7 @@ public sealed partial class MainWindow : Window
         ApplyInputRow(OperatorIcon, DefaultOperatorBox, OperatorColumn, stacked);
         ApplyInputRow(ProbeInternalIcon, DeviceGuardProbeTargetBox, ProbeInternalColumn, stacked);
         ApplyInputRow(ProbeExternalIcon, DeviceGuardExternalProbeTargetBox, ProbeExternalColumn, stacked);
+        ApplyInputRow(ProbeFallbackIcon, DeviceGuardFallbackExternalProbeTargetsBox, ProbeFallbackColumn, stacked);
     }
 
     private static void ApplyInputRow(FontIcon icon, FrameworkElement input, ColumnDefinition column, bool stacked)
@@ -1290,12 +1291,16 @@ public sealed partial class MainWindow : Window
         DeviceGuardThresholdBox.Value = s.DeviceGuardThreshold;
         DeviceGuardProbeTargetBox.Text = s.DeviceGuardProbeTarget;
         DeviceGuardExternalProbeTargetBox.Text = s.DeviceGuardExternalProbeTarget;
+        DeviceGuardFallbackExternalProbeTargetsBox.Text = s.DeviceGuardFallbackExternalProbeTargets;
+        DeviceGuardProbeProxySwitch.IsOn = s.DeviceGuardProbeUseProxyFallback;
         DeviceGuardTimeoutBox.Value = s.DeviceGuardProbeTimeoutSeconds;
         UpdateGuardUiEnabledState();
 
         WifiFailoverSwitch.IsOn = s.WifiFailoverEnabled;
         WifiFailoverRoundsBox.Value = WifiFailoverService.NormalizeRounds(s.WifiFailoverRounds);
         WifiFailoverCooldownBox.Value = WifiFailoverService.NormalizeCooldownMinutes(s.WifiFailoverCooldownMinutes);
+        WifiFailoverSettleTimeoutBox.Value = WifiFailoverService.NormalizeSettleTimeoutSeconds(s.WifiFailoverSettleTimeoutSeconds);
+        WifiFailoverKeepFallbackSwitch.IsOn = s.WifiFailoverKeepFallback;
         UpdateWifiFailoverUiState();
 
         // 后台还没推过状态时，卡片底部的占位文案要跟开关一致：
@@ -1333,6 +1338,8 @@ public sealed partial class MainWindow : Window
         ReauthState.Text = ReauthenticateSwitch.IsOn ? "开" : "关";
         GuardState.Text = DeviceGuardSwitch.IsOn ? "开" : "关";
         WifiFailoverStateLabel.Text = WifiFailoverSwitch.IsOn ? "开" : "关";
+        WifiFailoverKeepFallbackState.Text = WifiFailoverKeepFallbackSwitch.IsOn ? "开" : "关";
+        ProbeProxyFallbackState.Text = DeviceGuardProbeProxySwitch.IsOn ? "开" : "关";
     }
 
     /// <summary>
@@ -1350,7 +1357,8 @@ public sealed partial class MainWindow : Window
                      AutoStartSwitch, QuickAutoStartSwitch,
                      AutoReconnectSwitch, QuickReconnectSwitch,
                      LockKeepSwitch, TraySwitch,
-                     ReauthenticateSwitch, DeviceGuardSwitch, WifiFailoverSwitch
+                     ReauthenticateSwitch, DeviceGuardSwitch, WifiFailoverSwitch,
+                     WifiFailoverKeepFallbackSwitch, DeviceGuardProbeProxySwitch
                  })
         {
             if (toggle is null) continue;
@@ -1570,6 +1578,13 @@ public sealed partial class MainWindow : Window
             (_, _) => UpdateGuardSummarySettings());
         DeviceGuardProbeTargetBox.TextChanged += (_, _) => ScheduleSave();
         DeviceGuardExternalProbeTargetBox.TextChanged += (_, _) => ScheduleSave();
+        DeviceGuardFallbackExternalProbeTargetsBox.TextChanged += (_, _) => ScheduleSave();
+        DeviceGuardProbeProxySwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady) return;
+            SyncToggleLabels();
+            ScheduleSave();
+        };
         DeviceGuardTimeoutBox.ValueChanged += (_, args) =>
         {
             if (!_uiReady) return;
@@ -1591,6 +1606,15 @@ public sealed partial class MainWindow : Window
         WifiFailoverCooldownBox.ValueChanged += (_, _) => UpdateWifiFailoverSettings();
         WifiFailoverCooldownBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
             (_, _) => UpdateWifiFailoverSettings());
+        WifiFailoverSettleTimeoutBox.ValueChanged += (_, _) => UpdateWifiFailoverSettings();
+        WifiFailoverSettleTimeoutBox.RegisterPropertyChangedCallback(NumberBox.TextProperty,
+            (_, _) => UpdateWifiFailoverSettings());
+        WifiFailoverKeepFallbackSwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady) return;
+            SyncToggleLabels();
+            UpdateWifiFailoverSettings();
+        };
         // 「立即检测一次」与「添加规则」的点击在 XAML 里直接绑到处理器，这里不再重复接线
 
         // 验证码：点按钮或直接回车提交
@@ -2148,6 +2172,9 @@ public sealed partial class MainWindow : Window
         s.DeviceGuardProbeTarget = NetworkProbeService.NormalizeTarget(DeviceGuardProbeTargetBox.Text);
         s.DeviceGuardExternalProbeTarget = NetworkProbeService.IsValidTarget(DeviceGuardExternalProbeTargetBox.Text)
             ? DeviceGuardExternalProbeTargetBox.Text.Trim() : NetworkProbeService.DefaultExternalTarget;
+        s.DeviceGuardFallbackExternalProbeTargets =
+            NetworkProbeService.NormalizeTargetList(DeviceGuardFallbackExternalProbeTargetsBox.Text);
+        s.DeviceGuardProbeUseProxyFallback = DeviceGuardProbeProxySwitch.IsOn;
 
         s.DeviceGuardProbeTimeoutSeconds = ReadGuardProbeTimeout();
     }
@@ -2188,6 +2215,8 @@ public sealed partial class MainWindow : Window
         s.WifiFailoverEnabled = WifiFailoverSwitch.IsOn;
         s.WifiFailoverRounds = ReadWifiFailoverRounds();
         s.WifiFailoverCooldownMinutes = ReadWifiFailoverCooldownMinutes();
+        s.WifiFailoverSettleTimeoutSeconds = ReadWifiFailoverSettleTimeoutSeconds();
+        s.WifiFailoverKeepFallback = WifiFailoverKeepFallbackSwitch.IsOn;
 
         UpdateGuardProbeSettings();
 

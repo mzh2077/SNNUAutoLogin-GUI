@@ -104,10 +104,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var deviceGuardThreshold: Int = 2
     public var deviceGuardProbeTarget: String = "www.snnu.edu.cn"
     public var deviceGuardExternalProbeTarget: String = "www.baidu.com"
+    public var deviceGuardFallbackExternalProbeTargets: String = "https://connect.rom.miui.com/generate_204, https://connectivitycheck.platform.hicloud.com/generate_204"
+    public var deviceGuardProbeUseProxyFallback: Bool = true
     public var deviceGuardProbeTimeoutSeconds: Int = 3
     public var wifiFailoverEnabled: Bool = false
     public var wifiFailoverRounds: Int = 3
     public var wifiFailoverCooldownMinutes: Int = 10
+    public var wifiFailoverSettleTimeoutSeconds: Int = 45
+    public var wifiFailoverKeepFallback: Bool = true
     public var defaultPort: Int = 8603
     public var connectionRules: [ConnectionRule] = []
 
@@ -115,8 +119,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case account, operatorValue = "operator", autoStart, autoReconnect, minimizeToTray,
              keepAliveOnLock, checkIntervalSeconds, reauthenticateIntervalHours,
              deviceGuardEnabled, deviceGuardThreshold, deviceGuardProbeTarget,
-             deviceGuardExternalProbeTarget, deviceGuardProbeTimeoutSeconds,
-             wifiFailoverEnabled, wifiFailoverRounds, wifiFailoverCooldownMinutes, defaultPort,
+             deviceGuardExternalProbeTarget, deviceGuardFallbackExternalProbeTargets,
+             deviceGuardProbeUseProxyFallback, deviceGuardProbeTimeoutSeconds,
+             wifiFailoverEnabled, wifiFailoverRounds, wifiFailoverCooldownMinutes,
+             wifiFailoverSettleTimeoutSeconds, wifiFailoverKeepFallback, defaultPort,
              connectionRules
     }
 
@@ -138,10 +144,15 @@ public struct AppSettings: Codable, Sendable, Equatable {
             ?? "www.snnu.edu.cn"
         deviceGuardExternalProbeTarget = try c.decodeIfPresent(String.self, forKey: .deviceGuardExternalProbeTarget)
             ?? "www.baidu.com"
+        deviceGuardFallbackExternalProbeTargets = try c.decodeIfPresent(String.self, forKey: .deviceGuardFallbackExternalProbeTargets)
+            ?? "https://connect.rom.miui.com/generate_204, https://connectivitycheck.platform.hicloud.com/generate_204"
+        deviceGuardProbeUseProxyFallback = try c.decodeIfPresent(Bool.self, forKey: .deviceGuardProbeUseProxyFallback) ?? true
         deviceGuardProbeTimeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .deviceGuardProbeTimeoutSeconds) ?? 3
         wifiFailoverEnabled = try c.decodeIfPresent(Bool.self, forKey: .wifiFailoverEnabled) ?? false
         wifiFailoverRounds = try c.decodeIfPresent(Int.self, forKey: .wifiFailoverRounds) ?? 3
         wifiFailoverCooldownMinutes = try c.decodeIfPresent(Int.self, forKey: .wifiFailoverCooldownMinutes) ?? 10
+        wifiFailoverSettleTimeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .wifiFailoverSettleTimeoutSeconds) ?? 45
+        wifiFailoverKeepFallback = try c.decodeIfPresent(Bool.self, forKey: .wifiFailoverKeepFallback) ?? true
         defaultPort = try c.decodeIfPresent(Int.self, forKey: .defaultPort) ?? 8603
         connectionRules = try c.decodeIfPresent([ConnectionRule].self, forKey: .connectionRules) ?? []
     }

@@ -1542,6 +1542,62 @@
                                             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                                             BorderThickness="0,1,0,0">
                                             <Grid
+                                                MinHeight="52"
+                                                Padding="0,6"
+                                                ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE916;" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Style="{StaticResource RowTitleStyle}" Text="单次认证等待（秒）" />
+                                                    <TextBlock Style="{StaticResource RowDescStyle}" Text="重登或切换 Wi-Fi 后等待恢复外网的超时" />
+                                                </StackPanel>
+                                                <NumberBox
+                                                    x:Name="WifiFailoverSettleTimeoutBox"
+                                                    Grid.Column="2"
+                                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    Style="{StaticResource RowNumberBoxStyle}"
+                                                    Minimum="15"
+                                                    Maximum="120" />
+                                            </Grid>
+                                        </Border>
+
+                                        <Border
+                                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                            <Grid
+                                                MinHeight="52"
+                                                Padding="0,6"
+                                                ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE840;" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Style="{StaticResource RowTitleStyle}" Text="恢复后保持当前 Wi-Fi" />
+                                                    <TextBlock Style="{StaticResource RowDescStyle}" Text="关闭则允许自动重连切回排在前面的高优先级 Wi-Fi" />
+                                                </StackPanel>
+                                                <StackPanel
+                                                    Grid.Column="2"
+                                                    HorizontalAlignment="Right"
+                                                    Orientation="Horizontal"
+                                                    Spacing="8">
+                                                    <TextBlock x:Name="WifiFailoverKeepFallbackState" Style="{StaticResource ToggleLabelStyle}" Text="开" />
+                                                    <ToggleSwitch x:Name="WifiFailoverKeepFallbackSwitch" Style="{StaticResource RowToggleStyle}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+
+                                        <Border
+                                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                            <Grid
                                                 MinHeight="44"
                                                 Padding="0,6"
                                                 ColumnSpacing="12">
@@ -1668,6 +1724,72 @@
                                                     VerticalAlignment="Center"
                                                     MinHeight="32"
                                                     PlaceholderText="用来判断是否真的断网" />
+                                            </Grid>
+                                        </Border>
+
+                                        <Border
+                                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                            <Grid
+                                                MinHeight="52"
+                                                Padding="0,6"
+                                                ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition x:Name="ProbeFallbackColumn" Width="240" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <FontIcon
+                                                    x:Name="ProbeFallbackIcon"
+                                                    Grid.RowSpan="2"
+                                                    Style="{StaticResource SectionIconStyle}"
+                                                    Glyph="&#xE774;" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Style="{StaticResource RowTitleStyle}" Text="备用外网网址" />
+                                                    <TextBlock Style="{StaticResource RowDescStyle}" Text="主外网失败时补测（逗号分隔，留空关闭）" />
+                                                </StackPanel>
+                                                <TextBox
+                                                    x:Name="DeviceGuardFallbackExternalProbeTargetsBox"
+                                                    Grid.Column="2"
+                                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                                    BorderThickness="1"
+                                                    Width="240"
+                                                    HorizontalAlignment="Right"
+                                                    VerticalAlignment="Center"
+                                                    MinHeight="32"
+                                                    PlaceholderText="逗号分隔，留空关闭备用" />
+                                            </Grid>
+                                        </Border>
+
+                                        <Border
+                                            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                            BorderThickness="0,1,0,0">
+                                            <Grid
+                                                MinHeight="52"
+                                                Padding="0,6"
+                                                ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE968;" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Style="{StaticResource RowTitleStyle}" Text="公网探测允许代理兜底" />
+                                                    <TextBlock Style="{StaticResource RowDescStyle}" Text="直连失败时尝试系统代理，避免开代理时误报断网" />
+                                                </StackPanel>
+                                                <StackPanel
+                                                    Grid.Column="2"
+                                                    HorizontalAlignment="Right"
+                                                    Orientation="Horizontal"
+                                                    Spacing="8">
+                                                    <TextBlock x:Name="ProbeProxyFallbackState" Style="{StaticResource ToggleLabelStyle}" Text="开" />
+                                                    <ToggleSwitch x:Name="DeviceGuardProbeProxySwitch" Style="{StaticResource RowToggleStyle}" />
+                                                </StackPanel>
                                             </Grid>
                                         </Border>
 
