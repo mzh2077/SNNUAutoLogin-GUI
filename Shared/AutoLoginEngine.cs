@@ -16,6 +16,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     private readonly INetworkAccessService _access;
     private readonly TimeProvider _time;
     private int _networkEpoch;
+    private long _lastReauthUtcTicks;
     private bool _disposed;
 
     public PortalClient Portal { get; }
@@ -78,6 +79,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             wifiSwitcher,
             OnFailoverTargetConnected,
             recoverCurrentWifi: RecoverCurrentWifiForFailoverAsync,
+            recentlyReauthenticated: WasRecentlyReauthenticated,
             shouldSkipRound: () => Guard.Status.State is DeviceGuardState.Disposing or DeviceGuardState.Reauthenticating,
             isAuthenticating: () => Coordinator.State == ConnState.Connecting,
             hasPendingCaptcha: () => Coordinator.HasPendingCaptcha,
@@ -155,7 +157,17 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         Ports.Invalidate();
         Devices.Invalidate();
         Coordinator.InvalidateNetwork();
+        // 即使关闭「掉线自动重连」，切换到目标 Wi-Fi 后也必须按对应规则执行一次认证
+        Coordinator.RequestReauthenticate();
         Guard.NotifyNetworkChanged();
+    }
+
+    private bool WasRecentlyReauthenticated()
+    {
+        long last = Interlocked.Read(ref _lastReauthUtcTicks);
+        if (last == 0) return false;
+        long elapsed = _time.GetUtcNow().UtcTicks - last;
+        return elapsed >= 0 && elapsed < TimeSpan.FromSeconds(90).Ticks;
     }
 
     private async Task RecoverCurrentWifiForFailoverAsync(CancellationToken ct)
@@ -184,6 +196,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
 
     private void RequestGuardReauthentication()
     {
+        Interlocked.Exchange(ref _lastReauthUtcTicks, _time.GetUtcNow().UtcTicks);
         Devices.Invalidate();
         Interlocked.Increment(ref _networkEpoch);
         Coordinator.RequestReauthenticate();

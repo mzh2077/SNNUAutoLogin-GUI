@@ -94,6 +94,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
     private readonly IWifiSwitcher? _switcher;
     private readonly Action _onTargetConnected;
     private readonly Func<CancellationToken, Task>? _recoverCurrentWifi;
+    private readonly Func<bool> _recentlyReauthenticated;
     private readonly Func<bool> _shouldSkipRound;
     private readonly Func<bool> _isAuthenticating;
     private readonly Func<bool> _hasPendingCaptcha;
@@ -165,6 +166,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         IWifiSwitcher? switcher,
         Action onTargetConnected,
         Func<CancellationToken, Task>? recoverCurrentWifi = null,
+        Func<bool>? recentlyReauthenticated = null,
         Func<bool>? shouldSkipRound = null,
         Func<bool>? isAuthenticating = null,
         Func<bool>? hasPendingCaptcha = null,
@@ -176,6 +178,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         _switcher = switcher;
         _onTargetConnected = onTargetConnected;
         _recoverCurrentWifi = recoverCurrentWifi;
+        _recentlyReauthenticated = recentlyReauthenticated ?? (() => false);
         _shouldSkipRound = shouldSkipRound ?? (() => false);
         _isAuthenticating = isAuthenticating ?? (() => false);
         _hasPendingCaptcha = hasPendingCaptcha ?? (() => false);
@@ -192,15 +195,40 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         _loop = Task.Run(() => LoopAsync(token), CancellationToken.None);
     }
 
-    /// <summary>外部网络变化（非故障转移自己触发）时重置连续失败计数并解除故障抑制。</summary>
+    /// <summary>
+    /// 外部网络变化（非故障转移自己触发）时重置连续失败计数。
+    /// 仅当实际切换到其他网络（如用户手动换 Wi-Fi 或插网线）时才解除故障抑制；
+    /// 同 Wi-Fi 内的 IPv6/DHCP/路由抖动不会清空抑制，避免立刻切回故障 Wi-Fi。
+    /// </summary>
     public void NotifyExternalNetworkChanged()
     {
         if (IsBusy) return;
         Interlocked.Increment(ref _networkVersion);
-        _suppressed.Clear();
+
+        string activeTarget;
         lock (_stateGate)
         {
             _failedRounds = 0;
+            activeTarget = _currentTargetSsid;
+        }
+
+        if (!_suppressed.IsEmpty)
+        {
+            bool stillOnRecoveredWifi = false;
+            if (!string.IsNullOrWhiteSpace(activeTarget) && _switcher is { Supported: true })
+            {
+                try
+                {
+                    var access = _switcher.CurrentAccess();
+                    stillOnRecoveredWifi = access.Kind == NetworkAccessKind.Wireless
+                        && access.SsidReliable
+                        && string.Equals(access.Ssid?.Trim(), activeTarget, StringComparison.OrdinalIgnoreCase);
+                }
+                catch { }
+            }
+
+            if (!stillOnRecoveredWifi)
+                _suppressed.Clear();
         }
     }
 
@@ -360,8 +388,8 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
             return;
         }
 
-        // 阶段一：先在当前 Wi-Fi 上尝试在线设备检测与重新登录；确认无效后再切换其他 Wi-Fi
-        if (_recoverCurrentWifi is not null)
+        // 阶段一：先在当前 Wi-Fi 上尝试在线设备检测与重新登录；若近期刚由守卫重登过且仍不通则跳过重复重登
+        if (_recoverCurrentWifi is not null && !_recentlyReauthenticated())
         {
             string label = string.IsNullOrWhiteSpace(currentSsid) ? "当前 Wi-Fi" : $"「{currentSsid}」";
             Write($"外网连续 {failed} 轮不可达，先对 {label} 检查在线设备并尝试重新登录");
@@ -392,6 +420,10 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
             }
 
             Write($"{label} 重新登录未能恢复外网，开始按规则顺序切换其他 Wi-Fi");
+        }
+        else if (_recoverCurrentWifi is not null)
+        {
+            Write("近期已尝试重新登录当前 Wi-Fi 且外网仍不可达，直接按规则顺序切换其他 Wi-Fi");
         }
         else
         {

@@ -221,12 +221,62 @@ public sealed class WifiFailoverTests
         Assert.Equal("SNNU-B", service.Status.CurrentTargetSsid);
         Assert.Equal(1, targetConnectedCalls);
 
-        // 故障 SSID A 持续抑制（不随时间过期），直到用户手动换网或关闭功能才解除
+        // 故障 SSID A 持续抑制：同 Wi-Fi (SNNU-B) 内的 IP/路由抖动不应清空抑制
         Assert.True(service.IsSuppressed("SNNU-A"));
         time.Advance(TimeSpan.FromHours(2));
         Assert.True(service.IsSuppressed("SNNU-A"));
         service.NotifyExternalNetworkChanged();
+        Assert.True(service.IsSuppressed("SNNU-A"));
+
+        // 用户手动切换到其他网络后才解除故障抑制
+        switcher.Access = new NetworkAccessInfo { Kind = NetworkAccessKind.Wired };
+        service.NotifyExternalNetworkChanged();
         Assert.False(service.IsSuppressed("SNNU-A"));
+    }
+
+    [Fact]
+    public async Task Service_SkipsDuplicateRelogin_WhenGuardRecentlyReauthenticated()
+    {
+        var store = new MemoryCredentialSource
+        {
+            Settings = new AppSettings
+            {
+                WifiFailoverEnabled = true,
+                WifiFailoverRounds = 2,
+                ConnectionRules = new List<ConnectionRule>
+                {
+                    SsidRule("r1", "SNNU-A"),
+                    SsidRule("r2", "SNNU-B")
+                }
+            }
+        };
+        var probe = new FakeNetworkProbe { Result = false };
+        var switcher = new FakeWifiSwitcher
+        {
+            Available = new List<AvailableWifiNetwork> { Net("SNNU-A", isConnected: true), Net("SNNU-B") },
+            OnConnect = _ =>
+            {
+                probe.Result = true;
+                return true;
+            }
+        };
+        int recoverCalls = 0;
+
+        await using var service = new WifiFailoverService(
+            store,
+            probe,
+            switcher,
+            () => { },
+            recoverCurrentWifi: _ => { recoverCalls++; return Task.CompletedTask; },
+            recentlyReauthenticated: () => true,
+            timeProvider: new FastForwardTimeProvider());
+
+        await service.EvaluateAsync();
+        await service.EvaluateAsync();
+
+        Assert.Equal(0, recoverCalls);
+        Assert.Equal(ExpectedSwitchB, switcher.ConnectAttempts);
+        Assert.Equal(WifiFailoverState.Recovered, service.Status.State);
     }
 
     [Fact]
