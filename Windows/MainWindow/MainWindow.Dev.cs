@@ -42,6 +42,7 @@ public sealed partial class MainWindow
 
         if (argv.AsSpan().Contains("--snapshot")) Guard(RunSnapshotAsync);
         else if (argv.AsSpan().Contains("--ui-test")) Guard(RunUiSelfTestAsync);
+        else if (argv.AsSpan().Contains("--test-exit")) Guard(RunExitWhileHiddenAsync);
 #if DEBUG
         else if (argv.AsSpan().Contains("--captcha-demo")) Guard(RunCaptchaDemoAsync);
         else if (argv.AsSpan().Contains("--click-nav")) Guard(RunClickNavAsync);
@@ -51,7 +52,6 @@ public sealed partial class MainWindow
         else if (argv.AsSpan().Contains("--test-close")) Guard(RunCloseTestAsync);
         else if (argv.AsSpan().Contains("--test-tray")) Guard(RunTrayFootprintTestAsync);
         else if (argv.AsSpan().Contains("--test-min")) Guard(RunMinimizeTestAsync);
-        else if (argv.AsSpan().Contains("--test-exit")) Guard(RunExitWhileHiddenAsync);
 #endif
     }
 
@@ -127,6 +127,7 @@ public sealed partial class MainWindow
         await CaptureAsync();
         _rt.Exit();
     }
+#endif
 
     /// <summary>驻留托盘（内容树已释放）时点"退出"，进程必须真的结束、且不残留托盘图标。</summary>
     private async Task RunExitWhileHiddenAsync()
@@ -146,7 +147,6 @@ public sealed partial class MainWindow
 
         _rt.Exit();
     }
-#endif
 
     private void CheckFormInputBorders()
     {
