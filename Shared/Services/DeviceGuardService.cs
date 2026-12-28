@@ -599,13 +599,41 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 外网连通性探测（带多端点兜底）：
+    /// 先测主外网目标，若失败再并发补测国内高可用 HTTPS 204 端点，避免单点站点抖动或风控误判外网不通。
+    /// </summary>
+    internal static async Task<ProbeResult> ProbeExternalWithFallbackAsync(
+        INetworkProbe probe, string primaryTarget, TimeSpan timeout, CancellationToken ct)
+    {
+        var primary = await ProbeSingleTargetAsync(probe, primaryTarget, timeout, ct).ConfigureAwait(false);
+        if (primary.Success || ct.IsCancellationRequested)
+            return primary;
+
+        var fallbacks = NetworkProbeService.FallbackExternalTargets;
+        var tasks = new Task<ProbeResult>[fallbacks.Count];
+        for (int i = 0; i < fallbacks.Count; i++)
+        {
+            tasks[i] = ProbeSingleTargetAsync(probe, fallbacks[i], timeout, ct);
+        }
+
+        var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+        foreach (var r in results)
+        {
+            if (r.Success)
+                return r with { Detail = $"备用检测通过（{r.Detail}）" };
+        }
+
+        return primary;
+    }
+
     private async Task<ProbeResult> RunProbeAsync((string Internal, string External, int Timeout) targets,
         int networkVersion, CancellationToken ct, bool updateState = true)
     {
         var timeout = TimeSpan.FromSeconds(targets.Timeout);
         if (updateState) SetState(DeviceGuardState.Probing, "正在检测校内和校外连通性…");
         var results = await Task.WhenAll(ProbeTargetAsync(targets.Internal, timeout, ct),
-            ProbeTargetAsync(targets.External, timeout, ct)).ConfigureAwait(false);
+            ProbeExternalWithFallbackAsync(_probe, targets.External, timeout, ct)).ConfigureAwait(false);
         var result = new ProbeResult
         {
             Success = results[0].Success || results[1].Success,

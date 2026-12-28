@@ -448,4 +448,19 @@ public sealed class WifiFailoverTests
         Assert.Equal(60, WifiFailoverService.NormalizeCooldownMinutes(60));
         Assert.Equal(10, WifiFailoverService.NormalizeCooldownMinutes(120));
     }
+
+    [Fact]
+    public async Task ExternalProbe_SucceedsWhenPrimaryFailsButFallback204Succeeds()
+    {
+        var probe = new FakeNetworkProbe
+        {
+            ResultForTarget = target => target == NetworkProbeService.FallbackExternalTargets[0]
+        };
+
+        var result = await DeviceGuardService.ProbeExternalWithFallbackAsync(
+            probe, "www.baidu.com", TimeSpan.FromSeconds(3), CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Contains("备用检测通过", result.Detail);
+    }
 }

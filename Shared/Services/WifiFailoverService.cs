@@ -327,7 +327,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
 
         int networkVersion = Volatile.Read(ref _networkVersion);
         var targets = DeviceGuardService.ResolveProbeTargets(settings);
-        var probe = await DeviceGuardService.ProbeSingleTargetAsync(
+        var probe = await DeviceGuardService.ProbeExternalWithFallbackAsync(
             _probe, targets.External, TimeSpan.FromSeconds(targets.Timeout), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
 
@@ -585,7 +585,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
 
             if (!_isAuthenticating())
             {
-                var probe = await DeviceGuardService.ProbeSingleTargetAsync(
+                var probe = await DeviceGuardService.ProbeExternalWithFallbackAsync(
                     _probe, targets.External, TimeSpan.FromSeconds(targets.Timeout), ct).ConfigureAwait(false);
                 if (probe.Success)
                     return SettleOutcome.Recovered;
