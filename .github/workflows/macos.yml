@@ -8,7 +8,7 @@ on:
       - 'Directory.Packages.props'
       - 'Mac/**'
       - 'Shared/**'
-      - 'tests/LinuxCoreTests/**'
+      - 'docs/branding/icons-v2/macos/**'
       - '.github/workflows/macos.yml'
   pull_request:
     paths:
@@ -16,13 +16,17 @@ on:
       - 'Directory.Packages.props'
       - 'Mac/**'
       - 'Shared/**'
-      - 'tests/LinuxCoreTests/**'
+      - 'docs/branding/icons-v2/macos/**'
       - '.github/workflows/macos.yml'
   workflow_dispatch:
     inputs:
       version:
-        description: 覆盖版本号（默认读取 Windows/SNNUAutoLogin.csproj）
+        description: 覆盖版本号（默认读取 Directory.Build.props）
         required: false
+
+concurrency:
+  group: macos-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -85,11 +89,17 @@ jobs:
           exit "$status"
       - name: Swift package tests
         run: swift test --package-path Mac/App
+      # PR 阶段仅做编译校验，合入 main 或手动触发后再打自包含 .app 与 zip。
+      - name: Build Swift app (PR check)
+        if: github.event_name == 'pull_request'
+        run: swift build -c release --package-path Mac/App
       - name: Package app bundle
+        if: github.event_name != 'pull_request'
         env:
           PACKAGE_VERSION: ${{ steps.version.outputs.value }}
         run: bash Mac/packaging/build_app.sh "$PACKAGE_VERSION"
       - name: Verify bundle
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           app="artifacts/macos/SNNUAutoLogin.app"
@@ -101,6 +111,7 @@ jobs:
           (cd artifacts/macos && shasum -a 256 -c SHA256SUMS.txt)
           ls -lh artifacts/macos
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v6
         with:
           name: SNNUAutoLogin-macOS-${{ steps.version.outputs.value }}

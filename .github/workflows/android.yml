@@ -2,12 +2,12 @@ name: Android APK
 
 on:
   push:
+    branches: [main]
     paths:
       - 'Directory.Build.props'
       - 'Directory.Packages.props'
       - 'Android/**'
       - 'Shared/**'
-      - 'Windows/SNNUAutoLogin.csproj'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
@@ -15,12 +15,11 @@ on:
       - 'Directory.Packages.props'
       - 'Android/**'
       - 'Shared/**'
-      - 'Windows/SNNUAutoLogin.csproj'
       - '.github/workflows/android.yml'
   workflow_dispatch:
     inputs:
       version:
-        description: 覆盖版本号（例如 2.1.0），留空则读取 Windows/SNNUAutoLogin.csproj
+        description: 覆盖版本号（例如 2.2.0），留空则读取 Directory.Build.props
         required: false
         default: ''
       configuration:
@@ -109,7 +108,16 @@ jobs:
         run: |
           dotnet workload install android --skip-manifest-update
           sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+      # PR 阶段仅编译校验，合入 main 或手动触发后再签名打包并上传 APK。
+      - name: Build Android project (PR check)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          dotnet build Android/SnnuAndroid.csproj -c Release \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" \
+            -p:JavaSdkDirectory="$JAVA_HOME"
       - name: Build and sign APK
+        if: github.event_name != 'pull_request'
         id: build
         shell: bash
         env:
@@ -155,6 +163,7 @@ jobs:
 
           dotnet publish "${publish_args[@]}"
       - name: Verify and stage APK
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           CONFIGURATION: ${{ steps.meta.outputs.configuration }}
@@ -204,6 +213,7 @@ jobs:
             echo "- **SHA-256**: \`${apk_sha}\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v6
+        if: github.event_name != 'pull_request'
         with:
           name: SNNUAutoLogin-Android-${{ steps.meta.outputs.version }}
           path: artifacts/android/release/

@@ -2,18 +2,73 @@ name: Linux build and regression tests
 on:
   push:
     branches: [main]
+    paths:
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'Linux/**'
+      - 'Shared/**'
+      - 'tests/AgentHostTests/**'
+      - 'tests/LinuxCoreTests/**'
+      - 'docs/branding/icons-v2/linux/**'
+      - 'tools/release/check_versions.py'
+      - '.github/workflows/linux.yml'
   pull_request:
+    paths:
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'Linux/**'
+      - 'Shared/**'
+      - 'tests/AgentHostTests/**'
+      - 'tests/LinuxCoreTests/**'
+      - 'docs/branding/icons-v2/linux/**'
+      - 'tools/release/check_versions.py'
+      - '.github/workflows/linux.yml'
   workflow_dispatch:
     inputs:
       version:
-        description: 覆盖版本号（例如 2.1.0~preview.1），留空用 Windows/SNNUAutoLogin.csproj 里的
+        description: 覆盖版本号（例如 2.2.0~preview.1），留空用 Directory.Build.props 里的
         required: false
+
+concurrency:
+  group: linux-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  # PR 阶段仅在单个容器跑单元测试、桌面烟雾测试与编译检查，不打全量 deb / AppImage / 截图。
+  pr-check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    steps:
+      - name: Prepare test environment
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git libicu-dev libssl-dev zlib1g python3
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - run: python3 tools/release/check_versions.py
+      - run: dotnet test tests/AgentHostTests -c Release --logger "trx;LogFileName=AgentHostTests.trx"
+      - run: dotnet run --project tests/LinuxCoreTests -c Release
+      - name: Desktop client tests
+        run: |
+          python3 Linux/DesktopGtk/tests/test_client.py
+          python3 Linux/DesktopGtk/tests/ui_smoke.py
+      - name: Shell script syntax check
+        run: |
+          bash -n Linux/packaging/build.sh
+          bash -n Linux/packaging/build_appimage.sh
+          bash -n Linux/packaging/build_rpm.sh
+          bash -n Linux/packaging/install-user-service.sh
+      - name: Build Linux agent
+        run: dotnet build Linux/Agent/SNNUAutoLogin.Linux.csproj -c Release
+
   linux:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -32,7 +87,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 8.0.x
       - run: python3 tools/release/check_versions.py
       - run: dotnet test tests/AgentHostTests -c Release --logger "trx;LogFileName=AgentHostTests.trx"
       - run: dotnet run --project tests/LinuxCoreTests -c Release
@@ -44,6 +99,7 @@ jobs:
       - run: |
           bash -n Linux/packaging/build.sh
           bash -n Linux/packaging/build_appimage.sh
+          bash -n Linux/packaging/build_rpm.sh
           bash -n Linux/packaging/install-user-service.sh
       - name: Resolve version
         id: version
@@ -111,10 +167,8 @@ jobs:
           ls -l "$appimage"
           test -s "$appimage"
           test -x "$appimage"
-          # 后台是自包含的 .NET，包不可能小；真小于 10MB 说明 publish 没打进去
-          test "$(stat -c%s "$appimage")" -gt 10485760
-          # 内容不在这里拆包核对：容器里 --appimage-extract 不稳，而且
-          # 「拆开看看有什么」不如「真跑一遍」。下面的 Smoke-test 才是硬指标。
+          # 后台是裁剪后的自包含 .NET，至少应大于 5MB
+          test "$(stat -c%s "$appimage")" -gt 5242880
       - name: Install, start and remove the packages
         working-directory: artifacts/linux
         shell: bash
@@ -140,14 +194,11 @@ jobs:
         shell: bash
         run: |
           apt-get install -y --no-install-recommends fonts-noto-cjk dbus
-          # 上一步已经把包装上又卸掉验证干净了，这里重新装一遍再截图。
           apt-get install -y --no-install-recommends ./artifacts/linux/snnuautologin_*.deb ./artifacts/linux/snnuautologin-desktop_*.deb
           command -v snnuautologin-desktop
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           python3 Linux/DesktopGtk/tests/fake_agent.py &
           agent=$!
-          # 屏幕开高一点：设置页三组加起来比默认的 780 高，capture.sh 里把
-          # 窗口拉到 1180，屏幕不够高的话窗口会被压回去。
           Xvfb :99 -screen 0 1280x1300x24 &
           xvfb=$!
           sleep 3
@@ -155,7 +206,6 @@ jobs:
           dbus-run-session -- bash Linux/DesktopGtk/tests/capture.sh artifacts/linux/shots
           kill "$agent" "$xvfb" 2>/dev/null || true
           ls -l artifacts/linux/shots
-          # 纯黑屏只有几百字节；四张一模一样说明后面的窗口根本没画出来
           for shot in artifacts/linux/shots/ui-*.png; do
             test "$(stat -c%s "$shot")" -gt 5000
           done
@@ -168,7 +218,6 @@ jobs:
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           chmod 700 "$XDG_RUNTIME_DIR"
           chmod +x ./artifacts/linux/SNNUAutoLogin-*-x86_64.AppImage
-          # 容器里没有 FUSE，AppImage 挂不上，只能解压后再跑
           export APPIMAGE_EXTRACT_AND_RUN=1
           if ! timeout 240 dbus-run-session -- xvfb-run -a \
               ./artifacts/linux/SNNUAutoLogin-*-x86_64.AppImage \
@@ -180,7 +229,6 @@ jobs:
           fi
           test -s /tmp/appimage.png
           test "$(stat -c%s /tmp/appimage.png)" -gt 5000
-          # AppRun 应该把自带的后台复制到用户目录并从那儿拉起来了
           data="$HOME/.local/share/snnuautologin/appimage"
           ls -l "$data"
           test -x "$data"/agent-*/snnuautologin
@@ -195,7 +243,6 @@ jobs:
             artifacts/linux/*.tar.gz
             artifacts/linux/*.AppImage
             artifacts/linux/SHA256SUMS.txt
-      # 截图单独一个 artifact：几十 MB 的 deb 里夹四张图，无论是谁去看都得整包下。
       - uses: actions/upload-artifact@v6
         if: always() && matrix.distro == 'ubuntu-24.04'
         with:
@@ -204,6 +251,7 @@ jobs:
   # 发布用的 deb 是在 Ubuntu 24.04 容器里打的，这里拿同一份产物到 Ubuntu 26.04 上真装一遍，
   # 确认新系统（libicu78 等）能解析依赖、自包含 .NET 后台能起来。
   ubuntu-26-04-install:
+    if: github.event_name != 'pull_request'
     needs: linux
     runs-on: ubuntu-24.04
     container: ubuntu:26.04

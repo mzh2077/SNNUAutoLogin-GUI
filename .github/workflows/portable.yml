@@ -9,7 +9,10 @@ on:
       - 'Windows/**'
       - 'Shared/**'
       - 'installer/**'
-      - 'tools/**'
+      - 'tools/ci/**'
+      - 'tools/release/build_portable.ps1'
+      - 'tools/release/build_release.ps1'
+      - 'tools/release/check_versions.py'
       - 'tests/AgentHostTests/**'
       - 'tests/StartupTests/**'
       - 'tests/CredentialTests/**'
@@ -26,7 +29,10 @@ on:
       - 'Windows/**'
       - 'Shared/**'
       - 'installer/**'
-      - 'tools/**'
+      - 'tools/ci/**'
+      - 'tools/release/build_portable.ps1'
+      - 'tools/release/build_release.ps1'
+      - 'tools/release/check_versions.py'
       - 'tests/AgentHostTests/**'
       - 'tests/StartupTests/**'
       - 'tests/CredentialTests/**'
@@ -36,8 +42,14 @@ on:
       - 'tests/PortalDiagnosticsTests/**'
       - 'tests/ViewModelTests/**'
   workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
+
 jobs:
   portable:
     runs-on: windows-latest
@@ -70,29 +82,38 @@ jobs:
         run: dotnet test tests/PortalDiagnosticsTests -c Release --logger "trx;LogFileName=PortalDiagnosticsTests.trx"
       - name: ViewModel unit tests
         run: dotnet test tests/ViewModelTests -c Release --logger "trx;LogFileName=ViewModelTests.trx"
-      - name: Build Windows installer
+      # PR 阶段仅做编译校验，合入 main 或手动触发后再执行全量打包、UI 检查与安装冒烟测试。
+      - name: Build Windows app (PR check)
+        if: github.event_name == 'pull_request'
+        run: dotnet build Windows/SNNUAutoLogin.csproj -c Release -p:Platform=x64
+      - name: Build Windows installer and portable archive
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: ./tools/release/build_release.ps1
       - name: Check self-contained dependencies
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           $publish = Get-ChildItem artifacts/staging-*/SNNUAutoLogin-InstallerPayload-win-x64 -Directory | Select-Object -First 1
           python -X utf8 tools/ci/check_deps.py $publish.FullName
       - name: Light and dark WinUI window checks
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           $publish = Get-ChildItem artifacts/staging-*/SNNUAutoLogin-InstallerPayload-win-x64 -Directory | Select-Object -First 1
           ./tools/ci/test_window_ui.ps1 -Executable (Join-Path $publish.FullName 'SNNUAutoLogin.exe')
       - name: Native icon transparency regression tests
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           $publish = Get-ChildItem artifacts/staging-*/SNNUAutoLogin-InstallerPayload-win-x64 -Directory | Select-Object -First 1
           python tools/ci/test_icons.py $publish.FullName
       - name: Installer install, launch and uninstall smoke test
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: ./tools/ci/test_installer.ps1 -Installer (Resolve-Path artifacts/SNNUAutoLogin-Setup-*.exe)
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         with:
           name: SNNUAutoLogin-Release-win-x64
           path: |

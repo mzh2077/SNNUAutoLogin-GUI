@@ -165,7 +165,7 @@ jobs:
       # GitHub Release 的代码、tag 和全部资产（安装包、便携包、beta 包）自动同步到 Gitee。
       # 仓库需配置 Actions secret：GITEE_TOKEN（Gitee 私人令牌，对目标仓库有写权限）。
       - name: Checkout for Gitee sync
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: main
           fetch-depth: 0
