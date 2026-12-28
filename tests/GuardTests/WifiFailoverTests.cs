@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http;
 using SNNUAutoLogin.Services;
 using Xunit;
 
@@ -221,9 +223,11 @@ public sealed class WifiFailoverTests
         Assert.Equal("SNNU-B", service.Status.CurrentTargetSsid);
         Assert.Equal(1, targetConnectedCalls);
 
-        // 故障 SSID A 持续抑制：同 Wi-Fi (SNNU-B) 内的 IP/路由抖动不应清空抑制
+        // 故障 SSID A 持续抑制：即使下一轮探测已转为 Watching 且同 Wi-Fi (SNNU-B) 内发生 IP/路由抖动，也不应清空抑制
         Assert.True(service.IsSuppressed("SNNU-A"));
-        time.Advance(TimeSpan.FromHours(2));
+        time.Advance(TimeSpan.FromMinutes(2));
+        await service.EvaluateAsync();
+        Assert.Equal(WifiFailoverState.Watching, service.Status.State);
         Assert.True(service.IsSuppressed("SNNU-A"));
         service.NotifyExternalNetworkChanged();
         Assert.True(service.IsSuppressed("SNNU-A"));
@@ -267,7 +271,7 @@ public sealed class WifiFailoverTests
             probe,
             switcher,
             () => { },
-            recoverCurrentWifi: _ => { recoverCalls++; return Task.CompletedTask; },
+            recoverCurrentWifi: _ => { recoverCalls++; return Task.FromResult(true); },
             recentlyReauthenticated: () => true,
             timeProvider: new FastForwardTimeProvider());
 
@@ -312,7 +316,7 @@ public sealed class WifiFailoverTests
                 recoverCalls++;
                 // 重新登录后当前 Wi-Fi 恢复外网
                 probe.Result = true;
-                return Task.CompletedTask;
+                return Task.FromResult(true);
             },
             timeProvider: new FastForwardTimeProvider());
 
@@ -365,7 +369,7 @@ public sealed class WifiFailoverTests
             recoverCurrentWifi: _ =>
             {
                 recoverCalls++;
-                return Task.CompletedTask;
+                return Task.FromResult(true);
             },
             timeProvider: time);
 
@@ -533,5 +537,85 @@ public sealed class WifiFailoverTests
         var noFallback = await DeviceGuardService.ProbeExternalWithFallbackAsync(
             probe, "www.baidu.com", TimeSpan.FromSeconds(3), CancellationToken.None, fallbackTargetsRaw: "");
         Assert.False(noFallback.Success);
+    }
+
+    private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(handler(request));
+    }
+
+    [Fact]
+    public async Task NetworkProbe_AllowsSameSiteHttpsRedirect_ButRejectsPortalRedirect()
+    {
+        using var handler = new StubHttpHandler(req =>
+        {
+            if (req.RequestUri?.Host == "example.test")
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.MovedPermanently);
+                redirect.Headers.Location = new Uri("https://www.example.test/");
+                return redirect;
+            }
+            if (req.RequestUri?.Host == "www.example.test")
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            if (req.RequestUri?.Host == "hijacked.test")
+            {
+                var portal = new HttpResponseMessage(HttpStatusCode.Found);
+                portal.Headers.Location = new Uri("http://202.117.144.205/eportal/index.jsp");
+                return portal;
+            }
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        });
+
+        using var probe = new NetworkProbeService(handler);
+        var ok = await probe.ProbeAsync("https://example.test", TimeSpan.FromSeconds(3), allowProxyFallback: false, CancellationToken.None);
+        Assert.True(ok.Success);
+
+        var hijacked = await probe.ProbeAsync("https://hijacked.test", TimeSpan.FromSeconds(3), allowProxyFallback: false, CancellationToken.None);
+        Assert.False(hijacked.Success);
+    }
+
+    [Fact]
+    public async Task Service_SwitchesImmediately_WhenStage1RecoverCannotRun()
+    {
+        var store = new MemoryCredentialSource
+        {
+            Settings = new AppSettings
+            {
+                WifiFailoverEnabled = true,
+                WifiFailoverRounds = 2,
+                ConnectionRules = new List<ConnectionRule>
+                {
+                    SsidRule("r1", "SNNU-A"),
+                    SsidRule("r2", "SNNU-B")
+                }
+            }
+        };
+        var probe = new FakeNetworkProbe { Result = false };
+        var switcher = new FakeWifiSwitcher
+        {
+            Available = new List<AvailableWifiNetwork> { Net("SNNU-A", isConnected: true), Net("SNNU-B") },
+            OnConnect = _ =>
+            {
+                probe.Result = true;
+                return true;
+            }
+        };
+        int recoverCalls = 0;
+
+        await using var service = new WifiFailoverService(
+            store,
+            probe,
+            switcher,
+            () => { },
+            recoverCurrentWifi: _ => { recoverCalls++; return Task.FromResult(false); },
+            timeProvider: new FastForwardTimeProvider());
+
+        await service.EvaluateAsync();
+        await service.EvaluateAsync();
+
+        Assert.Equal(1, recoverCalls);
+        Assert.Equal(ExpectedSwitchB, switcher.ConnectAttempts);
+        Assert.Equal(WifiFailoverState.Recovered, service.Status.State);
     }
 }

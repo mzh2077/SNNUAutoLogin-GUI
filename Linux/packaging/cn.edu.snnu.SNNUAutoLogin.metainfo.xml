@@ -46,9 +46,10 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
-    <release version="2.2.0" date="2026-12-27">
+    <release version="2.2.0" date="2026-12-28">
       <description>
-        <p>新增「断网自动换 Wi-Fi」功能（默认关闭）：连续多轮不可达外网时，按连接规则先后顺序自动切换其他 Wi-Fi 并执行对应认证规则，直至恢复上线（Windows / Linux / macOS）。</p>
+        <p>新增「断网自动换 Wi-Fi」功能（默认关闭）：连续多轮外网不可达时，先在当前 Wi-Fi 检查在线设备并尝试重新登录，无效后再按连接规则先后顺序自动切换其他 Wi-Fi 并执行对应认证规则，直至恢复上线（Windows / Linux / macOS）。</p>
+        <p>优化外网连通性探测（支持自定义 204 备用探测地址、同站点 HTTPS 跳转与系统代理兜底），并全面开放换网与探测参数自定义；修复 Windows 10 窗口边缘锯齿与深浅色标题栏/托盘菜单样式。</p>
       </description>
     </release>
     <release version="2.1.2" date="2026-12-26">

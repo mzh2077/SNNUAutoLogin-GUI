@@ -643,7 +643,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         var timeout = TimeSpan.FromSeconds(targets.Timeout);
         if (updateState) SetState(DeviceGuardState.Probing, "正在检测校内和校外连通性…");
         var results = await Task.WhenAll(
-            ProbeTargetAsync(targets.Internal, timeout, ct),
+            ProbeTargetAsync(targets.Internal, timeout, settings.DeviceGuardProbeUseProxyFallback, ct),
             ProbeExternalWithFallbackAsync(
                 _probe,
                 targets.External,
@@ -661,8 +661,8 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         return result;
     }
 
-    private Task<ProbeResult> ProbeTargetAsync(string target, TimeSpan timeout, CancellationToken ct)
-        => ProbeSingleTargetAsync(_probe, target, timeout, ct);
+    private Task<ProbeResult> ProbeTargetAsync(string target, TimeSpan timeout, bool allowProxyFallback, CancellationToken ct)
+        => ProbeSingleTargetAsync(_probe, target, timeout, ct, allowProxyFallback);
 
     private bool IsCoolingDown()
     {

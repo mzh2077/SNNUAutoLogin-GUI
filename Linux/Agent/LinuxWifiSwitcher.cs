@@ -14,6 +14,7 @@ internal sealed class LinuxWifiSwitcher : IWifiSwitcher
     }
 
     public bool Supported => true;
+    public bool InvalidateAccessOnSwitch => false;
 
     public async Task<IReadOnlyList<AvailableWifiNetwork>> ScanAsync(CancellationToken ct)
     {
@@ -108,6 +109,17 @@ internal sealed class LinuxWifiSwitcher : IWifiSwitcher
             string type = fields[1].Trim();
             if (name.Length == 0) continue;
             if (!string.Equals(type, "802-11-wireless", StringComparison.OrdinalIgnoreCase)) continue;
+
+            // NetworkManager 的配置名可能与实际 SSID 不同（如 "Auto SNNU-WiFi" 或 "SNNU-WiFi 1"），
+            // 优先按 802-11-wireless.ssid 建立映射，查询失败时退回配置名。
+            var ssidOutput = await LinuxProcess.RunAsync(
+                "nmcli",
+                ["-g", "802-11-wireless.ssid", "connection", "show", "id", name],
+                ct,
+                seconds: 5).ConfigureAwait(false);
+            string ssid = (ssidOutput ?? "").Trim();
+            if (ssid.Length > 0)
+                map.TryAdd(ssid, name);
             map.TryAdd(name, name);
         }
         return map;

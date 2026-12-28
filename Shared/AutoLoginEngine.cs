@@ -14,6 +14,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
 {
     private readonly ICredentialSource _store;
     private readonly INetworkAccessService _access;
+    private readonly IWifiSwitcher? _wifiSwitcher;
     private readonly TimeProvider _time;
     private int _networkEpoch;
     private long _lastReauthUtcTicks;
@@ -56,6 +57,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     {
         _store = store;
         _access = access;
+        _wifiSwitcher = wifiSwitcher;
         _time = timeProvider ?? TimeProvider.System;
         Portal = portal ?? new PortalClient();
         Ports = new PortalPortDiscovery(Portal);
@@ -95,8 +97,11 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         Failover.Start();
     }
 
-    /// <summary>当前是否具备守卫重新认证的前置条件（无待输入验证码，且生效档案含账号与密码）。</summary>
+    /// <summary>当前是否具备守卫重新认证的前置条件（故障转移未在切网、无待输入验证码，且生效档案含账号与密码）。</summary>
     public bool CanGuardReauthenticate()
+        => Failover is not { IsBusy: true } && HasReauthenticateCredentials();
+
+    private bool HasReauthenticateCredentials()
     {
         var profile = Profiles.Resolve();
         return !Coordinator.HasPendingCaptcha && profile.Account.Length != 0 && profile.Password.Length != 0;
@@ -153,7 +158,8 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     private void OnFailoverTargetConnected()
     {
         Interlocked.Increment(ref _networkEpoch);
-        _access.Invalidate();
+        if (_wifiSwitcher?.InvalidateAccessOnSwitch != false)
+            _access.Invalidate();
         Ports.Invalidate();
         Devices.Invalidate();
         Coordinator.InvalidateNetwork();
@@ -170,9 +176,9 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         return elapsed >= 0 && elapsed < TimeSpan.FromSeconds(90).Ticks;
     }
 
-    private async Task RecoverCurrentWifiForFailoverAsync(CancellationToken ct)
+    private async Task<bool> RecoverCurrentWifiForFailoverAsync(CancellationToken ct)
     {
-        if (!CanGuardReauthenticate()) return;
+        if (!HasReauthenticateCredentials()) return false;
 
         int port = Profiles.Resolve().Port;
         int threshold = _store.Settings.DeviceGuardThreshold is < 1 or > 50 ? 2 : _store.Settings.DeviceGuardThreshold;
@@ -192,6 +198,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         }
 
         RequestGuardReauthentication();
+        return true;
     }
 
     private void RequestGuardReauthentication()

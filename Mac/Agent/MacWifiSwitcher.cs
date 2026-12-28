@@ -17,6 +17,7 @@ internal sealed class MacWifiSwitcher : IWifiSwitcher
     }
 
     public bool Supported => true;
+    public bool InvalidateAccessOnSwitch => false;
 
     public async Task<IReadOnlyList<AvailableWifiNetwork>> ScanAsync(CancellationToken ct)
     {

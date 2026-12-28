@@ -133,6 +133,10 @@
     <string name="helper_probe_target">留空用默认地址</string>
     <string name="hint_probe_external">外网网址</string>
     <string name="helper_probe_external">判断是否真的断网</string>
+    <string name="hint_probe_fallback_external">外网备用探测地址</string>
+    <string name="helper_probe_fallback_external">逗号分隔，主外网探测失败时补测；留空表示关闭</string>
+    <string name="label_probe_proxy_fallback">外网探测允许走系统代理兜底</string>
+    <string name="desc_probe_proxy_fallback">开启后，公网直连失败时会按系统代理复测一次，减少开代理时的误报</string>
     <string name="hint_probe_timeout">超时（秒）</string>
     <string name="helper_probe_timeout">单次探测等待秒数</string>
     <string name="probe_port_format">当前连接入口 %1$d</string>

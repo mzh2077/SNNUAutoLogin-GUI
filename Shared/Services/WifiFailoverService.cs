@@ -48,6 +48,9 @@ public interface IWifiSwitcher
     /// <summary>当前平台是否支持自动切换已保存的 Wi-Fi。</summary>
     bool Supported => true;
 
+    /// <summary>切换到目标 Wi-Fi 后是否应清空宿主接入缓存；异步路由监听平台（Linux/macOS）应返回 false。</summary>
+    bool InvalidateAccessOnSwitch => true;
+
     /// <summary>扫描当前可用的 Wi-Fi 列表。</summary>
     Task<IReadOnlyList<AvailableWifiNetwork>> ScanAsync(CancellationToken ct);
 
@@ -93,7 +96,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
     private readonly INetworkProbe _probe;
     private readonly IWifiSwitcher? _switcher;
     private readonly Action _onTargetConnected;
-    private readonly Func<CancellationToken, Task>? _recoverCurrentWifi;
+    private readonly Func<CancellationToken, Task<bool>>? _recoverCurrentWifi;
     private readonly Func<bool> _recentlyReauthenticated;
     private readonly Func<bool> _shouldSkipRound;
     private readonly Func<bool> _isAuthenticating;
@@ -114,6 +117,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
     private WifiFailoverState _state = WifiFailoverState.Disabled;
     private int _failedRounds;
     private string _currentTargetSsid = "";
+    private string _recoveredSsid = "";
     private string _lastMessage = "";
     private DateTime? _nextAllowedAt;
     private int _eligibleRuleCount;
@@ -165,7 +169,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         INetworkProbe probe,
         IWifiSwitcher? switcher,
         Action onTargetConnected,
-        Func<CancellationToken, Task>? recoverCurrentWifi = null,
+        Func<CancellationToken, Task<bool>>? recoverCurrentWifi = null,
         Func<bool>? recentlyReauthenticated = null,
         Func<bool>? shouldSkipRound = null,
         Func<bool>? isAuthenticating = null,
@@ -209,7 +213,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         lock (_stateGate)
         {
             _failedRounds = 0;
-            activeTarget = _currentTargetSsid;
+            activeTarget = _recoveredSsid;
         }
 
         if (!_suppressed.IsEmpty)
@@ -228,7 +232,10 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
             }
 
             if (!stillOnRecoveredWifi)
+            {
                 _suppressed.Clear();
+                lock (_stateGate) _recoveredSsid = "";
+            }
         }
     }
 
@@ -320,6 +327,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         if (!settings.WifiFailoverEnabled)
         {
             _suppressed.Clear();
+            lock (_stateGate) _recoveredSsid = "";
             SetState(WifiFailoverState.Disabled, 0, eligibleCount, "", "断网自动换 Wi-Fi 已关闭", null);
             return;
         }
@@ -395,9 +403,10 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
             Write($"外网连续 {failed} 轮不可达，先对 {label} 检查在线设备并尝试重新登录");
             SetState(WifiFailoverState.Settling, 0, eligibleCount, currentSsid ?? "", $"正在尝试重新登录 {label}…", null);
 
+            bool triggered = false;
             try
             {
-                await _recoverCurrentWifi(ct).ConfigureAwait(false);
+                triggered = await _recoverCurrentWifi(ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
@@ -405,21 +414,28 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
                 Write($"当前 Wi-Fi 重新登录异常：{ex.Message}");
             }
 
-            var currentOutcome = await PollExternalRecoveryAsync(targets, ct).ConfigureAwait(false);
-            if (currentOutcome == SettleOutcome.Recovered)
+            if (triggered)
             {
-                Write($"{label} 重新登录后已恢复外网，无需切换 Wi-Fi");
-                SetState(WifiFailoverState.Watching, 0, eligibleCount, currentSsid ?? "", "当前 Wi-Fi 重新登录后已恢复外网", null);
-                return;
-            }
-            if (currentOutcome == SettleOutcome.CaptchaRequired)
-            {
-                Write($"{label} 重新登录需要输入验证码，已暂停切换等待处理");
-                SetState(WifiFailoverState.Watching, 0, eligibleCount, currentSsid ?? "", "需要输入验证码，已暂停切换", null);
-                return;
-            }
+                var currentOutcome = await PollExternalRecoveryAsync(targets, ct).ConfigureAwait(false);
+                if (currentOutcome == SettleOutcome.Recovered)
+                {
+                    Write($"{label} 重新登录后已恢复外网，无需切换 Wi-Fi");
+                    SetState(WifiFailoverState.Watching, 0, eligibleCount, currentSsid ?? "", "当前 Wi-Fi 重新登录后已恢复外网", null);
+                    return;
+                }
+                if (currentOutcome == SettleOutcome.CaptchaRequired)
+                {
+                    Write($"{label} 重新登录需要输入验证码，已暂停切换等待处理");
+                    SetState(WifiFailoverState.Watching, 0, eligibleCount, currentSsid ?? "", "需要输入验证码，已暂停切换", null);
+                    return;
+                }
 
-            Write($"{label} 重新登录未能恢复外网，开始按规则顺序切换其他 Wi-Fi");
+                Write($"{label} 重新登录未能恢复外网，开始按规则顺序切换其他 Wi-Fi");
+            }
+            else
+            {
+                Write($"{label} 当前不具备重新登录条件，直接按规则顺序切换其他 Wi-Fi");
+            }
         }
         else if (_recoverCurrentWifi is not null)
         {
@@ -442,6 +458,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
     {
         // 进入新一圈切换时清理旧抑制集合，以便在当前 Wi-Fi 也失效时可重新尝试先前故障过的候选
         _suppressed.Clear();
+        lock (_stateGate) _recoveredSsid = "";
         var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var failedSsids = new List<string>();
         string? currentSsid = startingSsid;
@@ -543,6 +560,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
             {
                 foreach (var ssid in failedSsids)
                     SuppressSsid(ssid);
+                lock (_stateGate) _recoveredSsid = targetSsid;
 
                 Write($"已恢复上线，停留在「{targetSsid}」");
                 SetState(WifiFailoverState.Recovered, 0, eligibleCount, targetSsid, $"已恢复上线，停留在「{targetSsid}」", null);
@@ -553,6 +571,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
             {
                 foreach (var ssid in failedSsids)
                     SuppressSsid(ssid);
+                lock (_stateGate) _recoveredSsid = targetSsid;
 
                 Write($"「{targetSsid}」需要输入验证码，已暂停切换等待处理");
                 SetState(WifiFailoverState.Watching, 0, eligibleCount, targetSsid, $"「{targetSsid}」需要验证码，等待处理", null);
