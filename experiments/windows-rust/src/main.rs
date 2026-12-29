@@ -29,13 +29,15 @@ fn main() {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(580.), px(780.)), cx);
+        // 原版 Windows 端初始 520×680，最小 420×560；标题栏自绘，内容从 32px 标题栏下方开始。
+        let bounds = Bounds::centered(None, size(px(520.), px(680.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(480.), px(560.))),
+                window_min_size: Some(size(px(420.), px(560.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("SNNU 校园网助手（Rust 实验版）".into()),
+                    appears_transparent: true,
                     ..Default::default()
                 }),
                 ..Default::default()
