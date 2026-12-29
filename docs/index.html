@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>SNNU 校园网助手 · 陕西师范大学校园网自动登录</title>
-  <meta name="description" content="SNNU 校园网助手：给陕西师范大学师生用的校园网自动登录客户端。开机自动连接、掉线自动重连、验证码直接输入，支持 Windows、Linux、macOS 和 Android。">
+  <meta name="description" content="SNNU 校园网助手：给陕西师范大学师生用的校园网自动登录客户端。开机自动连接、掉线自动重连、断网自动换 Wi-Fi、验证码直接输入，支持 Windows、Linux、macOS 和 Android。">
   <meta name="theme-color" content="#f4f9ff">
   <link rel="icon" type="image/png" href="branding/site-icon.png">
   <link rel="stylesheet" href="site.css">
@@ -47,11 +47,11 @@
         <div class="hero-copy">
           <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span>陕西师范大学 · 校园网自动登录客户端</p>
           <h1>连校园网这件事，<br><span class="grad">交给它就好</span></h1>
-          <p class="lede">开机自动登录，掉线后自己重连。门户要验证码时，直接在客户端里按图输入。Windows、Linux、macOS、Android 四个平台都有对应的客户端。</p>
+          <p class="lede">开机自动登录，掉线后自己重连；连续多轮没有外网时，还能按规则自动换一个 Wi-Fi。门户要验证码时，直接在客户端里按图输入。Windows、Linux、macOS、Android 四个平台都有对应的客户端。</p>
 
           <div class="hero-actions">
             <a class="btn btn-primary" href="#download">
-              下载 2.1.2
+              下载 2.2.0
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
             </a>
             <a class="btn btn-ghost" href="#features">先看看功能</a>
@@ -103,6 +103,21 @@
         </div>
 
         <div class="feature-grid">
+          <article class="feature-card feature-wide">
+            <div class="feature-wide-copy">
+              <span class="feature-flag">2.2.0 新功能</span>
+              <h3>断网了，自动换一个 Wi-Fi</h3>
+              <p>连续多轮探测不到外网时，先在当前 Wi-Fi 检查在线设备并尝试重新登录；重登无效，再按「连接规则」里指定 SSID 的顺序逐个切换 Wi-Fi，并套用对应的认证规则，直到恢复上线。支持 Windows、Linux 和 macOS。</p>
+            </div>
+            <ul class="feature-chips">
+              <li>默认关闭，按需开启</li>
+              <li>连续 3 轮触发（2–10 轮可调）</li>
+              <li>切换后稳定等待 15–120 秒</li>
+              <li>冷却时间 1–60 分钟</li>
+              <li>Android 10+ 暂不支持</li>
+            </ul>
+          </article>
+
           <article class="feature-card">
             <span class="feature-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-15.5 6.2"/><path d="M3 12a9 9 0 0 1 15.5-6.2"/><path d="M3 4v5h5"/><path d="M21 20v-5h-5"/></svg>
@@ -210,11 +225,11 @@
           <div>
             <span class="kicker kicker-light">下载</span>
             <h2>选一个适合你的安装包</h2>
-            <p>当前版本 <strong>2.1.2</strong>。Windows 包自带 .NET 运行环境；Linux、macOS 和 Android 还在测试中，文件名带 beta。</p>
+            <p>当前版本 <strong>2.2.0</strong>。Windows 包自带 .NET 运行环境；Linux、macOS 和 Android 还在测试中，文件名带 beta。</p>
           </div>
           <div class="release-links">
             <a class="btn btn-light" href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest" target="_blank" rel="noopener">GitHub Release</a>
-            <a class="btn btn-outline-light" href="https://gitee.com/marike_86/SNNUAutoLogin-GUI/releases/tag/2.1.2" target="_blank" rel="noopener">Gitee Release</a>
+            <a class="btn btn-outline-light" href="https://gitee.com/marike_86/SNNUAutoLogin-GUI/releases/tag/2.2.0" target="_blank" rel="noopener">Gitee Release</a>
           </div>
         </div>
 
@@ -231,8 +246,8 @@
               <span class="badge">正式</span>
             </div>
             <ul class="file-list">
-              <li><span>安装版</span><code>SNNUAutoLogin-Setup-2.1.2.exe</code></li>
-              <li><span>便携包</span><code>SNNUAutoLogin-Portable-2.1.2-win-x64.zip</code></li>
+              <li><span>安装版</span><code>SNNUAutoLogin-Setup-2.2.0.exe</code></li>
+              <li><span>便携包</span><code>SNNUAutoLogin-Portable-2.2.0-win-x64.zip</code></li>
             </ul>
             <p class="platform-note">安装包没有代码签名。SmartScreen 拦截时点「更多信息」→「仍要运行」。</p>
             <a class="card-link" href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest" target="_blank" rel="noopener">去 GitHub 下载 <span aria-hidden="true">→</span></a>
@@ -269,7 +284,7 @@
               <span class="badge badge-beta">Beta</span>
             </div>
             <ul class="file-list">
-              <li><span>应用包</span><code>SNNUAutoLogin-2.1.2-macOS-arm64-beta.zip</code></li>
+              <li><span>应用包</span><code>SNNUAutoLogin-2.2.0-macOS-arm64-beta.zip</code></li>
             </ul>
             <p class="platform-note">ad-hoc 签名，首次打开需要在系统设置 → 隐私与安全性里放行。</p>
             <a class="card-link" href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest" target="_blank" rel="noopener">去 GitHub 下载 <span aria-hidden="true">→</span></a>
@@ -287,7 +302,7 @@
               <span class="badge badge-beta">Beta</span>
             </div>
             <ul class="file-list">
-              <li><span>安装包</span><code>SNNUAutoLogin-2.1.2-android-beta.apk</code></li>
+              <li><span>安装包</span><code>SNNUAutoLogin-2.2.0-android-beta.apk</code></li>
             </ul>
             <p class="platform-note">没有上架应用商店，安装时需要允许「安装未知来源应用」。</p>
             <a class="card-link" href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest" target="_blank" rel="noopener">去 GitHub 下载 <span aria-hidden="true">→</span></a>
@@ -310,7 +325,15 @@
             <summary>浏览器能上网，为什么客户端显示异常？</summary>
             <div class="faq-body">
               <p>先确认「高级设置」里的「同时在线设备监测」已经开启，再到「网络连通性检测」确认目标地址是否可达，然后点「立即检测」。还是异常的话，回主页打开「在线设备」点「刷新」。</p>
-              <p>检测规则：域名或网址走 HTTP(S)，收到 2xx 才算通过；纯 IP 走 ping。检测通过但设备列表读取失败时，这一轮会跳过。</p>
+              <p>检测规则：域名或网址走 HTTP(S)，收到 2xx 或同站点 HTTPS 规范化跳转（比如补齐 <code>www.</code>）才算通过；纯 IP 走 ping。主外网地址失败时会自动补测「外网备用探测地址」，也可以开启「外网探测允许走系统代理兜底」，避免开着代理上网时误报断网。检测通过但设备列表读取失败时，这一轮会跳过。</p>
+            </div>
+          </details>
+
+          <details>
+            <summary>断网自动换 Wi-Fi 怎么开？</summary>
+            <div class="faq-body">
+              <p>在「高级设置」里打开「断网自动换 Wi-Fi」，默认是关闭的。连续多轮（默认 3 轮，可设 2–10 轮）探测不到外网时，会先在当前 Wi-Fi 检查在线设备并尝试重新登录；确认重登无效后，再按「连接规则」里已启用的指定 SSID 规则顺序依次切换 Wi-Fi，并执行对应的认证规则，直到恢复上线。</p>
+              <p>切换后的稳定等待时间（15–120 秒，默认 45 秒）、恢复后是否保持当前 Wi-Fi（默认开启，不再自动切回原来的故障 Wi-Fi）、一圈全失败后的冷却时间（1–60 分钟，默认 10 分钟）都能自己调。Windows、Linux、macOS 支持，Android 10+ 因系统限制暂不支持自动切换已保存的 Wi-Fi。</p>
             </div>
           </details>
 

@@ -661,6 +661,59 @@ button {
   line-height: 1.78;
 }
 
+.feature-wide {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 30px;
+  padding: 30px 32px;
+  border-color: rgba(47, 128, 237, 0.2);
+  background: linear-gradient(135deg, #eef8ff 0%, #f8fcff 55%, #edfaff 100%);
+}
+
+.feature-flag {
+  display: inline-block;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(23, 105, 207, 0.11);
+  color: #0f5cc0;
+  font-size: 0.74rem;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+}
+
+.feature-wide h3 {
+  margin: 12px 0 10px;
+  font-size: 1.35rem;
+}
+
+.feature-wide p {
+  max-width: 640px;
+  font-size: 0.95rem;
+  line-height: 1.8;
+}
+
+.feature-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feature-chips li {
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(23, 105, 207, 0.14);
+  background: rgba(255, 255, 255, 0.86);
+  color: #285d92;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 /* ---------- Screenshots ---------- */
 
 .screens {
@@ -1360,6 +1413,12 @@ button {
   .feature-grid,
   .download-grid {
     grid-template-columns: 1fr;
+  }
+
+  .feature-wide {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    padding: 24px;
   }
 
   .gallery-tabs {
