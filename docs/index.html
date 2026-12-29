@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>SNNU 校园网助手 · 陕西师范大学校园网自动登录</title>
+  <meta name="description" content="SNNU 校园网助手：给陕西师范大学师生用的校园网自动登录客户端。开机自动连接、掉线自动重连、验证码直接输入，支持 Windows、Linux、macOS 和 Android。">
+  <meta name="theme-color" content="#f4f9ff">
+  <link rel="icon" type="image/png" href="branding/site-icon.png">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header" id="top">
+    <div class="container nav-inner">
+      <a class="brand" href="#top" aria-label="SNNU 校园网助手首页">
+        <img src="branding/site-icon.png" width="36" height="36" alt="">
+        <span>SNNU 校园网助手</span>
+      </a>
+
+      <nav class="nav" id="primary-nav" aria-label="主导航">
+        <a href="#features">功能</a>
+        <a href="#screens">界面</a>
+        <a href="#download">下载</a>
+        <a href="#faq">常见问题</a>
+        <a class="nav-ext" href="https://github.com/mzh2077/SNNUAutoLogin-GUI" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-ext" href="https://gitee.com/marike_86/SNNUAutoLogin-GUI" target="_blank" rel="noopener">Gitee</a>
+      </nav>
+
+      <button class="nav-toggle" type="button" aria-label="打开导航" aria-controls="primary-nav" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <svg class="hero-art" viewBox="0 0 640 640" aria-hidden="true">
+        <circle cx="120" cy="620" r="540" />
+        <circle cx="120" cy="620" r="390" />
+        <circle cx="120" cy="620" r="240" />
+      </svg>
+
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="pulse-dot" aria-hidden="true"></span>陕西师范大学 · 校园网自动登录客户端</p>
+          <h1>连校园网这件事，<br><span class="grad">交给它就好</span></h1>
+          <p class="lede">开机自动登录，掉线后自己重连。门户要验证码时，直接在客户端里按图输入。Windows、Linux、macOS、Android 四个平台都有对应的客户端。</p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#download">
+              下载 2.1.2
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+            </a>
+            <a class="btn btn-ghost" href="#features">先看看功能</a>
+          </div>
+
+          <ul class="hero-points">
+            <li>Windows 包自带运行环境，不用另装 .NET</li>
+            <li>密码只保存在本机</li>
+            <li>源码公开</li>
+          </ul>
+        </div>
+
+        <div class="hero-visual">
+          <div class="visual-glow" aria-hidden="true"></div>
+          <figure class="app-frame">
+            <img src="screenshots/main-light.png" width="884" height="1080" alt="SNNU 校园网助手主页：已连接、当前账号、出口运营商和下次检查时间">
+          </figure>
+          <div class="float-chip chip-1"><span class="dot" aria-hidden="true"></span>已连接 · 自动保持在线</div>
+          <div class="float-chip chip-2">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.5 6.2"/><path d="M3 12a9 9 0 0 1 15.5-6.2"/><path d="M3 4v5h5"/><path d="M21 20v-5h-5"/></svg>
+            掉线自动重连
+          </div>
+          <div class="float-chip chip-3">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h.01M12 8h.01M16 8h.01M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/></svg>
+            验证码直接输入
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="platform-strip" aria-label="支持的平台">
+      <div class="container platform-inner">
+        <span class="platform-label">支持平台</span>
+        <ul>
+          <li>Windows 10 / 11</li>
+          <li>Linux x64</li>
+          <li>macOS Apple 芯片</li>
+          <li>Android 6.0+</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section features" id="features">
+      <div class="container">
+        <div class="section-head">
+          <span class="kicker">功能</span>
+          <h2>装好一次，之后基本不用管</h2>
+          <p>常用的自动化都做好了，需要自己决定的东西都放在设置里。</p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-15.5 6.2"/><path d="M3 12a9 9 0 0 1 15.5-6.2"/><path d="M3 4v5h5"/><path d="M21 20v-5h-5"/></svg>
+            </span>
+            <h3>自动登录，掉线重连</h3>
+            <p>开机自动启动，网络掉线后自动重连。也可以设置每隔固定时间重新认证，适合需要定期刷新登录状态的网络。</p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h.01M12 8h.01M16 8h.01M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/></svg>
+            </span>
+            <h3>验证码就在客户端里输</h3>
+            <p>门户要求验证码时，主页直接显示图片，按图输入后点「验证并登录」就行，不用再切回浏览器。</p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/></svg>
+            </span>
+            <h3>按网络自动选账号</h3>
+            <p>连接规则可以按有线、任意 Wi-Fi 或指定 SSID 匹配账号和出口运营商。出口可选校园网直连、中国移动、中国联通、中国电信。</p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="14" height="10" rx="1.5"/><path d="M6 18h6"/><path d="M9 14v4"/><rect x="17" y="9" width="5" height="11" rx="1.5"/></svg>
+            </span>
+            <h3>同时在线设备看得见</h3>
+            <p>在线设备卡片能查看并下线其他设备。开启设备监测后，在线数超过上限、连续三轮网络不通时会重新登录。</p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/><path d="M7 9h4"/><path d="M7 13h7"/></svg>
+            </span>
+            <h3>原生界面，不只是套壳</h3>
+            <p>Windows 用 WinUI 3，跟随系统深浅色，窗口拖到屏幕边缘会自动收起。Linux、macOS、Android 也分别做了原生界面。</p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v6c0 4.4 3 7.4 7 9 4-1.6 7-4.6 7-9V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
+            </span>
+            <h3>密码留在本机</h3>
+            <p>密码用系统提供的加密方式保存：Windows 用 DPAPI，Linux 用系统密钥环，Android 用 Keystore。程序不收集账号，登录请求只发到学校门户。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section screens" id="screens">
+      <div class="container">
+        <div class="section-head">
+          <span class="kicker">界面</span>
+          <h2>界面长这样</h2>
+          <p>深浅色跟着系统走，主要操作都放在一屏里。点图片可以放大看。</p>
+        </div>
+
+        <div class="gallery">
+          <div class="gallery-stage">
+            <button class="shot-button" type="button" id="shot-open" aria-label="放大查看当前截图">
+              <img id="shot-main" src="screenshots/main-light.png" width="884" height="1080" alt="主页浅色模式：显示已连接状态、当前账号、出口运营商和下次检查时间">
+            </button>
+            <p class="shot-caption" id="shot-caption">主页（浅色）：连接状态、当前账号、出口和下次检查时间都在这里。</p>
+          </div>
+
+          <div class="gallery-tabs" role="tablist" aria-label="界面截图">
+            <button class="shot-tab is-active" type="button" role="tab" aria-selected="true"
+              data-src="screenshots/main-light.png"
+              data-alt="主页浅色模式：显示已连接状态、当前账号、出口运营商和下次检查时间"
+              data-caption="主页（浅色）：连接状态、当前账号、出口和下次检查时间都在这里。">
+              <img src="screenshots/main-light.png" alt="" loading="lazy">
+              <span>主页 · 浅色</span>
+            </button>
+            <button class="shot-tab" type="button" role="tab" aria-selected="false"
+              data-src="screenshots/main-dark.png"
+              data-alt="主页深色模式：深灰色界面，显示已连接状态和账号信息"
+              data-caption="主页（深色）：跟随系统切换到深色主题。">
+              <img src="screenshots/main-dark.png" alt="" loading="lazy">
+              <span>主页 · 深色</span>
+            </button>
+            <button class="shot-tab" type="button" role="tab" aria-selected="false"
+              data-src="screenshots/settings-advanced.png"
+              data-alt="高级设置界面：在线检查间隔、定时重新认证、同时在线设备监测"
+              data-caption="高级设置：在线检查间隔、定时重新认证、设备数上限和立即检测都收在这里。">
+              <img src="screenshots/settings-advanced.png" alt="" loading="lazy">
+              <span>高级设置</span>
+            </button>
+            <button class="shot-tab" type="button" role="tab" aria-selected="false"
+              data-src="screenshots/tray-menu.png"
+              data-alt="系统托盘右键菜单：显示主窗口、重新登录、开机自动启动、掉线自动重连、退出"
+              data-caption="托盘菜单：关闭窗口后缩在托盘里，右键就能重新登录或退出。">
+              <img src="screenshots/tray-menu.png" alt="" loading="lazy">
+              <span>托盘菜单</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section download" id="download">
+      <div class="container">
+        <div class="download-head">
+          <div>
+            <span class="kicker kicker-light">下载</span>
+            <h2>选一个适合你的安装包</h2>
+            <p>当前版本 <strong>2.1.2</strong>。Windows 包自带 .NET 运行环境；Linux、macOS 和 Android 还在测试中，文件名带 beta。</p>
+          </div>
+          <div class="release-links">
+            <a class="btn btn-light" href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest" target="_blank" rel="noopener">GitHub Release</a>
+            <a class="btn btn-outline-light" href="https://gitee.com/marike_86/SNNUAutoLogin-GUI/releases/tag/2.1.2" target="_blank" rel="noopener">Gitee Release</a>
+          </div>
+        </div>
+
+        <div class="download-grid">
+          <article class="platform-card">
+            <div class="platform-card-head">
+              <span class="os-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.2 10.3 4v7.4H3V5.2Zm8.4-1.3L21 2.5v8.9h-9.6V3.9ZM3 12.6h7.3V20L3 18.8v-6.2Zm8.4 0H21v8.9l-9.6-1.4v-7.5Z"/></svg>
+              </span>
+              <div>
+                <h3>Windows</h3>
+                <p>Windows 10 2004+ / Windows 11 · x64</p>
+              </div>
+              <span class="badge">正式</span>
+            </div>
+            <ul class="file-list">
+              <li><span>安装版</span><code>SNNUAutoLogin-Setup-2.1.2.exe</code></li>
+              <li><span>便携包</span><code>SNNUAutoLogin-Portable-2.1.2-win-x64.zip</code></li>
+            </ul>
+            <p class="platform-note">安装包没有代码签名。SmartScreen 拦截时点「更多信息」→「仍要运行」。</p>
+            <a class="card-link" href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest" target="_blank" rel="noopener">去 GitHub 下载 <span aria-hidden="true">→</span></a>
+          </article>
+
+          <article class="platform-card">
+            <div class="platform-card-head">
+              <span class="os-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m8 9 2 2-2 2"/><path d="M12.5 13H16"/></svg>
+              </span>
+              <div>
+                <h3>Linux</h3>
+                <p>x86-64 · AppImage / tar.gz / deb</p>
+              </div>
+              <span class="badge badge-beta">Beta</span>
+            </div>
+            <ul class="file-list">
+              <li><span>通用包</span><code>.AppImage / .tar.gz</code></li>
+              <li><span>deb 包</span><code>Ubuntu 24.04 / 26.04 / Debian 13</code></li>
+            </ul>
+            <p class="platform-note">Ubuntu 26.04 的 ICU 依赖已经兼容；安装与启动说明见仓库 Linux/README.md。</p>
+            <a class="card-link" href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest" target="_blank" rel="noopener">去 GitHub 下载 <span aria-hidden="true">→</span></a>
+          </article>
+
+          <article class="platform-card">
+            <div class="platform-card-head">
+              <span class="os-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 3.5c.1 1.2-.4 2.4-1.2 3.2-.8.9-2 1.5-3.2 1.4-.1-1.1.4-2.3 1.2-3.1.9-.9 2.1-1.5 3.2-1.5Z"/><path d="M19 17.2c-.5 1.2-.8 1.8-1.5 2.8-1 1.4-2.3 3.1-4 3.1-1.5 0-1.9-1-3.9-1s-2.5 1-4 1c-1.7 0-3-1.5-3.9-2.9-2.6-4-2.9-8.7-1.2-11.2 1.2-1.8 3-2.8 4.7-2.8 1.7 0 2.8 1 4.2 1 1.4 0 2.2-1 4.2-1 1.5 0 3.1.8 4.2 2.2-3.7 2-3.1 7.3.2 8.8Z"/></svg>
+              </span>
+              <div>
+                <h3>macOS</h3>
+                <p>Apple 芯片（arm64）</p>
+              </div>
+              <span class="badge badge-beta">Beta</span>
+            </div>
+            <ul class="file-list">
+              <li><span>应用包</span><code>SNNUAutoLogin-2.1.2-macOS-arm64-beta.zip</code></li>
+            </ul>
+            <p class="platform-note">ad-hoc 签名，首次打开需要在系统设置 → 隐私与安全性里放行。</p>
+            <a class="card-link" href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest" target="_blank" rel="noopener">去 GitHub 下载 <span aria-hidden="true">→</span></a>
+          </article>
+
+          <article class="platform-card">
+            <div class="platform-card-head">
+              <span class="os-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/><path d="M9.5 6h5"/></svg>
+              </span>
+              <div>
+                <h3>Android</h3>
+                <p>Android 6.0（API 23）及以上</p>
+              </div>
+              <span class="badge badge-beta">Beta</span>
+            </div>
+            <ul class="file-list">
+              <li><span>安装包</span><code>SNNUAutoLogin-2.1.2-android-beta.apk</code></li>
+            </ul>
+            <p class="platform-note">没有上架应用商店，安装时需要允许「安装未知来源应用」。</p>
+            <a class="card-link" href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest" target="_blank" rel="noopener">去 GitHub 下载 <span aria-hidden="true">→</span></a>
+          </article>
+        </div>
+
+        <p class="download-note">GitHub 访问慢的话，可以用上面的 Gitee Release 下载同一批文件。每个版本都附带 <code>SHA256SUMS.txt</code>，下载后可以核对。</p>
+      </div>
+    </section>
+
+    <section class="section faq" id="faq">
+      <div class="container faq-container">
+        <div class="section-head">
+          <span class="kicker">常见问题</span>
+          <h2>用之前可能会想问的</h2>
+        </div>
+
+        <div class="faq-list">
+          <details open>
+            <summary>浏览器能上网，为什么客户端显示异常？</summary>
+            <div class="faq-body">
+              <p>先确认「高级设置」里的「同时在线设备监测」已经开启，再到「网络连通性检测」确认目标地址是否可达，然后点「立即检测」。还是异常的话，回主页打开「在线设备」点「刷新」。</p>
+              <p>检测规则：域名或网址走 HTTP(S)，收到 2xx 才算通过；纯 IP 走 ping。检测通过但设备列表读取失败时，这一轮会跳过。</p>
+            </div>
+          </details>
+
+          <details>
+            <summary>密码和设置存在哪里？</summary>
+            <div class="faq-body">
+              <p>Windows 版的设置和凭据在 <code>%LOCALAPPDATA%\SNNUAutoLogin</code>，密码用当前 Windows 用户的 DPAPI 加密，磁盘上没有明文。</p>
+              <p>Linux 版使用系统密钥环；Android 版的密码存在应用私有目录，由 Android Keystore 里的 AES-GCM 密钥加密，并且已经关闭系统备份。</p>
+            </div>
+          </details>
+
+          <details>
+            <summary>遇到验证码怎么登录？</summary>
+            <div class="faq-body">
+              <p>门户要求验证码时，主页会自动出现验证码图片和输入框。按图输入后点「验证并登录」即可。验证码有效期内程序不会自动重复提交，需要你手动确认。</p>
+            </div>
+          </details>
+
+          <details>
+            <summary>安装时被 SmartScreen 或系统拦住了怎么办？</summary>
+            <div class="faq-body">
+              <p>Windows 安装包目前没有代码签名，第一次运行可能被 SmartScreen 拦下。点「更多信息」→「仍要运行」。</p>
+              <p>Android 安装包没有上架应用商店，安装时需要允许安装未知来源应用；macOS 包是 ad-hoc 签名，首次打开要到「系统设置 → 隐私与安全性」里放行。</p>
+            </div>
+          </details>
+
+          <details>
+            <summary>窗口贴到屏幕边缘自动收起怎么用？</summary>
+            <div class="faq-body">
+              <p>把窗口拖到屏幕左、右或上边缘，鼠标移开后大约 0.75 秒，窗口会收成一条窄边；鼠标移到窄边上就会展开。</p>
+              <p>窗口最大化、打开对话框、弹出菜单或正在输入时不会收起。这个功能没有开关，默认启用。</p>
+            </div>
+          </details>
+
+          <details>
+            <summary>怎么反馈问题？</summary>
+            <div class="faq-body">
+              <p>到 GitHub 仓库的 Issues 里提交，写清楚客户端版本、系统版本、网络接入方式和复现步骤。Windows 版可以运行 <code>SNNUAutoLogin.exe --diag</code> 生成诊断日志，日志在 <code>%TEMP%\snnu_diag.txt</code>。分享前记得遮掉学号、IP 和 MAC 地址。</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand brand-light" href="#top">
+          <img src="branding/site-icon.png" width="34" height="34" alt="">
+          <span>SNNU 校园网助手</span>
+        </a>
+        <p>给陕西师范大学师生用的校园网自动登录客户端。非官方项目，与陕西师范大学官方无关，仅供个人登录使用和学习交流。</p>
+      </div>
+
+      <div class="footer-col">
+        <h3>仓库</h3>
+        <ul>
+          <li><a href="https://github.com/mzh2077/SNNUAutoLogin-GUI" target="_blank" rel="noopener">GitHub 仓库</a></li>
+          <li><a href="https://gitee.com/marike_86/SNNUAutoLogin-GUI" target="_blank" rel="noopener">Gitee 仓库</a></li>
+          <li><a href="https://github.com/mzh2077/SNNUAutoLogin-GUI/issues" target="_blank" rel="noopener">问题反馈</a></li>
+          <li><a href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest" target="_blank" rel="noopener">全部版本</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-col">
+        <h3>说明</h3>
+        <p class="footer-note">源码按 PolyForm Noncommercial 1.0.0 授权，并附带 NO CLAUDE 附加条款，仅限非商业用途。分发时请保留 NOTICE 里的署名声明。</p>
+        <p class="footer-note">主要作者：<a href="https://github.com/mzh2077" target="_blank" rel="noopener">mzh2077</a>、<a href="https://github.com/marike86" target="_blank" rel="noopener">marike86</a></p>
+      </div>
+    </div>
+
+    <div class="container footer-bottom">
+      <p>© 2026 SNNUAutoLogin-GUI</p>
+      <p>请遵守学校网络使用规定，不要滥用多设备下线或频繁重连。</p>
+    </div>
+  </footer>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="查看截图" hidden>
+    <button class="lightbox-close" type="button" aria-label="关闭">×</button>
+    <button class="lightbox-nav lightbox-prev" type="button" aria-label="上一张">‹</button>
+    <figure>
+      <img id="lightbox-img" src="" alt="">
+      <figcaption id="lightbox-caption"></figcaption>
+    </figure>
+    <button class="lightbox-nav lightbox-next" type="button" aria-label="下一张">›</button>
+  </div>
+
+  <script src="site.js" defer></script>
+</body>
+</html>
