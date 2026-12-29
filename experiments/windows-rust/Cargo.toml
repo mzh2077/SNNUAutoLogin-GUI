@@ -1,0 +1,22 @@
+[package]
+name = "snnuautologin-rs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "SNNUAutoLogin 的 Rust + GPUI 可行性实验（实验分支）"
+
+[dependencies]
+gpui = { version = "0.3.0", default-features = false }
+gpui_platform_windows = { version = "0.3.0", default-features = false, features = ["d3d11"] }
+ureq = { version = "2.12", default-features = false, features = ["cookies"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.23"
+regex = "1"
+encoding_rs = "0.8"
+jiff = "0.2"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_NetworkManagement_WiFi",
+] }

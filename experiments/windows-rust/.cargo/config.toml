@@ -1,0 +1,2 @@
+[env]
+GPUI_SHADERS_DIR = { value = "shaders", relative = true }
