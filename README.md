@@ -8,7 +8,7 @@
 
 <a href="https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest"><img src="https://img.shields.io/github/v/release/mzh2077/SNNUAutoLogin-GUI?label=release&amp;color=2E7D32" alt="最新版本"></a> <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-0078D4" alt="平台"> <img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0%20%2B%20NO%20CLAUDE-555555" alt="许可证">
 
-[下载](https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest) · [反馈问题](https://github.com/mzh2077/SNNUAutoLogin-GUI/issues)
+[下载](https://github.com/mzh2077/SNNUAutoLogin-GUI/releases/latest) · [宣传页](https://mzh2077.github.io/SNNUAutoLogin-GUI/) · [反馈问题](https://github.com/mzh2077/SNNUAutoLogin-GUI/issues)
 
 </div>
 
