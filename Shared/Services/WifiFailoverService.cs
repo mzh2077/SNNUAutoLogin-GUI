@@ -210,31 +210,43 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         Interlocked.Increment(ref _networkVersion);
 
         string activeTarget;
+        bool inCooldown;
         lock (_stateGate)
         {
             _failedRounds = 0;
             activeTarget = _recoveredSsid;
+            inCooldown = _nextAllowedAt is not null && _time.GetLocalNow().DateTime < _nextAllowedAt.Value;
         }
 
-        if (!_suppressed.IsEmpty)
+        if (!_suppressed.IsEmpty || inCooldown)
         {
-            bool stillOnRecoveredWifi = false;
-            if (!string.IsNullOrWhiteSpace(activeTarget) && _switcher is { Supported: true })
+            bool keepState = false;
+            if (_switcher is { Supported: true })
             {
                 try
                 {
                     var access = _switcher.CurrentAccess();
-                    stillOnRecoveredWifi = access.Kind == NetworkAccessKind.Wireless
+                    if (access.Kind == NetworkAccessKind.Wireless
                         && access.SsidReliable
-                        && string.Equals(access.Ssid?.Trim(), activeTarget, StringComparison.OrdinalIgnoreCase);
+                        && !string.IsNullOrWhiteSpace(access.Ssid))
+                    {
+                        string cur = access.Ssid.Trim();
+                        keepState = (!string.IsNullOrWhiteSpace(activeTarget)
+                                     && string.Equals(cur, activeTarget, StringComparison.OrdinalIgnoreCase))
+                                    || (inCooldown && _suppressed.ContainsKey(cur));
+                    }
                 }
                 catch { }
             }
 
-            if (!stillOnRecoveredWifi)
+            if (!keepState)
             {
                 _suppressed.Clear();
-                lock (_stateGate) _recoveredSsid = "";
+                lock (_stateGate)
+                {
+                    _recoveredSsid = "";
+                    _nextAllowedAt = null;
+                }
             }
         }
     }
@@ -334,6 +346,8 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
 
         if (eligibleCount < 2)
         {
+            _suppressed.Clear();
+            lock (_stateGate) _recoveredSsid = "";
             SetState(WifiFailoverState.Disabled, 0, eligibleCount, "", "需要至少 2 条启用的「无线（指定 SSID）」规则", null);
             return;
         }
@@ -427,6 +441,18 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
                 {
                     Write($"{label} 重新登录需要输入验证码，已暂停切换等待处理");
                     SetState(WifiFailoverState.Watching, 0, eligibleCount, currentSsid ?? "", "需要输入验证码，已暂停切换", null);
+                    return;
+                }
+
+                if (currentOutcome == SettleOutcome.Aborted)
+                {
+                    SetState(
+                        _store.Settings.WifiFailoverEnabled ? WifiFailoverState.Watching : WifiFailoverState.Disabled,
+                        0,
+                        eligibleCount,
+                        "",
+                        "已中断自动切换",
+                        null);
                     return;
                 }
 
@@ -578,6 +604,18 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
                 return;
             }
 
+            if (settleOutcome == SettleOutcome.Aborted)
+            {
+                SetState(
+                    _store.Settings.WifiFailoverEnabled ? WifiFailoverState.Watching : WifiFailoverState.Disabled,
+                    0,
+                    eligibleCount,
+                    "",
+                    "已中断自动切换",
+                    null);
+                return;
+            }
+
             Write($"「{targetSsid}」未能恢复外网，继续尝试下一个");
             failedSsids.Add(targetSsid);
             if (associated)
@@ -585,7 +623,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         }
     }
 
-    private enum SettleOutcome { Failed, Recovered, CaptchaRequired }
+    private enum SettleOutcome { Failed, Recovered, CaptchaRequired, Aborted }
 
     private async Task<(SettleOutcome Outcome, bool Associated)> WaitForRecoveryAsync(
         string targetSsid,
@@ -600,6 +638,9 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         bool associated = false;
         while (_time.GetUtcNow() < associateDeadline)
         {
+            if (!_store.Settings.WifiFailoverEnabled || _periodicPaused)
+                return (SettleOutcome.Aborted, false);
+
             var access = _switcher!.CurrentAccess();
             if (access.Kind == NetworkAccessKind.Wireless
                 && access.SsidReliable
@@ -644,6 +685,9 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         while (_time.GetUtcNow() < settleDeadline)
         {
             ct.ThrowIfCancellationRequested();
+
+            if (!_store.Settings.WifiFailoverEnabled || _periodicPaused)
+                return SettleOutcome.Aborted;
 
             if (_hasPendingCaptcha())
                 return SettleOutcome.CaptchaRequired;

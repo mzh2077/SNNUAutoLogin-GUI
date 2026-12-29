@@ -72,7 +72,9 @@ internal sealed class LinuxWifiSwitcher : IWifiSwitcher
                 ["connection", "up", "id", network.ProfileName],
                 ct,
                 seconds: 20).ConfigureAwait(false);
-            return result is { ExitCode: 0 };
+            if (result is not { ExitCode: 0 }) return false;
+            await _network.InitializeAsync(ct).ConfigureAwait(false);
+            return true;
         }
 
         if (network.IsOpenNetwork)
@@ -82,7 +84,9 @@ internal sealed class LinuxWifiSwitcher : IWifiSwitcher
                 ["device", "wifi", "connect", network.Ssid],
                 ct,
                 seconds: 20).ConfigureAwait(false);
-            return result is { ExitCode: 0 };
+            if (result is not { ExitCode: 0 }) return false;
+            await _network.InitializeAsync(ct).ConfigureAwait(false);
+            return true;
         }
 
         return false;

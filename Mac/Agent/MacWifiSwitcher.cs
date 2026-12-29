@@ -81,7 +81,9 @@ internal sealed class MacWifiSwitcher : IWifiSwitcher
         if (output is null) return false;
         // networksetup 失败时有时退出码仍为 0，需要检查错误提示
         return !output.Contains("Failed to join", StringComparison.OrdinalIgnoreCase)
-               && !output.Contains("Could not find network", StringComparison.OrdinalIgnoreCase);
+               && !output.Contains("Could not find network", StringComparison.OrdinalIgnoreCase)
+               && !output.Contains("Error:", StringComparison.OrdinalIgnoreCase)
+               && !output.Contains("is not a Wi-Fi interface", StringComparison.OrdinalIgnoreCase);
     }
 
     public NetworkAccessInfo CurrentAccess() => _network.GetCurrentWithSsid();
