@@ -63,7 +63,11 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         Ports = new PortalPortDiscovery(Portal);
         Profiles = new ConnectionProfileResolver(store, access, Ports, allowDefaultRulePassword);
         Probe = new NetworkProbeService();
-        Coordinator = new LoginCoordinator(store, dispatcher, Profiles, Ports, launchedAtStartup, client: Portal, timeProvider: _time);
+        Coordinator = new LoginCoordinator(store, dispatcher, Profiles, Ports, launchedAtStartup, client: Portal, timeProvider: _time,
+            externalProbe: Probe,
+            canRecoverExternal: () => Failover is not { IsBusy: true }
+                && Guard.Status.State is not (DeviceGuardState.Disposing or DeviceGuardState.Reauthenticating)
+                && !WasRecentlyReauthenticated());
         Devices = new DeviceManager(dispatcher, Portal, ownsClient: false);
         Guard = new DeviceGuardService(
             store,
