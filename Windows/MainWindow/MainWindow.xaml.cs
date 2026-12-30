@@ -1276,6 +1276,7 @@ public sealed partial class MainWindow : Window
         AutoStartSwitch.IsOn = s.AutoStart && StartupManager.IsEnabled();
         QuickAutoStartSwitch.IsOn = AutoStartSwitch.IsOn;
         AutoReconnectSwitch.IsOn = s.AutoReconnect;
+        UnattendedRecoverySwitch.IsOn = s.UnattendedRecoveryEnabled;
         QuickReconnectSwitch.IsOn = s.AutoReconnect;
         TraySwitch.IsOn = s.MinimizeToTray;
         LockKeepSwitch.IsOn = s.KeepAliveOnLock;
@@ -1328,6 +1329,7 @@ public sealed partial class MainWindow : Window
         AutoStartState.Text = AutoStartSwitch.IsOn ? "开" : "关";
         QuickAutoStartState.Text = QuickAutoStartSwitch.IsOn ? "开" : "关";
         AutoReconnectState.Text = AutoReconnectSwitch.IsOn ? "开" : "关";
+        UnattendedRecoveryState.Text = UnattendedRecoverySwitch.IsOn ? "开" : "关";
         QuickReconnectState.Text = QuickReconnectSwitch.IsOn ? "开" : "关";
         LockKeepState.Text = LockKeepSwitch.IsOn ? "开" : "关";
         TrayState.Text = TraySwitch.IsOn ? "开" : "关";
@@ -1351,7 +1353,7 @@ public sealed partial class MainWindow : Window
         foreach (var toggle in new[]
                  {
                      AutoStartSwitch, QuickAutoStartSwitch,
-                     AutoReconnectSwitch, QuickReconnectSwitch,
+                     AutoReconnectSwitch, QuickReconnectSwitch, UnattendedRecoverySwitch,
                      LockKeepSwitch, TraySwitch,
                      ReauthenticateSwitch, DeviceGuardSwitch, WifiFailoverSwitch,
                      WifiFailoverKeepFallbackSwitch, DeviceGuardProbeProxySwitch
@@ -1529,6 +1531,12 @@ public sealed partial class MainWindow : Window
         {
             if (!_uiReady || _syncing) return;
             MirrorToggle(AutoReconnectSwitch, QuickReconnectSwitch);
+            SyncToggleLabels();
+            ScheduleSave();
+        };
+        UnattendedRecoverySwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady || _syncing) return;
             SyncToggleLabels();
             ScheduleSave();
         };
@@ -2107,6 +2115,7 @@ public sealed partial class MainWindow : Window
             ? (int)Math.Clamp(double.IsFinite(interval) ? Math.Round(interval) * multiplier : 24, 1, 8760)
             : 0;
         s.AutoReconnect = AutoReconnectSwitch.IsOn;
+        s.UnattendedRecoveryEnabled = UnattendedRecoverySwitch.IsOn;
         s.MinimizeToTray = TraySwitch.IsOn;
         s.KeepAliveOnLock = LockKeepSwitch.IsOn;
 
