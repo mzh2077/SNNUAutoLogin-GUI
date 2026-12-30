@@ -215,11 +215,12 @@ public struct AgentStatus: Codable, Sendable {
     public var awaitingCaptcha: Bool
     public var canAuthenticate: Bool
     public var credentialStatus: String
+    public var healthDetail: String?
 
     enum CodingKeys: String, CodingKey {
         case state, detail, effectiveRule, network, networkVersion, port
         case guardStatus = "guard"
-        case awaitingCaptcha, canAuthenticate, credentialStatus
+        case awaitingCaptcha, canAuthenticate, credentialStatus, healthDetail
     }
 
     public init(from decoder: Decoder) throws {
@@ -234,6 +235,7 @@ public struct AgentStatus: Codable, Sendable {
         awaitingCaptcha = try c.decodeIfPresent(Bool.self, forKey: .awaitingCaptcha) ?? false
         canAuthenticate = try c.decodeIfPresent(Bool.self, forKey: .canAuthenticate) ?? true
         credentialStatus = try c.decodeIfPresent(String.self, forKey: .credentialStatus) ?? ""
+        healthDetail = try c.decodeIfPresent(String.self, forKey: .healthDetail)
     }
 }
 
