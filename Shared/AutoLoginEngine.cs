@@ -110,7 +110,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             recoverCurrentWifi: RecoverCurrentWifiForFailoverAsync,
             recentlyReauthenticated: WasRecentlyReauthenticated,
             shouldSkipRound: () => Coordinator.RecoveryPaused || Guard.Status.State is DeviceGuardState.Disposing or DeviceGuardState.Reauthenticating,
-            isAuthenticating: () => Coordinator.State == ConnState.Connecting,
+            isAuthenticating: () => Coordinator.State == ConnState.Connecting || Coordinator.RecoveryAuthenticationPending,
             hasPendingCaptcha: () => Coordinator.HasPendingCaptcha,
             log: guardLog,
             timeProvider: _time, beginRecovery: _recovery.TryBegin);
@@ -127,12 +127,12 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     /// <summary>当前是否具备守卫重新认证的前置条件（故障转移未在切网、无待输入验证码，且生效档案含账号与密码）。</summary>
     public bool CanGuardReauthenticate()
         => Failover is not { IsBusy: true } && !Coordinator.RecoveryPaused && !_recovery.IsBusy
-            && Coordinator.State != ConnState.Connecting && HasReauthenticateCredentials();
+            && Coordinator.State != ConnState.Connecting && !Coordinator.RecoveryAuthenticationPending && HasReauthenticateCredentials();
 
     private bool CanRecoverExternal()
         => Failover is not { IsBusy: true }
             && Guard.Status.State is not (DeviceGuardState.Disposing or DeviceGuardState.Reauthenticating)
-            && !WasRecentlyReauthenticated();
+            && !Coordinator.RecoveryAuthenticationPending && !WasRecentlyReauthenticated();
 
     private bool HasReauthenticateCredentials()
     {
