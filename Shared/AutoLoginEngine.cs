@@ -110,7 +110,8 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             recoverCurrentWifi: RecoverCurrentWifiForFailoverAsync,
             recentlyReauthenticated: WasRecentlyReauthenticated,
             shouldSkipRound: () => Coordinator.RecoveryPaused || Guard.Status.State is DeviceGuardState.Disposing or DeviceGuardState.Reauthenticating,
-            isAuthenticating: () => Coordinator.State == ConnState.Connecting || Coordinator.RecoveryAuthenticationPending,
+            isAuthenticating: () => Coordinator.State == ConnState.Connecting
+                || (Coordinator.RecoveryAuthenticationPending && !Coordinator.PortalDown),
             hasPendingCaptcha: () => Coordinator.HasPendingCaptcha,
             log: guardLog,
             timeProvider: _time, beginRecovery: _recovery.TryBegin);
