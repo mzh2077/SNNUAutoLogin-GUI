@@ -1160,13 +1160,13 @@ public sealed partial class MainWindow : Window
                 string rhythm = _rt.Store.Settings.AutoReconnect
                     ? "校园网正常，正在自动保持在线"
                     : "校园网正常";
-                return new StateView("已连接", rhythm, "\uE73E", _theme.Success, false);
+                return new StateView("已连接", _rt.Coordinator.UnattendedHealthText ?? rhythm, "\uE73E", _theme.Success, false);
 
             case ConnState.Connecting:
                 return new StateView("正在认证", "正在向认证服务器提交账号信息…", "\uE895", _theme.Accent, true);
 
             case ConnState.Checking:
-                return new StateView("正在检测", "正在确认当前网络是否已经认证", "\uE72C", _theme.Accent, true);
+                return new StateView("正在检测", _rt.Coordinator.UnattendedHealthText ?? "正在确认当前网络是否已经认证", "\uE72C", _theme.Accent, true);
 
             case ConnState.CaptchaRequired:
                 return new StateView("正在认证", "需要输入图片验证码才能继续", "\uE8D7", _theme.Caution, false);
