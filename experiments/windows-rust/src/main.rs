@@ -9,7 +9,10 @@ mod wifi;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    App, Application, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowOptions, px, size,
+};
 use gpui_platform_windows::WindowsPlatform;
 
 use crate::ui::AppView;
@@ -51,12 +54,16 @@ fn main() {
                     appears_transparent: true,
                     ..Default::default()
                 }),
+                // 让 GPUI 把画面按透明清屏，窗口后面交给系统材质（见 platform::enable_window_glass）
+                window_background: WindowBackgroundAppearance::MicaBackdrop,
                 ..Default::default()
             },
             move |window, cx| {
-                let view = cx.new(|cx| AppView::new(cx, start_hidden));
                 // 记住主窗口句柄，供托盘「显示主窗口」/ 最小化到托盘时还原
                 platform::remember_main_window();
+                // 开着窗口材质（系统亚克力 / 旧式亚克力），界面据此决定根背景
+                platform::enable_window_glass();
+                let view = cx.new(|cx| AppView::new(cx, start_hidden));
                 let _ = window;
                 view
             },

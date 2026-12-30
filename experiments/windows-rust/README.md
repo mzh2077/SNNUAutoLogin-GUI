@@ -6,6 +6,15 @@
 
 ![运行截图](../../docs/screenshots/rust-experiment.png)
 
+## 0.2.1：系统亚克力毛玻璃材质
+
+上一版界面是实心底色，看起来和 WinUI 原版一样「平」。0.2.1 照 Argus 那种 Win11 云母 / 亚克力的路子，把窗口本身做成磨砂玻璃：
+
+- **窗口后面交给系统模糊**：GPUI 的 `WindowOptions.window_background` 从默认的 `Opaque` 改成 `MicaBackdrop`，D3D11 渲染器就会按透明清屏（DirectComposition 交换链本来就是 `DXGI_ALPHA_MODE_PREMULTIPLIED` + `WS_EX_NOREDIRECTIONBITMAP`，能直接透 alpha）；然后在 `open_window` 回调里调 `platform::enable_window_glass()`，用 `DwmSetWindowAttribute` 设 `DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW (3)`（Win11 的系统亚克力，自带圆角和系统噪声），顺手设浅色材质（属性 20）和圆角偏好（属性 33）。这一步失败就退回旧式 `SetWindowCompositionAttribute(WCA_ACCENT_POLICY, ACCENT_ENABLE_ACRYLICBLURBEHIND)`；两样都失败时 `glass_enabled()` 返回 false，根背景退回不透明 `#F3F3F3`，不会露出黑底。
+- **界面每一层都是半透明表面**（`ui.rs` 顶部几个 `glass_*` 辅助函数）：根背景 0.22→0.08、内容面板 0.52→0.36、卡片 0.74→0.52（上亮下暗的渐变 + 白描边 + 6% 投影）、输入框 / 小按钮 0.56、菜单 / 下拉 0.96→0.92、导航抽屉 0.985→0.96。强调色按钮加了同色光晕，开关轨道和滑块也改成半透明加小投影。原来写死的 `#F3F3F3 / #FDFDFD / #EAEAEA` 不透明底色全换掉了。
+- 截图里窗口后面那层彩色条纹是测试时垫在窗口后的色块窗口，用来看模糊和透色；真实使用时透出来的是桌面壁纸，效果跟 Win11 设置、终端那些亚克力窗口一样。
+- 两个小限制：GPUI 检测到窗口非不透明后会自动关掉 ClearType 亚像素抗锯齿，改用灰度抗锯齿，文字会稍软一点；窗口内部的浮层（菜单、抽屉）没法模糊「窗口里它身后的内容」，只能调高不透明度保证可读。目前只做了浅色主题，跟随系统深浅色和系统强调色还没做。
+
 ## 0.2.0 做到了什么
 
 上一版只是把界面照着原版画了出来，真正能用的只有「读配置 + 巡检 + 自动登录」。0.2.0 把原版 Windows 客户端的功能在 Rust 里补齐了，现在是一个能日常挂着跑的实验客户端，界面、动效、托盘、自启、验证码、设备管理、连接规则都有了。
@@ -81,8 +90,8 @@ GPUI 自带 `with_animation`（定时动画）和 `with_spring`（弹簧物理�
 界面整体按原版 WinUI 3 的 `Windows/MainWindow/MainWindow.xaml` 还原：
 
 - **窗口框架**：`TitlebarOptions { appears_transparent: true }` 隐藏系统标题栏，自己画 32px 标题栏（16px 应用图标 + 12px 半粗标题 +「Rust 实验版」小标签，暂停巡检时多一个黄色提示标签，右侧 46px 宽的最小化 / 最大化 / 关闭按钮，用 `WindowControlArea` 保留系统拖拽、双击最大化与贴边行为）。默认 520×680、最小 420×560。
-- **版式**：左侧 48px 紧凑导航（汉堡菜单 / 主页 / 设置 / 高级设置 / 底部关于；选中项 3×16px 强调色指示条 + `#EAEAEA` 圆角底）；右侧 `#F9F9F9` 面板（1px `#E5E5E5` 描边、左上圆角 8）；页面内容单列 `max_w(640)` 居中，四个页面是四个 `ScrollViewer` 切显示，不重建页面。
-- **色板与字号**：`#F3F3F3` 底、`#FDFDFD` 卡片 + `#EAEAEA` 边、`#1A1A1A / #5C5C5C / #8A8A8A` 三级文字、`#0067C0` 强调色、`#0F7B0F / #9D5D00 / #C42B1C` 状态色；28px 页面标题、14px 分组标题 / 行标题、12px 说明与标签、18px 状态标题。
+- **版式**：左侧 48px 紧凑导航（汉堡菜单 / 主页 / 设置 / 高级设置 / 底部关于；选中项 3×16px 强调色指示条 + 半透明白圆角底）；右侧半透明玻璃面板（1px 白描边、左上圆角 12）；页面内容单列 `max_w(640)` 居中，四个页面是四个 `ScrollViewer` 切显示，不重建页面。
+- **色板与字号**：浅色玻璃色板，根背景 / 面板 / 卡片 / 输入框 / 浮层逐层加白（0.08 → 0.96），文字还是 `#1A1A1A / #5C5C5C / #8A8A8A` 三级、`#0067C0` 强调色、`#0F7B0F / #9D5D00 / #C42B1C` 状态色；28px 页面标题、14px 分组标题 / 行标题、12px 说明与标签、18px 状态标题。材质细节见上面 0.2.1 那一节。
 - **图标**：正文用 `Microsoft YaHei UI`，图标用 `Segoe Fluent Icons`（跟原版 `FontIcon` 同一套码位）。应用图标和「关于」页的大图标直接用了 `Windows/Assets` 里的原图。
 - **控件**：设置卡、胶囊开关、下拉框与浮层菜单（`anchored()` + 阴影 + 当前项高亮）、Expander 折叠卡、InfoBar（Info / Success / Warning / Error）、滑块、步进器、文本输入框、密码框、分段按钮（规则匹配方式）、白色小按钮、全宽强调色主按钮。
 - **状态卡**按原版 `DescribeState` 的几种状态画：准备中 / 已连接 / 未接入校园网 / 未连接 / 需要验证码 / 认证失败 / 正在认证 / 正在检测。在线时多一行「本机 IP / 已连接时长 / 下次检查」，离线时显示「当前网络 / 认证端口 / 下次检查」，倒计时每秒刷新。副标题会跟着自动重连开关变（「校园网正常」/「校园网正常，正在自动保持在线」）。
@@ -105,12 +114,12 @@ GPUI 自带 `with_animation`（定时动画）和 `with_spring`（弹簧物理�
 `--selftest` 在本机的输出（2026-12-30）：
 
 ```
-SNNUAutoLogin Rust 实验版 v0.2.0
+SNNUAutoLogin Rust 实验版 v0.2.1
 data dir: C:\Users\pc\AppData\Local\SNNUAutoLogin\experiments\windows-rust
-settings: imported account=42662134 operator=1(中国移动) interval=15s port=8603 auto_reconnect=true rules=0 auto_start=true minimize_to_tray=true keep_alive_on_lock=false guard=true failover=false
+settings: own account=42662134 operator=1(中国移动) interval=15s port=8603 auto_reconnect=true rules=0 auto_start=false minimize_to_tray=true keep_alive_on_lock=false guard=true failover=false
 password: decrypted, 10 chars
 wifi ssid: SNNU
-wifi available: SNNU(93), ChinaNet-zFsyJE(83), 以剑之名(35)
+wifi available: SNNU(92), Xiaomi 17T Pro(89), ChinaNet-zFsyJE-5G(65), 以剑之名(29)
 discovered port: Some(8601)
 status on 8601: ONLINE OnlineInfo { account: Some("42662134@mobile"), ip: Some("10.138.21.131"), login_time: Some("2026-12-30 18:25:46") }
 devices on 8601: 2 online 10.138.24.141(其他), 10.138.21.131(本机)
@@ -164,16 +173,18 @@ cargo build -j 4
 - **单行输入框事件**：GPUI 没有现成文本框，自己维护 `FocusHandle` + 缓冲区 + `on_key_down`（退格、回车、Esc、Ctrl+V 读剪贴板、其余取 `key_char`）。`cx.read_from_clipboard()` 在 `Context<T>` 上（它 Deref 到 App），不用拿到 `&App`。
 - **托盘 / 锁屏窗口的 WndProc 函数指针**：直接 `as usize` 在新编译器里报 `function_casts_as_integer`，要 `as *const () as usize`。
 - **窗口位置的小插曲**：测试脚本用 `SetWindowPos(HWND_TOPMOST)` 抢前台时偶尔会把窗口挪位（点弹出的下拉菜单项那一下），这是测试脚本的副作用，正常鼠标操作没复现。
+- **GPUI 0.3.0 的窗口透明**：`WindowBackgroundAppearance` 默认是 `Opaque`，`gpui_renderer_d3d11` 在 `render()` 里对 `Opaque` 清成 `[1,1,1,1]`、对其它值清成 `[0,0,0,0]`，所以不把 `window_background` 改掉，下面设什么系统材质都看不见。GPUI 自己对 `MicaBackdrop` 只会调一次 `DwmSetWindowAttribute(38, 2)`，不会设深浅色（属性 20）、圆角（33），也不支持亚克力（3），这些得在 `open_window` 回调里自己补；另外非不透明窗口 GPUI 会自动关掉 ClearType 亚像素抗锯齿。
+- **mingw 自带的运行库里也没有 `libdwmapi.a`**：和 `wtsapi32` 一样，`DwmSetWindowAttribute` 改成 `LoadLibraryW("dwmapi.dll")` + `GetProcAddress` 运行时取；旧式亚克力用的 `SetWindowCompositionAttribute` 同样从 `user32.dll` 动态取。
 
 ## 实测数据（本机：Ultra 7 251HX / 15.7 GB / Win11，-j4）
 
 | 项目 | 结果 |
 | --- | --- |
-| release 构建（增量编译依赖，已下完） | 1 分 50 秒 |
-| release exe 大小 | 40.0 MB（41,961,424 字节，含图标资源和清单） |
+| release 构建（依赖已编好，只重编本包） | 8 秒（0.2.1 改版本号重编实测；首次编依赖约 1 分 50 秒） |
+| release exe 大小 | 40.0 MB（41,976,278 字节，含图标资源和清单） |
 | debug exe 大小 | 约 440 MB（调试信息，别当真） |
-| 运行时内存（启动并显示在线状态，5 秒后） | 工作集 68.6 MB，私有 79.2 MB |
-| 冷启动到窗口可见 | 225 ~ 232 ms（3 次） |
+| 运行时内存（启动并显示在线状态，5 秒后） | 工作集 69.0 MB，私有 78.0 MB |
+| 冷启动到窗口可见 | 217 ~ 222 ms（3 次） |
 
 已手工验证过的交互（真实鼠标点击 + 截图核对）：
 
@@ -185,12 +196,14 @@ cargo build -j 4
 - 连接规则：新增（SSID 自动填当前 Wi-Fi、学号自动填全局账号）→ 保存 → 列表出现 → 删除，`settings.json` 里 `ConnectionRules` 对应变化。
 - 「立即检测」：日志写入门户端口、校内目标、外网目标、两个备用目标全部可达。
 - 点 × 关窗：窗口隐藏、进程存活；再启动一个实例：唤醒旧窗口，新实例自己退出（退出码 0）。
+- 0.2.1 加毛玻璃后重新点了一遍：四个页面、导航抽屉、更多菜单里的「刷新状态」、出口运营商下拉选择并落盘、开关切换并落盘、在线设备展开、最小窗口 420×560，交互都正常。
 
 没有在实机上点的按钮（这些会动用户的真实网络，只做了代码走查和编译检查）：重新登录、验证码提交（本机当前在线、自动重登时没遇到验证码，验证码的登录页解析有单元测试覆盖）、强制下线、断开本机连接、断网自动换 Wi-Fi 的真实切换、设备守卫触发强制重登。开机自启测试写入的注册表项已经删掉，实验数据目录也清掉重开过一次（现在里面只有导入后的日志）。
 
 ## 结论
 
 - **可行**：Rust + GPUI 0.3.0 已经能把原版 WinUI 客户端的界面和功能都做出来。网络请求（ureq）、GB18030 解码（encoding_rs）、DPAPI / wlanapi / 托盘 / 锁屏监听（手写 extern 声明 + 少量 FFI）都有现成办法，没有卡点。
-- **代价是自绘控件多**：GPUI 核心库只有布局和绘制，输入框、滑块、开关、下拉、托盘、验证码图片都要自己写。界面代码约 4700 行，引擎约 1100 行，平台层约 900 行，其余是配置和协议解析。
+- **毛玻璃能做，但有边界**：窗口后面的系统亚克力直接可用，界面里各层半透明叠上去就是 Argus 那种效果；但窗口内部的浮层模糊不了身后的界面内容，只能靠不透明度；深色主题、跟随系统强调色还得自己再补一层。
+- **代价是自绘控件多**：GPUI 核心库只有布局和绘制，输入框、滑块、开关、下拉、托盘、验证码图片都要自己写。界面代码约 4800 行，引擎约 1100 行，平台层约 1000 行，其余是配置和协议解析。
 - **GPUI 还是 pre-1.0**：0.3.0 的 API 和文档都不算稳定，这次就踩了 DPI 和弹簧动画方法顺序两个坑，以后升级大概率还得改代码。
 - **下一步**：如果要真的替换 WinUI 3，还缺自动更新、系统通知气泡、安装包打包、多语言这些边角；界面里比较值得补的是给输入框加真正的 IME / 选区支持（现在是逐键处理，中文 SSID 输入要能走输入法还需要接 `EntityInputHandler`）。
