@@ -65,7 +65,7 @@ cat > "$payload/usr/bin/snnuautologin-desktop" <<'LAUNCHER'
 #!/bin/sh
 # 界面是 Python + GTK4/libadwaita，使用系统的 python3-gi，不自带运行时。
 PYTHONPATH="/usr/lib/snnuautologin/desktop${PYTHONPATH:+:$PYTHONPATH}" \
-    exec /usr/bin/python3 -m snnuautologin_desktop "$@"
+    exec /usr/bin/python3 -B -m snnuautologin_desktop "$@"
 LAUNCHER
 chmod 0755 "$payload/usr/bin/snnuautologin-desktop"
 

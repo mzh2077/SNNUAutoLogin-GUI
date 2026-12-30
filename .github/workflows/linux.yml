@@ -89,7 +89,7 @@ jobs:
       - name: Prepare the disposable test environment
         run: |
           apt-get update
-          apt-get install -y ca-certificates curl git libicu-dev libssl-dev zlib1g dpkg-dev xvfb xauth python3
+          apt-get install -y ca-certificates curl git libicu-dev libssl-dev zlib1g dpkg-dev xvfb xauth python3 dbus
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -188,7 +188,7 @@ jobs:
           test -x /usr/bin/snnuautologin-desktop
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           result=0
-          timeout 8s xvfb-run -a snnuautologin-desktop || result=$?
+          timeout 8s dbus-run-session -- xvfb-run -a snnuautologin-desktop || result=$?
           test "$result" = 124
           tar -xzf SNNUAutoLogin-*-linux-x64.tar.gz
           ./SNNUAutoLogin-*-linux-x64/cli/snnuautologin --help
@@ -196,6 +196,7 @@ jobs:
           apt-get purge -y snnuautologin-desktop snnuautologin
           test ! -e /usr/bin/snnuautologin
           test ! -e /usr/bin/snnuautologin-desktop
+          test ! -e /usr/lib/snnuautologin/desktop/snnuautologin_desktop
       # 截图是给人看的：在无头 runner 上跑真 GTK，把四个页面各拍一张传上来。
       - name: Desktop UI screenshots
         if: matrix.distro == 'ubuntu-24.04'
@@ -279,3 +280,4 @@ jobs:
           apt-get purge -y snnuautologin-desktop snnuautologin
           test ! -e /usr/bin/snnuautologin
           test ! -e /usr/bin/snnuautologin-desktop
+          test ! -e /usr/lib/snnuautologin/desktop/snnuautologin_desktop

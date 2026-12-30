@@ -203,7 +203,11 @@ jobs:
           fi
 
           apk="${packages[0]}"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk"
+          signing_report="$("$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$apk")"
+          printf '%s\n' "$signing_report"
+          # API 23 uses v1; v2 verifies the whole APK on Android 7 and newer.
+          grep -qF "Verified using v1 scheme (JAR signing): true" <<< "$signing_report"
+          grep -qF "Verified using v2 scheme (APK Signature Scheme v2): true" <<< "$signing_report"
           badging="$("$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$apk")"
           grep -qF "package: name='org.snnuautologin.prototype'" <<< "$badging"
           grep -qF "versionCode='$VERSION_CODE'" <<< "$badging"

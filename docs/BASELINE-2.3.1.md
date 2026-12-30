@@ -30,6 +30,7 @@
 - AutoLoginEngine 的服务装配、生命周期与租约 API 仍需显式化；日后统一优先级、自动触发与手动操作策略。
 - DeviceGuard/Wi-Fi 轮换的跨进程冷却/失败预算、完整历史查看，以及跨平台设置/状态 UI 的一致性需补齐。
 - Windows 用户登录前服务、Linux linger/密钥环未解锁、macOS LoginWindow/FileVault、Android OEM 省电/开机限制尚无统一的保障；系统级重连/自动重启尚未实现。
+- Android Beta 的历史资产使用调试签名，CI runner 可能生成不同证书；跨版本覆盖安装可能失败并需要卸载（丢失本地设置和凭据）。配置长期维护的正式签名密钥前不得承诺无损升级。APK 的 v1 与 v2 签名需同时验证；v1 对某些 AndroidX META-INF 元数据的警告不得误报为全包 v2 校验失败。
 - Linux/macOS 自包含裁剪、Android 发布混淆/裁剪、密钥环/证书访问需保留发布产物测试，不能只用 debug build 替代。
 - WinUI 生命周期仍有较多 best-effort 异常边界；重构时先补单元/集成测试再减少吞异常。GTK、SwiftUI、Android 与 Windows 的 UI 状态呈现仍有重复。
 - 校园网真实门户、验证码、网络抖动、远程长时间在线与各平台真实设备升级须实机验证；CI 无法覆盖这些故障注入的完整物理场景。

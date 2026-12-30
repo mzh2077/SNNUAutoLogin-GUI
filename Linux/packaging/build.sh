@@ -68,7 +68,7 @@ cat > "$desktop_pkg/usr/bin/snnuautologin-desktop" <<'LAUNCHER'
 #!/bin/sh
 # 界面是 Python + GTK4/libadwaita，用的是系统的 python3-gi，不自带运行时。
 PYTHONPATH="/usr/lib/snnuautologin/desktop${PYTHONPATH:+:$PYTHONPATH}" \
-    exec /usr/bin/python3 -m snnuautologin_desktop "$@"
+    exec /usr/bin/python3 -B -m snnuautologin_desktop "$@"
 LAUNCHER
 chmod 0755 "$desktop_pkg/usr/bin/snnuautologin-desktop"
 install -Dm644 "$root/Linux/packaging/snnuautologin.service" "$cli_pkg/usr/lib/systemd/user/snnuautologin.service"
@@ -137,7 +137,7 @@ find "$stage/$portable" -name '__pycache__' -type d -prune -exec rm -rf {} +
 cat > "$stage/$portable/desktop/snnuautologin-desktop" <<'LAUNCHER'
 #!/bin/sh
 here="$(cd -- "$(dirname -- "$0")" && pwd -P)"
-PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec /usr/bin/python3 -m snnuautologin_desktop "$@"
+PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec /usr/bin/python3 -B -m snnuautologin_desktop "$@"
 LAUNCHER
 chmod 0755 "$stage/$portable/desktop/snnuautologin-desktop"
 install -m755 "$root/Linux/packaging/install-user-service.sh" "$stage/$portable/install-user-service.sh"
