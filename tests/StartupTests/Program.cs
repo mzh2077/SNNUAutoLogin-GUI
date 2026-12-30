@@ -371,9 +371,13 @@ using (var coordinator = new LoginCoordinator(pauseStore, new DispatcherQueue(),
     Check(PortalClient.LoginCalls == 0 && coordinator.RecoveryPaused, "maintenance pause blocks auto and forced recovery");
     await coordinator.ManualConnectAsync();
     Check(PortalClient.LoginCalls == 1, "maintenance pause still allows explicit manual login");
+    coordinator.CompleteRecoveryAuthentication();
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 2 && PortalClient.LastForce,
+        "maintenance pause completes authentication after an already executed disconnect or switch");
     pauseClock.Advance();
     await coordinator.RefreshAsync();
-    Check(PortalClient.LoginCalls == 2 && !coordinator.RecoveryPaused && !PortalClient.LastForce,
+    Check(PortalClient.LoginCalls == 3 && !coordinator.RecoveryPaused && !PortalClient.LastForce,
         "maintenance expiration restores normal auto reconnect without stale forced request");
 }
 
