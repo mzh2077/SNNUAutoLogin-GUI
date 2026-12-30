@@ -522,7 +522,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private async Task<bool> DisposeAndReauthenticateLockedAsync(int count, int port, CancellationToken ct, bool manual, int networkVersion)
     {
         if (_disposed) return false;
-        if (!manual && (!_canEvaluate() || !_store.Settings.DeviceGuardEnabled || IsCoolingDown()
+        if (!manual && (!_canEvaluate() || _store.Settings.IsRecoveryPaused(_time.GetUtcNow()) || !_store.Settings.DeviceGuardEnabled || IsCoolingDown()
             || CurrentState() == DeviceGuardState.Stopped || count <= Threshold
             || networkVersion != Volatile.Read(ref _networkVersion) || port != _effectivePort()))
             return false;
