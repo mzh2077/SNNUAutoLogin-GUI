@@ -65,9 +65,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         Probe = new NetworkProbeService();
         Coordinator = new LoginCoordinator(store, dispatcher, Profiles, Ports, launchedAtStartup, client: Portal, timeProvider: _time,
             externalProbe: Probe,
-            canRecoverExternal: () => Failover is not { IsBusy: true }
-                && Guard.Status.State is not (DeviceGuardState.Disposing or DeviceGuardState.Reauthenticating)
-                && !WasRecentlyReauthenticated());
+            canRecoverExternal: CanRecoverExternal);
         Devices = new DeviceManager(dispatcher, Portal, ownsClient: false);
         Guard = new DeviceGuardService(
             store,
@@ -104,6 +102,11 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     /// <summary>当前是否具备守卫重新认证的前置条件（故障转移未在切网、无待输入验证码，且生效档案含账号与密码）。</summary>
     public bool CanGuardReauthenticate()
         => Failover is not { IsBusy: true } && HasReauthenticateCredentials();
+
+    private bool CanRecoverExternal()
+        => Failover is not { IsBusy: true }
+            && Guard.Status.State is not (DeviceGuardState.Disposing or DeviceGuardState.Reauthenticating)
+            && !WasRecentlyReauthenticated();
 
     private bool HasReauthenticateCredentials()
     {
