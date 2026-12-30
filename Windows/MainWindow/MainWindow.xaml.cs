@@ -60,6 +60,7 @@ public sealed partial class MainWindow : Window
     private WindowCloseHook? _closeHook;
     private ConnState _lastState = ConnState.Idle;
     private bool _uiReady;
+    private long _maintenancePauseUntil;
     private bool _uiBuilt;
     private bool _hiddenToTray;
     private bool _windowClosed;
@@ -1277,6 +1278,8 @@ public sealed partial class MainWindow : Window
         QuickAutoStartSwitch.IsOn = AutoStartSwitch.IsOn;
         AutoReconnectSwitch.IsOn = s.AutoReconnect;
         UnattendedRecoverySwitch.IsOn = s.UnattendedRecoveryEnabled;
+        _maintenancePauseUntil = s.RecoveryPauseUntilUnixSeconds;
+        MaintenancePauseSwitch.IsOn = s.IsRecoveryPaused(DateTimeOffset.UtcNow);
         QuickReconnectSwitch.IsOn = s.AutoReconnect;
         TraySwitch.IsOn = s.MinimizeToTray;
         LockKeepSwitch.IsOn = s.KeepAliveOnLock;
@@ -1330,6 +1333,7 @@ public sealed partial class MainWindow : Window
         QuickAutoStartState.Text = QuickAutoStartSwitch.IsOn ? "开" : "关";
         AutoReconnectState.Text = AutoReconnectSwitch.IsOn ? "开" : "关";
         UnattendedRecoveryState.Text = UnattendedRecoverySwitch.IsOn ? "开" : "关";
+        MaintenancePauseState.Text = MaintenancePauseSwitch.IsOn ? "开" : "关";
         QuickReconnectState.Text = QuickReconnectSwitch.IsOn ? "开" : "关";
         LockKeepState.Text = LockKeepSwitch.IsOn ? "开" : "关";
         TrayState.Text = TraySwitch.IsOn ? "开" : "关";
@@ -1353,7 +1357,7 @@ public sealed partial class MainWindow : Window
         foreach (var toggle in new[]
                  {
                      AutoStartSwitch, QuickAutoStartSwitch,
-                     AutoReconnectSwitch, QuickReconnectSwitch, UnattendedRecoverySwitch,
+                     AutoReconnectSwitch, QuickReconnectSwitch, UnattendedRecoverySwitch, MaintenancePauseSwitch,
                      LockKeepSwitch, TraySwitch,
                      ReauthenticateSwitch, DeviceGuardSwitch, WifiFailoverSwitch,
                      WifiFailoverKeepFallbackSwitch, DeviceGuardProbeProxySwitch
@@ -1537,6 +1541,13 @@ public sealed partial class MainWindow : Window
         UnattendedRecoverySwitch.Toggled += (_, _) =>
         {
             if (!_uiReady || _syncing) return;
+            SyncToggleLabels();
+            ScheduleSave();
+        };
+        MaintenancePauseSwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady || _syncing) return;
+            _maintenancePauseUntil = MaintenancePauseSwitch.IsOn ? DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() : 0;
             SyncToggleLabels();
             ScheduleSave();
         };
@@ -2116,6 +2127,7 @@ public sealed partial class MainWindow : Window
             : 0;
         s.AutoReconnect = AutoReconnectSwitch.IsOn;
         s.UnattendedRecoveryEnabled = UnattendedRecoverySwitch.IsOn;
+        s.RecoveryPauseUntilUnixSeconds = _maintenancePauseUntil;
         s.MinimizeToTray = TraySwitch.IsOn;
         s.KeepAliveOnLock = LockKeepSwitch.IsOn;
 
