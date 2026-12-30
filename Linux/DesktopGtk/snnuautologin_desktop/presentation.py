@@ -133,13 +133,15 @@ def describe_status(status: dict | None, settings: dict | None) -> Presentation:
     detail = status.get("detail")
     detail = detail.strip() if isinstance(detail, str) else ""
     can_auth = bool(status.get("canAuthenticate", True))
+    health_detail = status.get("healthDetail")
+    health_detail = health_detail if isinstance(health_detail, str) else ""
 
     if state == "Online":
         auto = bool((settings or {}).get("autoReconnect", True))
         return Presentation(
             kind=KIND_ONLINE,
             title=Status.connected,
-            detail=Status.connected_auto if auto else Status.connected_manual,
+            detail=health_detail or (Status.connected_auto if auto else Status.connected_manual),
             tone=TONES[KIND_ONLINE],
             icon=STATUS_ICONS[KIND_ONLINE],
             action_label=Status.action_relogin,
@@ -178,7 +180,7 @@ def describe_status(status: dict | None, settings: dict | None) -> Presentation:
         return Presentation(
             kind=KIND_CHECKING,
             title=Status.checking,
-            detail=Status.checking_hint,
+            detail=health_detail or Status.checking_hint,
             tone=TONES[KIND_CHECKING],
             icon=STATUS_ICONS[KIND_CHECKING],
             action_label=Status.action_connect,
