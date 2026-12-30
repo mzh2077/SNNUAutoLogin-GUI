@@ -17,6 +17,7 @@ public sealed partial class MainActivity
     private Button _btnSettingsSave = null!;
     private Android.Widget.CompoundButton _switchReconnect = null!;
     private Android.Widget.CompoundButton _switchUnattendedRecovery = null!;
+    private Android.Widget.CompoundButton _switchMaintenancePause = null!;
     private Android.Widget.CompoundButton _switchAutoStart = null!;
     private Android.Widget.CompoundButton _switchLockKeep = null!;
     private Android.Widget.CompoundButton _switchAlerts = null!;
@@ -34,6 +35,7 @@ public sealed partial class MainActivity
         _btnSettingsSave = FindViewById<Button>(Resource.Id.btn_settings_save)!;
         _switchReconnect = FindViewById<Android.Widget.CompoundButton>(Resource.Id.switch_reconnect)!;
         _switchUnattendedRecovery = FindViewById<Android.Widget.CompoundButton>(Resource.Id.switch_unattended_recovery)!;
+        _switchMaintenancePause = FindViewById<Android.Widget.CompoundButton>(Resource.Id.switch_maintenance_pause)!;
         _switchAutoStart = FindViewById<Android.Widget.CompoundButton>(Resource.Id.switch_autostart)!;
         _switchLockKeep = FindViewById<Android.Widget.CompoundButton>(Resource.Id.switch_lock_keep)!;
         _switchAlerts = FindViewById<Android.Widget.CompoundButton>(Resource.Id.switch_alerts)!;
@@ -58,6 +60,13 @@ public sealed partial class MainActivity
             if (_syncing || !_uiReady) return;
             _runtime.Store.Settings.UnattendedRecoveryEnabled = e.IsChecked;
             SaveSettings(Str(Resource.String.unattended_recovery));
+            RenderState();
+        };
+        _switchMaintenancePause.CheckedChange += (_, e) =>
+        {
+            if (_syncing || !_uiReady) return;
+            _runtime.Store.Settings.RecoveryPauseUntilUnixSeconds = e.IsChecked ? DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() : 0;
+            SaveSettings(Str(Resource.String.maintenance_pause));
             RenderState();
         };
         _switchAutoStart.CheckedChange += (_, e) =>
@@ -97,6 +106,7 @@ public sealed partial class MainActivity
             _syncing = true;
             _switchReconnect.Checked = s.AutoReconnect;
             _switchUnattendedRecovery.Checked = s.UnattendedRecoveryEnabled;
+            _switchMaintenancePause.Checked = s.IsRecoveryPaused(DateTimeOffset.UtcNow);
             _switchAutoStart.Checked = s.AutoStart;
             _switchLockKeep.Checked = s.KeepAliveOnLock;
             _switchAlerts.Checked = _runtime.Prefs.ConnectionAlerts;
