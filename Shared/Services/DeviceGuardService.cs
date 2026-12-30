@@ -321,7 +321,9 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         if (!_canEvaluate())
         {
             _failedProbeRounds = 0;
-            if (CurrentState() == DeviceGuardState.Probing)
+            // 恢复任务繁忙时不得发起处置，但冷却计时仍须正常结束。
+            var state = CurrentState();
+            if (state == DeviceGuardState.Probing || (state == DeviceGuardState.Cooldown && !IsCoolingDown()))
                 SetState(RestingState(), "等待评估");
             return;
         }
