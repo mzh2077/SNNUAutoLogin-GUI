@@ -60,10 +60,36 @@ public sealed class ExternalConnectivityMonitorTests
         Assert.False(monitor.ConfirmedOutage);
     }
 
+    [Fact]
+    public async Task EquivalentHostTargetsAreNotIndependent()
+    {
+        var monitor = new ExternalConnectivityMonitor(new FakeProbe());
+        var settings = new AppSettings
+        {
+            DeviceGuardExternalProbeTarget = "https://example.test/primary",
+            DeviceGuardFallbackExternalProbeTargets = "example.test, https://EXAMPLE.test/other"
+        };
+        Assert.Null(await monitor.ObserveAsync(settings, 1, DateTimeOffset.UnixEpoch, CancellationToken.None));
+        Assert.Equal(ExternalHealthState.Misconfigured, monitor.Snapshot(1).State);
+    }
+
+    [Fact]
+    public async Task HealthyPrimaryDoesNotProbeFallbacks()
+    {
+        var probe = new FakeProbe { Healthy = true };
+        var monitor = new ExternalConnectivityMonitor(probe);
+        Assert.True(await monitor.ObserveAsync(new AppSettings(), 1, DateTimeOffset.UnixEpoch, CancellationToken.None));
+        Assert.Equal(1, probe.Calls);
+    }
+
     private sealed class FakeProbe : INetworkProbe
     {
         public bool Healthy { get; set; }
+        public int Calls { get; private set; }
         public Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, CancellationToken ct)
-            => Task.FromResult(new ProbeResult { Success = Healthy && target == NetworkProbeService.DefaultExternalTarget });
+        {
+            Calls++;
+            return Task.FromResult(new ProbeResult { Success = Healthy && target == NetworkProbeService.DefaultExternalTarget });
+        }
     }
 }
