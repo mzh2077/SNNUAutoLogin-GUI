@@ -33,7 +33,8 @@ public sealed class AgentHostServer : IAsyncDisposable
             launchedAtStartup: autoStart,
             guardLog: null,
             portal: portal,
-            wifiSwitcher: _platform.WifiSwitcher);
+            wifiSwitcher: _platform.WifiSwitcher,
+            recoveryJournalPath: _platform.RecoveryJournalPath);
     }
 
     [SupportedOSPlatform("linux")]
@@ -317,7 +318,11 @@ public sealed class AgentHostServer : IAsyncDisposable
                 : profile.Password.Length == 0
                     ? _platform.MissingPasswordStatusText
                     : "密码可用",
-            _engine.Failover.Status);
+            _engine.Failover.Status,
+            _engine.Coordinator.PortalHealth,
+            _engine.Coordinator.ExternalHealth,
+            _engine.Coordinator.UnattendedHealthText,
+            _engine.Journal.Snapshot());
     }
 
     private AgentReply StatusReply(bool success = true, string message = "") =>

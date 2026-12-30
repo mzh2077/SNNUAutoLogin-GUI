@@ -33,6 +33,7 @@ internal sealed class MacAgent : IAsyncDisposable
         public string LogTag => "MacAgent";
         public string RuntimeDirectory => MacPaths.AppDirectory;
         public string SocketPath => MacPaths.SocketPath;
+        public string RecoveryJournalPath => System.IO.Path.Combine(MacPaths.ConfigDirectory, "recovery-history.json");
         public IAgentCredentials Credentials { get; } = new MacCredentials();
         public IAgentNetworkAccess Network { get; }
         public IWifiSwitcher? WifiSwitcher { get; }

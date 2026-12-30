@@ -91,34 +91,43 @@ def main():
     sums_blob = sums_text.encode()
 
     # --- GitHub: tag ---
+    # 未确认 tag 指向候选提交前禁止上传；创建冲突只在实际目标一致时允许重试。
     try:
         gh("/git/refs", "POST", {"ref": "refs/tags/" + a.tag, "sha": a.sha})
-        print("GitHub tag %s -> %s" % (a.tag, a.sha[:8]))
-    except RuntimeError as e:
-        print("GitHub tag 已存在或失败（继续）: %s" % str(e)[:140])
+    except RuntimeError:
+        pass
+    actual_sha = gh("/commits/" + urllib.parse.quote(a.tag, safe=""))["sha"]
+    if actual_sha != a.sha:
+        raise RuntimeError("Tag %s points to %s, expected %s" % (a.tag, actual_sha, a.sha))
+    print("GitHub tag %s -> %s" % (a.tag, a.sha[:8]))
 
     rels = {r["tag_name"]: r for r in gh("/releases?per_page=100")}
     if a.tag in rels:
         rid = rels[a.tag]["id"]
         gh("/releases/%d" % rid, "PATCH", {"name": a.tag, "body": gh_body, "prerelease": False})
         print("GitHub release 已存在，更新说明 id=%d" % rid)
-        assets = {x["name"]: x["id"] for x in gh("/releases/%d/assets" % rid)}
+        assets = {x["name"]: x for x in gh("/releases/%d/assets" % rid)}
     else:
         r = gh("/releases", "POST", {"tag_name": a.tag, "name": a.tag, "body": gh_body,
-                                     "prerelease": False, "draft": False})
+                                     "prerelease": False, "draft": True})
         rid, assets = r["id"], {}
         print("GitHub release 已创建 id=%d" % rid)
 
-    # SHA256SUMS.txt 的内容随资产变化，已存在时先删掉重传
-    if "SHA256SUMS.txt" in assets:
-        gh("/releases/assets/%d" % assets["SHA256SUMS.txt"], "DELETE")
+    # 同名资产必须与本次构建一致；不能给旧资产生成新哈希，也不能盲目覆盖公开版本。
     for name, data in ((exe_name, exe_blob), (portable_name, portable_blob), ("SHA256SUMS.txt", sums_blob)):
-        if name in assets and name != "SHA256SUMS.txt":
-            print("  跳过（已存在）%s" % name)
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        if name in assets:
+            if assets[name].get("digest") != digest:
+                raise RuntimeError("Existing asset differs or has no verifiable digest: " + name)
+            print("  已验证（已存在）%s" % name)
             continue
         up = gh("/releases/%d/assets?name=%s" % (rid, urllib.parse.quote(name)),
                 "POST", data, upload=True)
+        if up.get("size") != len(data) or up.get("digest") != digest:
+            raise RuntimeError("Uploaded asset could not be verified: " + name)
         print("  上传 %s -> %d bytes" % (name, up.get("size", 0)))
+    # 必要资产完整且校验通过后，才让草稿成为公开 release。
+    gh("/releases/%d" % rid, "PATCH", {"draft": False, "prerelease": False})
 
     # --- Gitee ---
     tok = os.environ.get("GITEE_TOKEN")

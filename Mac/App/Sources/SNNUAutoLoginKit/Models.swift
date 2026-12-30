@@ -96,6 +96,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var operatorValue: String = "Mobile"
     public var autoStart: Bool = true
     public var autoReconnect: Bool = true
+    public var unattendedRecoveryEnabled: Bool = false
+    public var recoveryPauseUntilUnixSeconds: Int64 = 0
     public var minimizeToTray: Bool = true
     public var keepAliveOnLock: Bool = true
     public var checkIntervalSeconds: Int = 8
@@ -116,7 +118,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var connectionRules: [ConnectionRule] = []
 
     enum CodingKeys: String, CodingKey {
-        case account, operatorValue = "operator", autoStart, autoReconnect, minimizeToTray,
+        case account, operatorValue = "operator", autoStart, autoReconnect, unattendedRecoveryEnabled, recoveryPauseUntilUnixSeconds, minimizeToTray,
              keepAliveOnLock, checkIntervalSeconds, reauthenticateIntervalHours,
              deviceGuardEnabled, deviceGuardThreshold, deviceGuardProbeTarget,
              deviceGuardExternalProbeTarget, deviceGuardFallbackExternalProbeTargets,
@@ -134,6 +136,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         operatorValue = try c.decodeIfPresent(String.self, forKey: .operatorValue) ?? "Mobile"
         autoStart = try c.decodeIfPresent(Bool.self, forKey: .autoStart) ?? true
         autoReconnect = try c.decodeIfPresent(Bool.self, forKey: .autoReconnect) ?? true
+        unattendedRecoveryEnabled = try c.decodeIfPresent(Bool.self, forKey: .unattendedRecoveryEnabled) ?? false
+        recoveryPauseUntilUnixSeconds = try c.decodeIfPresent(Int64.self, forKey: .recoveryPauseUntilUnixSeconds) ?? 0
         minimizeToTray = try c.decodeIfPresent(Bool.self, forKey: .minimizeToTray) ?? true
         keepAliveOnLock = try c.decodeIfPresent(Bool.self, forKey: .keepAliveOnLock) ?? true
         checkIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .checkIntervalSeconds) ?? 8
@@ -213,11 +217,12 @@ public struct AgentStatus: Codable, Sendable {
     public var awaitingCaptcha: Bool
     public var canAuthenticate: Bool
     public var credentialStatus: String
+    public var healthDetail: String?
 
     enum CodingKeys: String, CodingKey {
         case state, detail, effectiveRule, network, networkVersion, port
         case guardStatus = "guard"
-        case awaitingCaptcha, canAuthenticate, credentialStatus
+        case awaitingCaptcha, canAuthenticate, credentialStatus, healthDetail
     }
 
     public init(from decoder: Decoder) throws {
@@ -232,6 +237,7 @@ public struct AgentStatus: Codable, Sendable {
         awaitingCaptcha = try c.decodeIfPresent(Bool.self, forKey: .awaitingCaptcha) ?? false
         canAuthenticate = try c.decodeIfPresent(Bool.self, forKey: .canAuthenticate) ?? true
         credentialStatus = try c.decodeIfPresent(String.self, forKey: .credentialStatus) ?? ""
+        healthDetail = try c.decodeIfPresent(String.self, forKey: .healthDetail)
     }
 }
 

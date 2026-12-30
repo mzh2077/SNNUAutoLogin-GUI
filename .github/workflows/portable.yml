@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/portable.yml'
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Windows/**'
       - 'Shared/**'
@@ -22,9 +23,11 @@ on:
       - 'tests/PortalDiagnosticsTests/**'
       - 'tests/ViewModelTests/**'
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - '.github/workflows/portable.yml'
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Windows/**'
       - 'Shared/**'
@@ -50,14 +53,22 @@ concurrency:
 permissions:
   contents: read
 
+# Configure Git's initial branch instead of suppressing its default-branch hint.
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   portable:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@v7
         with:
-          dotnet-version: 8.0.x
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
       - name: Cross-platform version consistency check
         run: python -X utf8 tools/release/check_versions.py
       - name: Verify Core formatting
@@ -84,36 +95,36 @@ jobs:
         run: dotnet test tests/ViewModelTests -c Release --logger "trx;LogFileName=ViewModelTests.trx"
       # PR 阶段仅做编译校验，合入 main 或手动触发后再执行全量打包、UI 检查与安装冒烟测试。
       - name: Build Windows app (PR check)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && !(github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation'))
         run: dotnet build Windows/SNNUAutoLogin.csproj -c Release -p:Platform=x64
       - name: Build Windows installer and portable archive
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
         shell: pwsh
         run: ./tools/release/build_release.ps1
       - name: Check self-contained dependencies
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
         shell: pwsh
         run: |
           $publish = Get-ChildItem artifacts/staging-*/SNNUAutoLogin-InstallerPayload-win-x64 -Directory | Select-Object -First 1
           python -X utf8 tools/ci/check_deps.py $publish.FullName
       - name: Light and dark WinUI window checks
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
         shell: pwsh
         run: |
           $publish = Get-ChildItem artifacts/staging-*/SNNUAutoLogin-InstallerPayload-win-x64 -Directory | Select-Object -First 1
           ./tools/ci/test_window_ui.ps1 -Executable (Join-Path $publish.FullName 'SNNUAutoLogin.exe')
       - name: Native icon transparency regression tests
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
         shell: pwsh
         run: |
           $publish = Get-ChildItem artifacts/staging-*/SNNUAutoLogin-InstallerPayload-win-x64 -Directory | Select-Object -First 1
           python tools/ci/test_icons.py $publish.FullName
       - name: Installer install, launch and uninstall smoke test
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
         shell: pwsh
         run: ./tools/ci/test_installer.ps1 -Installer (Resolve-Path artifacts/SNNUAutoLogin-Setup-*.exe)
-      - uses: actions/upload-artifact@v6
-        if: always() && github.event_name != 'pull_request'
+      - uses: actions/upload-artifact@v7
+        if: always() && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
         with:
           name: SNNUAutoLogin-Release-win-x64
           path: |

@@ -24,6 +24,7 @@ public interface IPlatformAgent
     string LogTag { get; }
     string RuntimeDirectory { get; }
     string SocketPath { get; }
+    string? RecoveryJournalPath => null;
     IAgentCredentials Credentials { get; }
     IAgentNetworkAccess Network { get; }
     string PasswordSaveFallbackMessage { get; }

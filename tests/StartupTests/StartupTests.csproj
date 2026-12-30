@@ -11,6 +11,9 @@
     <Compile Include="../../Windows/Services/StartupManager.cs" Link="StartupManager.cs" />
     <Compile Include="../../Shared/Services/PortalAccount.cs" Link="PortalAccount.cs" />
     <Compile Include="../../Shared/Services/LoginCoordinator.cs" Link="LoginCoordinator.cs" />
+    <Compile Include="../../Shared/Services/ExternalConnectivityMonitor.cs" Link="ExternalConnectivityMonitor.cs" />
+    <Compile Include="../../Shared/Services/RecoveryJournal.cs" Link="RecoveryJournal.cs" />
+    <Compile Include="../../Shared/Services/NetworkProbeService.cs" Link="NetworkProbeService.cs" />
     <Compile Include="../../Shared/Services/OperationLifetime.cs" Link="OperationLifetime.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />

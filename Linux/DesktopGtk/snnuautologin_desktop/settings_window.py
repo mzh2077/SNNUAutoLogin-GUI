@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import copy
+import time
 import uuid
 from typing import Any, Callable
 
@@ -252,6 +253,16 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._switch_reconnect.connect("notify::active", self._on_reconnect_toggled)
         group.add(self._switch_reconnect)
 
+        self._switch_unattended = Adw.SwitchRow(
+            title="无人值守外网恢复", subtitle="确认外网持续不可达时受控恢复认证"
+        )
+        self._switch_unattended.connect("notify::active", self._on_unattended_toggled)
+        group.add(self._switch_unattended)
+
+        self._switch_maintenance = Adw.SwitchRow(title="暂停自动恢复（1小时）", subtitle="保留健康检测，到期自动恢复")
+        self._switch_maintenance.connect("notify::active", self._on_maintenance_toggled)
+        group.add(self._switch_maintenance)
+
         self._switch_autostart = Adw.SwitchRow(
             title=S.Settings.auto_start, subtitle=S.Settings.auto_start_description
         )
@@ -293,6 +304,20 @@ class SettingsWindow(Adw.PreferencesWindow):
         self._save_switch(
             "autoReconnect", bool(self._switch_reconnect.get_active()), S.Main.settings_saved
         )
+
+    def _on_unattended_toggled(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        self._save_switch(
+            "unattendedRecoveryEnabled", bool(self._switch_unattended.get_active()), S.Main.settings_saved
+        )
+
+    def _on_maintenance_toggled(self, *_args: Any) -> None:
+        if self._syncing:
+            return
+        active = bool(self._switch_maintenance.get_active())
+        until = int(time.time()) + 3600 if active else 0
+        self._parent.submit_settings(lambda current: current.__setitem__("recoveryPauseUntilUnixSeconds", until), S.Main.settings_saved)
 
     def _on_autostart_toggled(self, *_args: Any) -> None:
         if self._syncing:
@@ -1093,6 +1118,8 @@ class SettingsWindow(Adw.PreferencesWindow):
                 self._combo_operator.set_selected(index)
 
             self._switch_reconnect.set_active(bool(settings.get("autoReconnect")))
+            self._switch_unattended.set_active(bool(settings.get("unattendedRecoveryEnabled", False)))
+            self._switch_maintenance.set_active(_int(settings.get("recoveryPauseUntilUnixSeconds"), 0) > int(time.time()))
             self._switch_autostart.set_active(bool(settings.get("autoStart")))
             self._switch_close.set_active(bool(settings.get("minimizeToTray", True)))
             notify_enabled = bool(

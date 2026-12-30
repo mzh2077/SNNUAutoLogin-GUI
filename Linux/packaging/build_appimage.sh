@@ -215,7 +215,7 @@ fi
 
 export XDG_DATA_DIRS="$here/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export PYTHONPATH="$here/usr/lib/snnuautologin/desktop${PYTHONPATH:+:$PYTHONPATH}"
-exec python3 -m snnuautologin_desktop "$@"
+exec python3 -B -m snnuautologin_desktop "$@"
 APPRUN
 chmod 0755 "$appdir/AppRun"
 sed -i "s|__SNNU_VERSION__|$pretty|g" "$appdir/AppRun"

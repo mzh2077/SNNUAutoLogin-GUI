@@ -27,6 +27,11 @@ struct SettingsPage: View {
             Section("自动化") {
                 Toggle("用户登录后自动启动", isOn: $model.autoStart)
                 Toggle("断线自动重连", isOn: $model.autoReconnect)
+                Toggle("无人值守外网恢复", isOn: $model.unattendedRecoveryEnabled)
+                Toggle("暂停自动恢复（1小时）", isOn: Binding(
+                    get: { model.recoveryPauseUntilUnixSeconds > Int64(Date().timeIntervalSince1970) },
+                    set: { model.recoveryPauseUntilUnixSeconds = $0 ? Int64(Date().timeIntervalSince1970) + 3600 : 0 }
+                ))
                 Stepper("巡检间隔（秒）：\(model.checkInterval)", value: $model.checkInterval, in: 4...120)
                 HStack {
                     Spacer()

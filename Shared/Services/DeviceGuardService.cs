@@ -91,6 +91,8 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private readonly Action _requestReauthenticate;
     private readonly Action<string> _log;
     private readonly Func<bool> _canEvaluate;
+    private readonly Func<IDisposable?>? _beginRecovery;
+    private readonly Func<CancellationToken, Task<IDisposable?>>? _waitRecovery;
     private readonly Func<int, CancellationToken, Task<bool?>>? _disconnect;
     private readonly TimeProvider _time;
 
@@ -148,7 +150,8 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         Action requestReauthenticate,
         Action<string> log, Func<bool>? canEvaluate = null,
         Func<int, CancellationToken, Task<bool?>>? disconnect = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null, Func<IDisposable?>? beginRecovery = null,
+        Func<CancellationToken, Task<IDisposable?>>? waitRecovery = null)
     {
         _store = store;
         _portal = portal;
@@ -157,6 +160,8 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         _requestReauthenticate = requestReauthenticate;
         _log = log;
         _canEvaluate = canEvaluate ?? (() => true);
+        _beginRecovery = beginRecovery;
+        _waitRecovery = waitRecovery;
         _disconnect = disconnect;
         _time = timeProvider ?? TimeProvider.System;
     }
@@ -316,7 +321,9 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         if (!_canEvaluate())
         {
             _failedProbeRounds = 0;
-            if (CurrentState() == DeviceGuardState.Probing)
+            // 恢复任务繁忙时不得发起处置，但冷却计时仍须正常结束。
+            var state = CurrentState();
+            if (state == DeviceGuardState.Probing || (state == DeviceGuardState.Cooldown && !IsCoolingDown()))
                 SetState(RestingState(), "等待评估");
             return;
         }
@@ -517,11 +524,15 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private async Task<bool> DisposeAndReauthenticateLockedAsync(int count, int port, CancellationToken ct, bool manual, int networkVersion)
     {
         if (_disposed) return false;
-        if (!manual && (!_canEvaluate() || !_store.Settings.DeviceGuardEnabled || IsCoolingDown()
+        if (!manual && (!_canEvaluate() || _store.Settings.IsRecoveryPaused(_time.GetUtcNow()) || !_store.Settings.DeviceGuardEnabled || IsCoolingDown()
             || CurrentState() == DeviceGuardState.Stopped || count <= Threshold
             || networkVersion != Volatile.Read(ref _networkVersion) || port != _effectivePort()))
             return false;
 
+        using var recovery = manual && _waitRecovery is not null
+            ? await _waitRecovery(ct).ConfigureAwait(false) : _beginRecovery?.Invoke();
+        if (_beginRecovery is not null && recovery is null) return false;
+        if (!manual && networkVersion != Volatile.Read(ref _networkVersion)) return false;
         SetState(DeviceGuardState.Disposing, $"正在断开本机连接（端口 {port}）");
 
         bool? disconnectResult = false;

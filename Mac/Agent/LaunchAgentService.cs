@@ -71,6 +71,13 @@ internal static class LaunchAgentService
                 </array>
                 <key>RunAtLoad</key>
                 <true/>
+                <key>KeepAlive</key>
+                <dict>
+                    <key>SuccessfulExit</key>
+                    <false/>
+                </dict>
+                <key>ThrottleInterval</key>
+                <integer>15</integer>
                 <key>ProcessType</key>
                 <string>Background</string>
                 <key>StandardOutPath</key>

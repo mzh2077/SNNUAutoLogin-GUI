@@ -60,6 +60,7 @@ public sealed partial class MainWindow : Window
     private WindowCloseHook? _closeHook;
     private ConnState _lastState = ConnState.Idle;
     private bool _uiReady;
+    private long _maintenancePauseUntil;
     private bool _uiBuilt;
     private bool _hiddenToTray;
     private bool _windowClosed;
@@ -1160,13 +1161,13 @@ public sealed partial class MainWindow : Window
                 string rhythm = _rt.Store.Settings.AutoReconnect
                     ? "校园网正常，正在自动保持在线"
                     : "校园网正常";
-                return new StateView("已连接", rhythm, "\uE73E", _theme.Success, false);
+                return new StateView("已连接", _rt.Coordinator.UnattendedHealthText ?? rhythm, "\uE73E", _theme.Success, false);
 
             case ConnState.Connecting:
                 return new StateView("正在认证", "正在向认证服务器提交账号信息…", "\uE895", _theme.Accent, true);
 
             case ConnState.Checking:
-                return new StateView("正在检测", "正在确认当前网络是否已经认证", "\uE72C", _theme.Accent, true);
+                return new StateView("正在检测", _rt.Coordinator.UnattendedHealthText ?? "正在确认当前网络是否已经认证", "\uE72C", _theme.Accent, true);
 
             case ConnState.CaptchaRequired:
                 return new StateView("正在认证", "需要输入图片验证码才能继续", "\uE8D7", _theme.Caution, false);
@@ -1276,6 +1277,9 @@ public sealed partial class MainWindow : Window
         AutoStartSwitch.IsOn = s.AutoStart && StartupManager.IsEnabled();
         QuickAutoStartSwitch.IsOn = AutoStartSwitch.IsOn;
         AutoReconnectSwitch.IsOn = s.AutoReconnect;
+        UnattendedRecoverySwitch.IsOn = s.UnattendedRecoveryEnabled;
+        _maintenancePauseUntil = s.RecoveryPauseUntilUnixSeconds;
+        MaintenancePauseSwitch.IsOn = s.IsRecoveryPaused(DateTimeOffset.UtcNow);
         QuickReconnectSwitch.IsOn = s.AutoReconnect;
         TraySwitch.IsOn = s.MinimizeToTray;
         LockKeepSwitch.IsOn = s.KeepAliveOnLock;
@@ -1328,6 +1332,8 @@ public sealed partial class MainWindow : Window
         AutoStartState.Text = AutoStartSwitch.IsOn ? "开" : "关";
         QuickAutoStartState.Text = QuickAutoStartSwitch.IsOn ? "开" : "关";
         AutoReconnectState.Text = AutoReconnectSwitch.IsOn ? "开" : "关";
+        UnattendedRecoveryState.Text = UnattendedRecoverySwitch.IsOn ? "开" : "关";
+        MaintenancePauseState.Text = MaintenancePauseSwitch.IsOn ? "开" : "关";
         QuickReconnectState.Text = QuickReconnectSwitch.IsOn ? "开" : "关";
         LockKeepState.Text = LockKeepSwitch.IsOn ? "开" : "关";
         TrayState.Text = TraySwitch.IsOn ? "开" : "关";
@@ -1351,7 +1357,7 @@ public sealed partial class MainWindow : Window
         foreach (var toggle in new[]
                  {
                      AutoStartSwitch, QuickAutoStartSwitch,
-                     AutoReconnectSwitch, QuickReconnectSwitch,
+                     AutoReconnectSwitch, QuickReconnectSwitch, UnattendedRecoverySwitch, MaintenancePauseSwitch,
                      LockKeepSwitch, TraySwitch,
                      ReauthenticateSwitch, DeviceGuardSwitch, WifiFailoverSwitch,
                      WifiFailoverKeepFallbackSwitch, DeviceGuardProbeProxySwitch
@@ -1529,6 +1535,19 @@ public sealed partial class MainWindow : Window
         {
             if (!_uiReady || _syncing) return;
             MirrorToggle(AutoReconnectSwitch, QuickReconnectSwitch);
+            SyncToggleLabels();
+            ScheduleSave();
+        };
+        UnattendedRecoverySwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady || _syncing) return;
+            SyncToggleLabels();
+            ScheduleSave();
+        };
+        MaintenancePauseSwitch.Toggled += (_, _) =>
+        {
+            if (!_uiReady || _syncing) return;
+            _maintenancePauseUntil = MaintenancePauseSwitch.IsOn ? DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() : 0;
             SyncToggleLabels();
             ScheduleSave();
         };
@@ -2107,6 +2126,8 @@ public sealed partial class MainWindow : Window
             ? (int)Math.Clamp(double.IsFinite(interval) ? Math.Round(interval) * multiplier : 24, 1, 8760)
             : 0;
         s.AutoReconnect = AutoReconnectSwitch.IsOn;
+        s.UnattendedRecoveryEnabled = UnattendedRecoverySwitch.IsOn;
+        s.RecoveryPauseUntilUnixSeconds = _maintenancePauseUntil;
         s.MinimizeToTray = TraySwitch.IsOn;
         s.KeepAliveOnLock = LockKeepSwitch.IsOn;
 

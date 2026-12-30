@@ -18,6 +18,8 @@ public enum ConnState
 }
 
 /// <summary>连接状态机：定时巡检出口认证状态，掉线自动重新登录，开机网络未就绪时指数退避。</summary>
+public enum PortalHealthState { Unknown, Authenticated, Unauthenticated, Unreachable }
+
 public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
 {
     private const int IdleDelaySeconds = 30;      // 没配账号 / 关了自动重连时的慢速巡检
@@ -29,6 +31,16 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private readonly ICredentialSource _store;
     private readonly IEventDispatcher _dispatcher;
     private readonly TimeProvider _time;
+    private readonly ExternalConnectivityMonitor? _externalMonitor;
+    private readonly RecoveryJournal? _journal;
+    private readonly Func<bool>? _canRecoverExternal;
+    private readonly Func<IDisposable?>? _beginRecovery;
+    private readonly Action? _authenticationAttempted;
+    private readonly Func<bool>? _autoRecoveryBusy;
+    private Task? _externalLoop;
+    private int _healthEpoch;
+    private int _externalPending;
+    private TaskCompletionSource<object?>? _externalWake;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     private readonly OperationLifetime _operations = new();
@@ -49,6 +61,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
 
     /// <summary>有守卫要求强制重新认证：下一轮不能走「已在线」的快捷路径。</summary>
     private int _forceRelogin;
+    private int _forcedRecoveryActive;
+    public bool RecoveryAuthenticationPending => Volatile.Read(ref _forceRelogin) != 0 || Volatile.Read(ref _forcedRecoveryActive) != 0;
     private DateTimeOffset _periodicAnchor;
     private int _periodicHours;
 
@@ -61,7 +75,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             _periodicHours = hours;
             _periodicAnchor = now;
         }
-        if (hours == 0 || _suppressAuto || _awaitingCaptcha || !HasEffectiveCredentials()
+        if (hours == 0 || _suppressAuto || RecoveryPaused || _awaitingCaptcha || (_autoRecoveryBusy?.Invoke() ?? false) || !HasEffectiveCredentials()
             || now - _periodicAnchor < TimeSpan.FromHours(hours)) return false;
         // Advance before attempting: failures use normal reconnect backoff, not repeated forced logins.
         _periodicAnchor = now;
@@ -75,6 +89,47 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private readonly IPortalPortDiscovery? _ports;
 
     public ConnState State { get; private set; } = ConnState.Idle;
+    private volatile PortalHealthState _portalHealth;
+    public PortalHealthState PortalHealth
+    {
+        get => _portalHealth;
+        private set
+        {
+            if (_portalHealth == value) return;
+            _portalHealth = value;
+            _journal?.ObservePortal(_time.GetUtcNow(), value);
+        }
+    }
+    public bool RecoveryPaused => _store.Settings.IsRecoveryPaused(_time.GetUtcNow());
+    public ExternalHealthSnapshot ExternalHealth => _externalMonitor is null || !_store.Settings.UnattendedRecoveryEnabled
+        ? new(ExternalHealthState.Disabled, Volatile.Read(ref _healthEpoch), null)
+        : _externalMonitor.Snapshot(Volatile.Read(ref _healthEpoch));
+    public string? UnattendedHealthText
+    {
+        get
+        {
+            var health = ExternalHealth.State;
+            if (health == ExternalHealthState.Disabled) return RecoveryPaused ? "维护暂停：暂时不执行自动恢复" : null;
+            string portal = PortalHealth switch
+            {
+                PortalHealthState.Authenticated => "已认证",
+                PortalHealthState.Unauthenticated => "未认证",
+                PortalHealthState.Unreachable => "不可达",
+                _ => "待确认"
+            };
+            string external = health switch
+            {
+                ExternalHealthState.Reachable => "可达",
+                ExternalHealthState.Unreachable => "持续不可达",
+                ExternalHealthState.SuspectedOutage => "异常待确认",
+                ExternalHealthState.Misconfigured => "探测目标不足",
+                _ => "待验证"
+            };
+            return $"门户：{portal} · 外网：{external}" + (RecoveryPaused ? " · 维护暂停" : "")
+                + (_journal?.Snapshot(0).PersistenceHealthy == false ? " · 恢复记录不可写" : "");
+        }
+    }
+
     public Operator ActiveOperator
     {
         get
@@ -113,7 +168,12 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     public bool PeriodicPaused
     {
         get => _periodicPaused;
-        set => _periodicPaused = value;
+        set
+        {
+            if (_periodicPaused == value) return;
+            _periodicPaused = value;
+            WakeExternalMonitor();
+        }
     }
 
     public event Action<ConnState, LoginResult?>? StateChanged;
@@ -143,7 +203,10 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         IConnectionProfileResolver? resolver,
         IPortalPortDiscovery? ports,
         bool launchedAtStartup = false, PortalClient? client = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null, INetworkProbe? externalProbe = null,
+        Func<bool>? canRecoverExternal = null, Func<IDisposable?>? beginRecovery = null,
+        Action? authenticationAttempted = null, Func<bool>? autoRecoveryBusy = null,
+        RecoveryJournal? recoveryJournal = null)
     {
         _client = client ?? new PortalClient();
         _client.Diagnostics += ForwardDiagnostic;
@@ -151,6 +214,12 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         _store = store;
         _dispatcher = dispatcher;
         _time = timeProvider ?? TimeProvider.System;
+        _journal = recoveryJournal;
+        _externalMonitor = externalProbe is null ? null : new ExternalConnectivityMonitor(externalProbe, recoveryJournal);
+        _canRecoverExternal = canRecoverExternal;
+        _beginRecovery = beginRecovery;
+        _authenticationAttempted = authenticationAttempted;
+        _autoRecoveryBusy = autoRecoveryBusy;
         _periodicHours = Math.Clamp(store.Settings.ReauthenticateIntervalHours, 0, 8760);
         _periodicAnchor = _time.GetUtcNow();
         _resolver = resolver;
@@ -158,8 +227,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         _startupLoginPending = launchedAtStartup && store.Settings.AutoStart;
     }
 
-    private bool AutoLoginAllowed => _store.Settings.AutoReconnect
-        || (_startupLoginPending && _store.Settings.AutoStart);
+    private bool AutoLoginAllowed => !RecoveryPaused && (_store.Settings.AutoReconnect
+        || (_startupLoginPending && _store.Settings.AutoStart));
 
     /// <summary>开机认证成功前持续重试；成功后的掉线认证由自动重连开关控制。</summary>
     private bool AutoReady =>
@@ -177,6 +246,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         if (_disposed || _loop is not null) return;
         _failures = 0;
         _loop = RunUntilShutdownAsync();
+        if (_externalMonitor is not null) _externalLoop = RunExternalUntilShutdownAsync();
     }
 
     private async Task RunUntilShutdownAsync()
@@ -193,6 +263,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     public void InvalidateNetwork()
     {
         Interlocked.Increment(ref _networkVersion);
+        PortalHealth = PortalHealthState.Unknown;
+        InvalidateExternalHealth();
         RequestImmediateCheck();
     }
 
@@ -213,9 +285,14 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     /// 守卫那边正拿着自己的锁，如果这里去取协调器的锁就会形成「守卫等协调器、协调器等守卫」的环，
     /// 无锁唤醒从根上避免了这种死锁。
     /// </summary>
-    public void RequestReauthenticate()
+    public void RequestReauthenticate() => QueueReauthentication(completeInFlight: false);
+
+    // 已经执行断开/切网的恢复事务必须完成认证，即使此时用户开启维护暂停。
+    internal void CompleteRecoveryAuthentication() => QueueReauthentication(completeInFlight: true);
+
+    private void QueueReauthentication(bool completeInFlight)
     {
-        Interlocked.Exchange(ref _forceRelogin, 1);
+        Interlocked.Or(ref _forceRelogin, completeInFlight ? 2 : 1);
         Interlocked.Exchange(ref _pendingCheck, 1);
         Volatile.Read(ref _wake)?.TrySetResult(null);
     }
@@ -251,6 +328,110 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         {
             _gate.Release();
         }
+    }
+
+    // 外网探测独立于登录临界区与认证退避。
+    private async Task RunExternalUntilShutdownAsync()
+    {
+        using var operation = _operations.TryEnter();
+        if (operation is null || _externalMonitor is null) return;
+        var ct = operation.Token;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await ObserveExternalHealthAsync(ct).ConfigureAwait(false);
+                if (!await WaitForExternalCheckAsync(ct).ConfigureAwait(false)) return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex)
+            {
+                LogLine($"外网探测异常：{ex.Message}");
+                if (!await WaitForExternalCheckAsync(ct).ConfigureAwait(false)) return;
+            }
+        }
+    }
+
+    internal async Task ObserveExternalHealthAsync(CancellationToken ct)
+    {
+        if (_periodicPaused || !_store.Settings.UnattendedRecoveryEnabled || _externalMonitor is null) return;
+        int epoch = Volatile.Read(ref _healthEpoch);
+        var previous = ExternalHealth.State;
+        await _externalMonitor.ObserveAsync(_store.Settings, epoch, _time.GetUtcNow(), ct).ConfigureAwait(false);
+        if (epoch == Volatile.Read(ref _healthEpoch))
+        {
+            _journal?.ObserveExternal(_time.GetUtcNow(), ExternalHealth.State);
+            if (previous != ExternalHealth.State) RequestImmediateCheck();
+        }
+    }
+
+    private async Task<bool> WaitForExternalCheckAsync(CancellationToken ct)
+    {
+        if (Interlocked.Exchange(ref _externalPending, 0) == 1) return true;
+        var wake = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref _externalWake, wake);
+        if (Interlocked.Exchange(ref _externalPending, 0) == 1)
+        {
+            Volatile.Write(ref _externalWake, null);
+            return true;
+        }
+
+        using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try
+        {
+            await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(30), _time, delayCts.Token), wake.Task)
+                .ConfigureAwait(false);
+            return !ct.IsCancellationRequested;
+        }
+        finally
+        {
+            Volatile.Write(ref _externalWake, null);
+            delayCts.Cancel();
+        }
+    }
+
+    private void WakeExternalMonitor()
+    {
+        Interlocked.Exchange(ref _externalPending, 1);
+        Volatile.Read(ref _externalWake)?.TrySetResult(null);
+    }
+
+    private void InvalidateExternalHealth()
+    {
+        Interlocked.Increment(ref _healthEpoch);
+        WakeExternalMonitor();
+    }
+
+    private void ApplyPortalOnline(LoginResult result)
+    {
+        switch (ExternalHealth.State)
+        {
+            case ExternalHealthState.Disabled:
+            case ExternalHealthState.Reachable:
+                SetState(ConnState.Online, result);
+                break;
+            case ExternalHealthState.Misconfigured:
+                SetState(ConnState.Failed, LoginResult.Fail("门户已认证，但外网检测需要至少两个独立有效目标"));
+                break;
+            case ExternalHealthState.Unreachable:
+                SetState(ConnState.Failed, LoginResult.Fail("门户已认证，但外网持续不可达"));
+                break;
+            default:
+                SetState(ConnState.Checking, result);
+                break;
+        }
+    }
+
+    private void ReportAuthenticationSucceeded(LoginResult result)
+    {
+        PortalHealth = PortalHealthState.Authenticated;
+        _journal?.Record(_time.GetUtcNow(), RecoveryEventKind.AuthenticationSucceeded, "认证成功，外网状态需独立核验");
+        // 新会话不能继承旧会话的健康观测结果。
+        if (ExternalHealth.State != ExternalHealthState.Disabled)
+            InvalidateExternalHealth();
+        ApplyPortalOnline(result);
+        if (ExternalHealth.State != ExternalHealthState.Disabled)
+            RequestImmediateCheck();
     }
 
     private async Task RunAsync(CancellationToken ct)
@@ -310,7 +491,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
 
         if (State == ConnState.Online)
         {
-            delay = TimeSpan.FromSeconds(Math.Max(4, _store.Settings.CheckIntervalSeconds));
+            delay = TimeSpan.FromSeconds(_portalDown ? 30 : Math.Max(4, _store.Settings.CheckIntervalSeconds));
         }
         else if (!AutoReady)
         {
@@ -444,6 +625,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         }
         finally
         {
+            Volatile.Write(ref _forcedRecoveryActive, 0);
             _gate.Release();
         }
     }
@@ -458,14 +640,17 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         int port = profile.Port;
 
         bool periodic = PeriodicReauthenticationDue();
-        bool forced = Interlocked.Exchange(ref _forceRelogin, 0) == 1;
+        int request = Interlocked.Exchange(ref _forceRelogin, 0);
+        bool forced = request != 0;
+        if (forced) Volatile.Write(ref _forcedRecoveryActive, 1);
+        bool completeInFlight = (request & 2) != 0;
         bool force = forced || periodic;
 
         // 强制重登的意图还没被执行就提前返回时（网络切换、Portal 不可达、等验证码……），
         // 把标志放回去，否则「守卫要求重新认证」会在这一轮里悄悄丢掉。
         void RestoreForce()
         {
-            if (forced) Interlocked.Exchange(ref _forceRelogin, 1);
+            if (forced) Interlocked.Or(ref _forceRelogin, request);
         }
 
         var status = await _client.GetStatusAsync(port, ct).ConfigureAwait(false);
@@ -476,19 +661,77 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             return (true, false);
         }
         LastCheckAt = _time.GetLocalNow().DateTime;
+        PortalHealth = status.Success ? PortalHealthState.Authenticated
+            : IsPortalDownMessage(status.Message) ? PortalHealthState.Unreachable : PortalHealthState.Unauthenticated;
 
+        _journal?.ObserveMaintenance(_time.GetUtcNow(), RecoveryPaused);
+        // 维护期间继续观察状态，但丢弃自动恢复请求，不积攒过时的断网动作。
+        if (RecoveryPaused && !completeInFlight)
+        {
+            _portalDown = PortalHealth == PortalHealthState.Unreachable;
+            if (status.Success) ApplyPortalOnline(status);
+            else if (_awaitingCaptcha) SetState(ConnState.CaptchaRequired, LastResult);
+            else if (ExternalHealth.State == ExternalHealthState.Reachable) SetState(ConnState.Online, status);
+            else SetState(_portalDown ? ConnState.Failed : ConnState.Offline, status);
+            return (true, _portalDown);
+        }
+
+        using var recovery = status.Success && !force && ExternalHealth.State == ExternalHealthState.Unreachable
+            && !_suppressAuto && AutoLoginAllowed && HasEffectiveCredentials() && !_awaitingCaptcha
+            && (_canRecoverExternal?.Invoke() ?? true)
+            ? _beginRecovery?.Invoke() : null;
+        bool externalRepair = false;
         if (status.Success && !force)
         {
             _startupLoginPending = false;
             NoteIdleReason(null);
-            if (_awaitingCaptcha) ClearCaptcha();   // 用户在浏览器里登上了，面板该收起来
+            if (_awaitingCaptcha) ClearCaptcha();
             _portalDown = false;
-            SetState(ConnState.Online, status);
-            return (true, false);
+            int healthEpoch = Volatile.Read(ref _healthEpoch);
+            if (_externalMonitor is not null && ExternalHealth.State == ExternalHealthState.Unreachable
+                && !_suppressAuto && AutoLoginAllowed && HasEffectiveCredentials() && !_awaitingCaptcha
+                && (_canRecoverExternal?.Invoke() ?? true)
+                && (_beginRecovery is null || recovery is not null)
+                && _externalMonitor.TryClaimRepair(healthEpoch, _time.GetUtcNow()))
+            {
+                SetState(ConnState.Connecting, status);
+                LogLine("外网连续不可达，尝试恢复本机认证会话…");
+                _authenticationAttempted?.Invoke();
+                bool disconnected = await _client.DisconnectAsync(port, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                if (networkVersion != Volatile.Read(ref _networkVersion))
+                {
+                    AbortConnecting();
+                    return (true, false);
+                }
+                if (!disconnected)
+                {
+                    _journal?.Record(_time.GetUtcNow(), RecoveryEventKind.ExternalDisconnectFailed, "断开本机认证失败");
+                    SetState(ConnState.Failed, LoginResult.Fail("恢复失败：未能断开本机原认证会话"));
+                    return (false, false);
+                }
+                externalRepair = true;
+                force = true;
+            }
+
+            if (!externalRepair)
+            {
+                ApplyPortalOnline(status);
+                // 外网监测使用独立节奏，不消耗认证失败退出后的退避次数。
+                return (true, false);
+            }
         }
 
+        using var periodicRecovery = periodic && status.Success && !_awaitingCaptcha ? _beginRecovery?.Invoke() : null;
         if (periodic && status.Success && !_awaitingCaptcha)
         {
+            if (_beginRecovery is not null && periodicRecovery is null)
+            {
+                _periodicAnchor = _time.GetUtcNow() - TimeSpan.FromHours(_periodicHours);
+                RestoreForce();
+                ApplyPortalOnline(status);
+                return (true, false);
+            }
             LogLine("定时重新认证到期，正在断开原连接…");
             bool disconnected = await _client.DisconnectAsync(port, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
@@ -514,6 +757,11 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             RestoreForce();
             NoteIdleReason("portal");
             _portalDown = true;
+            if (ExternalHealth.State == ExternalHealthState.Reachable)
+            {
+                SetState(ConnState.Online, status);
+                return (true, true);
+            }
             SetState(ConnState.Failed, status);
             return (false, true);
         }
@@ -533,7 +781,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         var account = profile.Account;
         var password = profile.Password;
 
-        if (_suppressAuto || (!AutoLoginAllowed && !force)
+        if (_suppressAuto || (!force && (_autoRecoveryBusy?.Invoke() ?? false)) || (!AutoLoginAllowed && !force)
             || string.IsNullOrWhiteSpace(account) || string.IsNullOrEmpty(password))
         {
             RestoreForce();
@@ -542,11 +790,21 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             return (true, false);
         }
 
+        // 普通及定时认证也需要协调权；守卫/故障转移发出的强制认证由其自身租约负责。
+        bool needsOwnLease = !forced && !externalRepair && periodicRecovery is null;
+        using var ordinaryRecovery = needsOwnLease ? _beginRecovery?.Invoke() : null;
+        if (needsOwnLease && _beginRecovery is not null && ordinaryRecovery is null)
+        {
+            RestoreForce();
+            return (true, false);
+        }
+
         NoteIdleReason(null);
         if (force) LogLine("收到重新认证请求，正在重新登录…");
         SetState(ConnState.Connecting, status);
         LogLine("检测到未认证，正在自动登录…");
 
+        _authenticationAttempted?.Invoke();
         var r = await _client
             .LoginAsync(port, account, password, profile.Operator, ct, force)
             .ConfigureAwait(false);
@@ -563,8 +821,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             _startupLoginPending = false;
             _periodicAnchor = _time.GetUtcNow();
             _portalDown = false;
-            SetState(ConnState.Online, r);
-            LogLine($"登录成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
+            ReportAuthenticationSucceeded(r);
+            LogLine($"认证成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
             return (true, false);
         }
 
@@ -576,6 +834,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         }
 
         bool loginPortalDown = IsPortalDownMessage(r.Message);
+        PortalHealth = loginPortalDown ? PortalHealthState.Unreachable : PortalHealthState.Unauthenticated;
         _portalDown = loginPortalDown;
         SetState(ConnState.Failed, r);
         LogLine($"登录失败：{r.Message}");
@@ -606,6 +865,12 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         var ct = operation.Token;
         try
         {
+            using var recovery = _beginRecovery?.Invoke();
+            if (_beginRecovery is not null && recovery is null)
+            {
+                LogLine("其他自动恢复正在进行，请稍后重试手动连接");
+                return;
+            }
             int networkVersion = Volatile.Read(ref _networkVersion);
             var profile = await ResolveProfileAsync(ct).ConfigureAwait(false);
             if (networkVersion != Volatile.Read(ref _networkVersion)) return;
@@ -654,6 +919,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             }
             LogLine("正在登录…");
 
+            _authenticationAttempted?.Invoke();
             var r = await _client.LoginAsync(port, account, password, profile.Operator, ct,
                 force: reconnect || switchOutlet is not null).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
@@ -669,7 +935,9 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 _portalDown = false;
                 ClearCaptcha();
                 _periodicAnchor = _time.GetUtcNow();
-                SetState(ConnState.Online, r);
+                // 用户显式完成当前网络的认证后，无须再执行旧的排队重登。
+                Interlocked.Exchange(ref _forceRelogin, 0);
+                ReportAuthenticationSucceeded(r);
                 LogLine(r.AlreadyOnline ? "当前已在线" : $"登录成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
             }
             else if (r.NeedCaptcha)
@@ -768,6 +1036,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             SetState(ConnState.Connecting, null);
             LogLine("正在提交验证码…");
 
+            _authenticationAttempted?.Invoke();
             var r = await _client
                 .LoginAsync(profile.Port, account, profile.Password, profile.Operator, code.Trim(), ct)
                 .ConfigureAwait(false);
@@ -786,8 +1055,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 _portalDown = false;
                 ClearCaptcha();
                 _periodicAnchor = _time.GetUtcNow();
-                SetState(ConnState.Online, r);
-                LogLine($"登录成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
+                ReportAuthenticationSucceeded(r);
+                LogLine($"认证成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
                 return r;
             }
 
@@ -926,6 +1195,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         catch (OperationCanceledException) { }
         finally
         {
+            Volatile.Write(ref _forcedRecoveryActive, 0);
             _gate.Release();
         }
     }
@@ -962,8 +1232,10 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 return $"刷新失败：{status.Message}";
 
             LastCheckAt = _time.GetLocalNow().DateTime;
+            PortalHealth = status.Success ? PortalHealthState.Authenticated : PortalHealthState.Unauthenticated;
             _portalDown = false;
-            SetState(status.Success ? ConnState.Online : ConnState.Offline, status);
+            if (status.Success) ApplyPortalOnline(status);
+            else SetState(ConnState.Offline, status);
             return null;
         }
         catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
@@ -1024,8 +1296,10 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         _disposed = true;
         var stopping = _operations.StopAsync();
         Volatile.Read(ref _wake)?.TrySetResult(null);
+        Volatile.Read(ref _externalWake)?.TrySetResult(null);
         await stopping.ConfigureAwait(false);
         if (_loop is not null) await _loop.ConfigureAwait(false);
+        if (_externalLoop is not null) await _externalLoop.ConfigureAwait(false);
 
         if (_ownsClient) _client.Dispose();
         _client.Diagnostics -= ForwardDiagnostic;

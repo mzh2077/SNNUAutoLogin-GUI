@@ -70,6 +70,10 @@
     <string name="quick_autostart_desc">开机后自动启动后台服务</string>
     <string name="quick_reconnect">掉线自动重连</string>
     <string name="quick_reconnect_desc">掉线后自动重新登录</string>
+    <string name="unattended_recovery">无人值守外网恢复</string>
+    <string name="unattended_recovery_desc">确认外网持续不可达时受控恢复认证，需开启掉线自动重连</string>
+    <string name="maintenance_pause">暂停自动恢复（1小时）</string>
+    <string name="maintenance_pause_desc">保留健康检测，到期恢复自动操作，允许人工连接</string>
 
     <string name="section_devices">在线设备</string>
     <string name="device_summary_idle">在线设备：尚未读取</string>

@@ -31,10 +31,12 @@ public sealed class WifiFailoverTests
         public Func<AvailableWifiNetwork, bool>? OnConnect { get; set; }
         public List<string> ConnectAttempts { get; } = new();
         public int ScanCalls { get; private set; }
+        public Action? OnScan { get; set; }
 
         public Task<IReadOnlyList<AvailableWifiNetwork>> ScanAsync(CancellationToken ct)
         {
             ScanCalls++;
+            OnScan?.Invoke();
             return Task.FromResult(Available);
         }
 
@@ -236,6 +238,69 @@ public sealed class WifiFailoverTests
         switcher.Access = new NetworkAccessInfo { Kind = NetworkAccessKind.Wired };
         service.NotifyExternalNetworkChanged();
         Assert.False(service.IsSuppressed("SNNU-A"));
+    }
+
+    [Fact]
+    public async Task EnginePauseAndLeaseBlockAutomaticNetworkChange()
+    {
+        var store = new MemoryCredentialSource();
+        var time = new FastForwardTimeProvider();
+        await using var engine = new AutoLoginEngine(store, new FakeNetworkAccess(), EventDispatcher.Inline, timeProvider: time);
+        engine.SetPeriodicPaused(true);
+        Assert.True(engine.Coordinator.PeriodicPaused);
+        Assert.True(engine.Guard.PeriodicPaused);
+        Assert.True(engine.Failover.PeriodicPaused);
+        Assert.Null(engine.TryBeginAutomaticNetworkChange());
+        engine.SetPeriodicPaused(false);
+        store.Settings.RecoveryPauseUntilUnixSeconds = time.GetUtcNow().AddHours(1).ToUnixTimeSeconds();
+        Assert.Null(engine.TryBeginAutomaticNetworkChange());
+        store.Settings.RecoveryPauseUntilUnixSeconds = 0;
+        using (var lease = engine.TryBeginAutomaticNetworkChange())
+        {
+            Assert.NotNull(lease);
+            Assert.Null(engine.TryBeginAutomaticNetworkChange());
+        }
+        using var next = engine.TryBeginAutomaticNetworkChange();
+        Assert.NotNull(next);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Service_PauseDuringScanOrSwitchDoesNotStartAnotherSwitch(bool pauseDuringScan)
+    {
+        var time = new FastForwardTimeProvider();
+        var store = new MemoryCredentialSource
+        {
+            Settings = new AppSettings
+            {
+                WifiFailoverEnabled = true,
+                WifiFailoverRounds = 2,
+                ConnectionRules = new List<ConnectionRule> { SsidRule("r1", "SNNU-A"), SsidRule("r2", "SNNU-B"), SsidRule("r3", "SNNU-C") }
+            }
+        };
+        void Pause() => store.Settings.RecoveryPauseUntilUnixSeconds = time.GetUtcNow().AddHours(1).ToUnixTimeSeconds();
+        var switcher = new FakeWifiSwitcher
+        {
+            Available = new List<AvailableWifiNetwork> { Net("SNNU-A", isConnected: true), Net("SNNU-B"), Net("SNNU-C") },
+            OnScan = pauseDuringScan ? Pause : null,
+            OnConnect = _ => { Pause(); return true; }
+        };
+        int notified = 0;
+        await using var service = new WifiFailoverService(store, new FakeNetworkProbe { Result = false },
+            switcher, () => notified++, timeProvider: time);
+        await service.EvaluateAsync();
+        await service.EvaluateAsync();
+        if (pauseDuringScan)
+        {
+            Assert.Empty(switcher.ConnectAttempts);
+            Assert.Equal(0, notified);
+        }
+        else
+        {
+            Assert.Equal(ExpectedSwitchB, switcher.ConnectAttempts);
+            Assert.Equal(1, notified);
+        }
     }
 
     [Fact]

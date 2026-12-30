@@ -10,10 +10,10 @@
 #define AppName        "SNNU 校园网助手"
 #define AppNameEn      "SNNUAutoLogin"
 #ifndef AppVer
-  #define AppVer       "2.2.1"
+  #define AppVer       "2.3.1"
 #endif
 #ifndef AppVerFull
-  #define AppVerFull   "2.2.1.0"
+  #define AppVerFull   "2.3.1.0"
 #endif
 #ifndef AppExe
   #define AppExe       "SNNUAutoLogin.exe"

@@ -5,14 +5,18 @@ on:
     branches: [main]
     paths:
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Mac/**'
       - 'Shared/**'
+      - 'tools/release/check_versions.py'
       - 'docs/branding/icons-v2/macos/**'
       - '.github/workflows/macos.yml'
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Mac/**'
       - 'Shared/**'
@@ -31,16 +35,25 @@ concurrency:
 permissions:
   contents: read
 
+# Configure Git's initial branch instead of suppressing its default-branch hint.
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@v7
         with:
-          dotnet-version: 8.0.x
-      - name: Show toolchains
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Verify version and toolchains
         run: |
+          python3 tools/release/check_versions.py
           swift --version
           dotnet --version
           uname -m
@@ -91,15 +104,15 @@ jobs:
         run: swift test --package-path Mac/App
       # PR 阶段仅做编译校验，合入 main 或手动触发后再打自包含 .app 与 zip。
       - name: Build Swift app (PR check)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && !(github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation'))
         run: swift build -c release --package-path Mac/App
       - name: Package app bundle
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
         env:
           PACKAGE_VERSION: ${{ steps.version.outputs.value }}
         run: bash Mac/packaging/build_app.sh "$PACKAGE_VERSION"
       - name: Verify bundle
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
         shell: bash
         run: |
           app="artifacts/macos/SNNUAutoLogin.app"
@@ -111,8 +124,8 @@ jobs:
           (cd artifacts/macos && shasum -a 256 -c SHA256SUMS.txt)
           ls -lh artifacts/macos
       - name: Upload artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v6
+        if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
+        uses: actions/upload-artifact@v7
         with:
           name: SNNUAutoLogin-macOS-${{ steps.version.outputs.value }}
           path: artifacts/macos/*

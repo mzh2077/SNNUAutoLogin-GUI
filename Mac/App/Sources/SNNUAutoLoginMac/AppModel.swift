@@ -47,6 +47,8 @@ final class AppModel: ObservableObject {
     @Published var savePassword = true
     @Published var autoStart = false
     @Published var autoReconnect = false
+    @Published var unattendedRecoveryEnabled = false
+    @Published var recoveryPauseUntilUnixSeconds: Int64 = 0
     @Published var checkInterval = 8
     @Published var guardEnabled = false
     @Published var guardThreshold = 2
@@ -166,6 +168,8 @@ final class AppModel: ObservableObject {
         operatorValue = saved.operatorValue
         autoStart = saved.autoStart
         autoReconnect = saved.autoReconnect
+        unattendedRecoveryEnabled = saved.unattendedRecoveryEnabled
+        recoveryPauseUntilUnixSeconds = saved.recoveryPauseUntilUnixSeconds
         checkInterval = saved.checkIntervalSeconds
         guardEnabled = saved.deviceGuardEnabled
         guardThreshold = saved.deviceGuardThreshold
@@ -466,10 +470,14 @@ final class AppModel: ObservableObject {
     func saveAutomation() async {
         let start = autoStart
         let reconnect = autoReconnect
+        let unattendedRecovery = unattendedRecoveryEnabled
+        let pauseUntil = recoveryPauseUntilUnixSeconds
         let interval = min(120, max(4, checkInterval))
         _ = await submitSettings(mutate: { settings in
             settings.autoStart = start
             settings.autoReconnect = reconnect
+            settings.unattendedRecoveryEnabled = unattendedRecovery
+            settings.recoveryPauseUntilUnixSeconds = pauseUntil
             settings.checkIntervalSeconds = interval
         }, done: "自动化设置已保存")
     }

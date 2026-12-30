@@ -129,6 +129,8 @@ internal static class LinuxCli
                 case "operator": settings.Operator = ParseOperator(value); break;
                 case "autostart": settings.AutoStart = ParseBool(value); break;
                 case "reconnect": settings.AutoReconnect = ParseBool(value); break;
+                case "unattended-recovery": settings.UnattendedRecoveryEnabled = ParseBool(value); break;
+                case "maintenance": settings.RecoveryPauseUntilUnixSeconds = ParseBool(value) ? DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds() : 0; break;
                 case "interval": settings.CheckIntervalSeconds = ParseNumber(value); break;
                 case "guard": settings.DeviceGuardEnabled = ParseBool(value); break;
                 case "guard-threshold": settings.DeviceGuardThreshold = ParseNumber(value); break;
@@ -228,6 +230,14 @@ internal static class LinuxCli
             Console.WriteLine($"{status.State}  {status.Detail}  {status.EffectiveRule}  端口 {status.Port}");
             Console.WriteLine($"{status.Network.Kind} {status.Network.Ssid}  {status.CredentialStatus}");
             Console.WriteLine($"守卫：{status.Guard.LastMessage}");
+            if (status.HealthDetail is { Length: > 0 }) Console.WriteLine(status.HealthDetail);
+            if (status.RecoveryHistory is { } history)
+            {
+                if (history.LastHealthyAt is { } healthy) Console.WriteLine($"最近外网正常：{healthy.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
+                if (history.LastExternalRepairAt is { } repair) Console.WriteLine($"最近自动恢复：{repair.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
+                if (!history.PersistenceHealthy) Console.WriteLine("恢复历史不可写，自动断开重认证已暂停。");
+                foreach (var item in history.Events.TakeLast(5)) Console.WriteLine($"[恢复历史 {item.At.ToLocalTime():MM-dd HH:mm}] {item.Detail}");
+            }
             if (status.AwaitingCaptcha) Console.WriteLine("需要验证码，请运行 captcha save FILE 和 captcha submit。");
         }
         if (reply.Devices is not null)

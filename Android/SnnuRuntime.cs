@@ -27,6 +27,7 @@ public sealed class SnnuRuntime
     private readonly object _logGate = new();
     private bool _started;
     private bool _backgroundStopped;
+    private bool _powerPaused;
 
     public static SnnuRuntime Get(Context context)
     {
@@ -74,7 +75,8 @@ public sealed class SnnuRuntime
             allowDefaultRulePassword: true,
             launchedAtStartup: false,
             guardLog: text => AddEvent(_context.GetString(Resource.String.event_guard_prefix) + (text ?? "")),
-            wifiSwitcher: new AndroidWifiSwitcher(Access));
+            wifiSwitcher: new AndroidWifiSwitcher(Access),
+            recoveryJournalPath: demoMode ? null : System.IO.Path.Combine(context.FilesDir!.AbsolutePath, "recovery-history.json"));
 
         Coordinator.StateChanged += (_, _) => StateChanged?.Invoke();
         Coordinator.CaptchaChanged += () => CaptchaChanged?.Invoke();
@@ -84,7 +86,11 @@ public sealed class SnnuRuntime
         Guard.Changed += status => RunOnMain(() => GuardChanged?.Invoke(status));
 
         if (!demoMode)
+        {
+            foreach (var item in Engine.Journal.Snapshot().Events)
+                AddEvent($"[恢复历史 {item.At.ToLocalTime():MM-dd HH:mm}] {item.Detail}");
             AddEvent(_context.GetString(Resource.String.event_app_start));
+        }
     }
 
     public AndroidCredentials Store { get; }
@@ -149,8 +155,15 @@ public sealed class SnnuRuntime
     {
         if (!_backgroundStopped) return;
         _backgroundStopped = false;
-        Engine.SetPeriodicPaused(false);
+        Engine.SetPeriodicPaused(_powerPaused);
         AddEvent(_context.GetString(Resource.String.event_background_resumed));
+    }
+
+    // 前台服务重建时重新应用实际电源状态，且不能覆盖用户明确停止后台的决定。
+    public void SetPowerPaused(bool paused)
+    {
+        _powerPaused = paused;
+        Engine.SetPeriodicPaused(_backgroundStopped || paused);
     }
 
     public void RunOnMain(Action action)

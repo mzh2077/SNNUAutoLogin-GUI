@@ -11,7 +11,7 @@ namespace SNNUAutoLogin.Services;
 /// 当存在启用的「无线（指定 SSID）」规则且开启自动重连时，在后台周期或换网/改规则时扫描周边 SSID，
 /// 按规则列表先后顺序自动连入优先级最高的可用校园 Wi-Fi。
 /// </summary>
-internal sealed class WifiAutoConnector : IDisposable
+internal sealed class WifiAutoConnector : IAsyncDisposable
 {
     private const long AttemptCooldownMs = 60_000;
 
@@ -19,12 +19,13 @@ internal sealed class WifiAutoConnector : IDisposable
     private readonly NetworkAccessService _access;
     private readonly Action _onNetworkSwitched;
     private readonly Func<bool> _isPaused;
+    private readonly Func<IDisposable?> _beginRecovery;
     private readonly Func<string, bool>? _isSuppressed;
     private readonly Action<string> _log;
     private readonly DispatcherQueueTimer _timer;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ConcurrentDictionary<string, long> _cooldowns = new(StringComparer.OrdinalIgnoreCase);
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public WifiAutoConnector(
         DispatcherQueue dispatcher,
@@ -33,12 +34,14 @@ internal sealed class WifiAutoConnector : IDisposable
         Action onNetworkSwitched,
         Func<bool> isPaused,
         Action<string> log,
+        Func<IDisposable?> beginRecovery,
         Func<string, bool>? isSuppressed = null)
     {
         _store = store;
         _access = access;
         _onNetworkSwitched = onNetworkSwitched;
         _isPaused = isPaused;
+        _beginRecovery = beginRecovery;
         _isSuppressed = isSuppressed;
         _log = log;
 
@@ -92,6 +95,8 @@ internal sealed class WifiAutoConnector : IDisposable
                         || (_isSuppressed?.Invoke(ssid) == true));
 
             if (target is null) return;
+            using var recovery = _beginRecovery();
+            if (recovery is null || _disposed || _isPaused()) return;
 
             _cooldowns[target.Rule.Ssid.Trim()] = now + AttemptCooldownMs;
             if (_access.TryConnectWifi(target.Network))
@@ -112,11 +117,13 @@ internal sealed class WifiAutoConnector : IDisposable
         }
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
         _disposed = true;
         try { _timer.Stop(); } catch { }
-        try { _gate.Dispose(); } catch { }
+        // 等待正在执行的系统 Wi-Fi 操作释放共享租约，再由宿主销毁引擎。
+        await _gate.WaitAsync().ConfigureAwait(false);
+        _gate.Dispose();
     }
 }

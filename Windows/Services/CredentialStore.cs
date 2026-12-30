@@ -34,6 +34,7 @@ public sealed class CredentialStore : ICredentialSource
 
     private readonly string Dir;
 
+    internal string RecoveryJournalPath => Path.Combine(Dir, "recovery-history.json");
     private string SettingsPath => Path.Combine(Dir, "settings.json");
     private string SecretPath => Path.Combine(Dir, "secret.bin");
     private string SecretsPath => Path.Combine(Dir, "secrets.json");

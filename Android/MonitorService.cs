@@ -33,7 +33,6 @@ public sealed class MonitorService : Service
     private Action? _networkDebounce;
     private ConnState _lastAlertState = ConnState.Idle;
     private bool? _wasInteractive;
-    private bool _paused;
 
     public override void OnCreate()
     {
@@ -303,24 +302,13 @@ public sealed class MonitorService : Service
         bool keep = _runtime.Store.Settings.KeepAliveOnLock;
         bool pause = !interactive && !keep;
 
+        _runtime.SetPowerPaused(pause);
         if (pause)
         {
-            if (!_paused)
-            {
-                _paused = true;
-                _runtime.Coordinator.PeriodicPaused = true;
-                _runtime.Guard.PeriodicPaused = true;
-            }
             ReleaseWakeLock();
         }
         else
         {
-            if (_paused)
-            {
-                _paused = false;
-                _runtime.Coordinator.PeriodicPaused = false;
-                _runtime.Guard.PeriodicPaused = false;
-            }
             if (!interactive && keep)
                 AcquireWakeLock();
             else

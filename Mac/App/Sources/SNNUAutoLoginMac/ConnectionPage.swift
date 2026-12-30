@@ -19,6 +19,9 @@ struct ConnectionPage: View {
                             .textSelection(.enabled)
                     }
                 }
+                if let health = model.status?.healthDetail, !health.isEmpty {
+                    LabeledContent("网络健康", value: health)
+                }
                 LabeledContent("接入方式", value: model.networkSummary)
                 LabeledContent("生效规则", value: model.effectiveRuleSummary)
                 LabeledContent("凭据", value: model.status?.credentialStatus.isEmpty == false ? (model.status?.credentialStatus ?? "—") : "—")
