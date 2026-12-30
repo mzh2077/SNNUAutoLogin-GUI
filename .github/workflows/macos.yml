@@ -5,14 +5,17 @@ on:
     branches: [main]
     paths:
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Mac/**'
       - 'Shared/**'
+      - 'tools/release/check_versions.py'
       - 'docs/branding/icons-v2/macos/**'
       - '.github/workflows/macos.yml'
   pull_request:
     paths:
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Mac/**'
       - 'Shared/**'
@@ -31,16 +34,25 @@ concurrency:
 permissions:
   contents: read
 
+# Configure Git's initial branch instead of suppressing its default-branch hint.
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   macos:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@v7
         with:
-          dotnet-version: 8.0.x
-      - name: Show toolchains
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Verify version and toolchains
         run: |
+          python3 tools/release/check_versions.py
           swift --version
           dotnet --version
           uname -m
@@ -112,7 +124,7 @@ jobs:
           ls -lh artifacts/macos
       - name: Upload artifact
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: SNNUAutoLogin-macOS-${{ steps.version.outputs.value }}
           path: artifacts/macos/*

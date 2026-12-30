@@ -5,13 +5,16 @@ on:
     branches: [main]
     paths:
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Android/**'
       - 'Shared/**'
+      - 'tools/release/check_versions.py'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Android/**'
       - 'Shared/**'
@@ -38,21 +41,26 @@ concurrency:
 permissions:
   contents: read
 
+# Configure Git's initial branch instead of suppressing its default-branch hint.
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   apk:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@v7
         with:
-          dotnet-version: 8.0.428
-      - uses: actions/setup-java@v5
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
       - name: Resolve version and build settings
         id: meta
         shell: bash
@@ -101,13 +109,19 @@ jobs:
       - name: Run shared core tests
         shell: bash
         run: |
-          dotnet new globaljson --sdk-version 8.0.428 --force
+          python3 tools/release/check_versions.py
           dotnet test tests/PortalDiagnosticsTests -c Release --logger "trx;LogFileName=PortalDiagnosticsTests.trx"
-      - name: Install Android build dependencies
+      # The hosted Ubuntu 24.04 image already includes API 34 and Build Tools 34.0.0.
+      # Validate the required SDK files instead of reinstalling them with deprecated sdkmanager.
+      - name: Verify preinstalled Android SDK
         shell: bash
         run: |
-          dotnet workload install android --skip-manifest-update
-          sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+          test -f "$ANDROID_HOME/platforms/android-34/android.jar"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/aapt2"
+      - name: Install .NET Android workload
+        shell: bash
+        run: dotnet workload install android --skip-manifest-update
       # PR 阶段仅编译校验，合入 main 或手动触发后再签名打包并上传 APK。
       - name: Build Android project (PR check)
         if: github.event_name == 'pull_request'
@@ -191,6 +205,8 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk"
           badging="$("$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$apk")"
           grep -qF "package: name='org.snnuautologin.prototype'" <<< "$badging"
+          grep -qF "versionCode='$VERSION_CODE'" <<< "$badging"
+          grep -qF "versionName='$VERSION'" <<< "$badging"
           grep -qF "android.permission.INTERNET" <<< "$badging"
           test "$(stat -c%s "$apk")" -gt 1048576
 
@@ -212,9 +228,9 @@ jobs:
             echo "- **File**: \`${APK_NAME}\` (${apk_size} bytes)"
             echo "- **SHA-256**: \`${apk_sha}\`"
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: github.event_name != 'pull_request'
         with:
-          name: SNNUAutoLogin-Android-${{ steps.meta.outputs.version }}
+          name: SNNUAutoLogin-Android-${{ steps.meta.outputs.version }}${{ steps.meta.outputs.configuration == 'Debug' && '-debug' || '' }}
           path: artifacts/android/release/
           if-no-files-found: error

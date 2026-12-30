@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/portable.yml'
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Windows/**'
       - 'Shared/**'
@@ -25,6 +26,7 @@ on:
     paths:
       - '.github/workflows/portable.yml'
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Windows/**'
       - 'Shared/**'
@@ -50,14 +52,22 @@ concurrency:
 permissions:
   contents: read
 
+# Configure Git's initial branch instead of suppressing its default-branch hint.
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
   portable:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@v7
         with:
-          dotnet-version: 8.0.x
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
       - name: Cross-platform version consistency check
         run: python -X utf8 tools/release/check_versions.py
       - name: Verify Core formatting
@@ -112,7 +122,7 @@ jobs:
         if: github.event_name != 'pull_request'
         shell: pwsh
         run: ./tools/ci/test_installer.ps1 -Installer (Resolve-Path artifacts/SNNUAutoLogin-Setup-*.exe)
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always() && github.event_name != 'pull_request'
         with:
           name: SNNUAutoLogin-Release-win-x64

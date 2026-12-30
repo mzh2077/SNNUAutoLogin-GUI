@@ -46,6 +46,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="2.3.1" date="2026-12-30">
+      <description>
+        <p>改进无人值守网络恢复、维护暂停和持久化恢复记录，并整理跨平台构建流程。</p>
+      </description>
+    </release>
     <release version="2.2.1" date="2026-12-28">
       <description>
         <p>代码与组件精简、全平台安装包体积优化（启用 Release 裁剪、去除弃用迁移代码与未引用资源、统一 Linux 端到 .NET 8 LTS）以及 GitHub Actions 工作流提速优化。</p>

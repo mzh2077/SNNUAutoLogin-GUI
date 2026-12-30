@@ -10,7 +10,7 @@ on:
         description: 目标 release tag（例如 2.1.0）
         required: true
       version:
-        description: 版本号，留空则从该 tag 的 Windows/SNNUAutoLogin.csproj 读取
+        description: 版本号，留空则从该 tag 的 Directory.Build.props 读取
         required: false
       linux_run_id:
         description: 指定 Linux workflow run ID，留空自动找最近一次成功构建
@@ -96,7 +96,7 @@ jobs:
               done < <(gh api "repos/$REPO/actions/workflows/$workflow/runs?branch=main&status=success&per_page=20" \
                          --jq '.workflow_runs[] | [.id, .head_sha] | @tsv' 2>/dev/null || true)
               if (( SECONDS >= deadline )); then return 1; fi
-              echo "等待 $workflow 成功构建 $VERSION ..."
+              echo "等待 $workflow 成功构建 $VERSION ..." >&2
               sleep 20
             done
           }
@@ -165,7 +165,7 @@ jobs:
       # GitHub Release 的代码、tag 和全部资产（安装包、便携包、beta 包）自动同步到 Gitee。
       # 仓库需配置 Actions secret：GITEE_TOKEN（Gitee 私人令牌，对目标仓库有写权限）。
       - name: Checkout for Gitee sync
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0

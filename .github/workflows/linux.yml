@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Linux/**'
       - 'Shared/**'
@@ -15,6 +16,7 @@ on:
   pull_request:
     paths:
       - 'Directory.Build.props'
+      - 'global.json'
       - 'Directory.Packages.props'
       - 'Linux/**'
       - 'Shared/**'
@@ -36,21 +38,24 @@ concurrency:
 permissions:
   contents: read
 
+# Configure Git's initial branch instead of suppressing its default-branch hint.
+env:
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: init.defaultBranch
+  GIT_CONFIG_VALUE_0: main
+
 jobs:
-  # PR 阶段仅在单个容器跑单元测试、桌面烟雾测试与编译检查，不打全量 deb / AppImage / 截图。
+  # PR 阶段直接使用 Ubuntu 24.04 runner 跑回归与编译；发布仍使用干净发行版容器。
   pr-check:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    container: ubuntu:24.04
     steps:
-      - name: Prepare test environment
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git libicu-dev libssl-dev zlib1g python3
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@v7
         with:
-          dotnet-version: 8.0.x
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
       - run: python3 tools/release/check_versions.py
       - run: dotnet test tests/AgentHostTests -c Release --logger "trx;LogFileName=AgentHostTests.trx"
       - run: dotnet run --project tests/LinuxCoreTests -c Release
@@ -84,10 +89,12 @@ jobs:
         run: |
           apt-get update
           apt-get install -y ca-certificates curl git libicu-dev libssl-dev zlib1g dpkg-dev xvfb xauth python3
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@v7
         with:
-          dotnet-version: 8.0.x
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
       - run: python3 tools/release/check_versions.py
       - run: dotnet test tests/AgentHostTests -c Release --logger "trx;LogFileName=AgentHostTests.trx"
       - run: dotnet run --project tests/LinuxCoreTests -c Release
@@ -234,7 +241,7 @@ jobs:
           test -x "$data"/agent-*/snnuautologin
           test -s "$data"/agent-*/snnuautologin.dll
           cat "$data"/agent.log || true
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: SNNUAutoLogin-linux-x64-${{ matrix.distro }}
@@ -243,7 +250,7 @@ jobs:
             artifacts/linux/*.tar.gz
             artifacts/linux/*.AppImage
             artifacts/linux/SHA256SUMS.txt
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always() && matrix.distro == 'ubuntu-24.04'
         with:
           name: SNNUAutoLogin-linux-ui-shots
@@ -256,7 +263,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: ubuntu:26.04
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: SNNUAutoLogin-linux-x64-ubuntu-24.04
           path: pkg
