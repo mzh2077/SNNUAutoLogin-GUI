@@ -129,6 +129,7 @@ internal static class LinuxCli
                 case "operator": settings.Operator = ParseOperator(value); break;
                 case "autostart": settings.AutoStart = ParseBool(value); break;
                 case "reconnect": settings.AutoReconnect = ParseBool(value); break;
+                case "unattended-recovery": settings.UnattendedRecoveryEnabled = ParseBool(value); break;
                 case "interval": settings.CheckIntervalSeconds = ParseNumber(value); break;
                 case "guard": settings.DeviceGuardEnabled = ParseBool(value); break;
                 case "guard-threshold": settings.DeviceGuardThreshold = ParseNumber(value); break;
