@@ -133,6 +133,19 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         => Failover is not { IsBusy: true } && !Coordinator.RecoveryPaused && !_recovery.IsBusy
             && Coordinator.State != ConnState.Connecting && !Coordinator.RecoveryAuthenticationPending && HasReauthenticateCredentials();
 
+    /// <summary>旧版平台 Wi-Fi 自动连接入口也必须参与同一个自动恢复租约。</summary>
+    internal IDisposable? TryBeginAutomaticNetworkChange()
+    {
+        bool Allowed() => !_disposed && !Coordinator.PeriodicPaused && !Coordinator.RecoveryPaused
+            && Coordinator.State != ConnState.Connecting && !Coordinator.RecoveryAuthenticationPending
+            && !Coordinator.HasPendingCaptcha && !Failover.IsBusy;
+        if (!Allowed()) return null;
+        var lease = _recovery.TryBegin();
+        if (lease is null || Allowed()) return lease;
+        lease.Dispose();
+        return null;
+    }
+
     private bool CanRecoverExternal()
         => Failover is not { IsBusy: true }
             && Guard.Status.State is not (DeviceGuardState.Disposing or DeviceGuardState.Reauthenticating)

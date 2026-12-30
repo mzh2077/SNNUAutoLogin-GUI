@@ -337,8 +337,9 @@ public sealed class AppRuntime : IAsyncDisposable
                 Store,
                 Access,
                 () => OnNetworkChanged(null, triggerWifiScan: false),
-                () => Exiting || _disposed || Coordinator.PeriodicPaused || Failover.IsBusy,
+                () => Exiting || _disposed || Coordinator.PeriodicPaused || Coordinator.RecoveryPaused || Failover.IsBusy,
                 AddLog,
+                Engine.TryBeginAutomaticNetworkChange,
                 isSuppressed: ssid => Failover.IsSuppressed(ssid));
             _wifiAuto.Start();
         }
@@ -721,7 +722,7 @@ public sealed class AppRuntime : IAsyncDisposable
         if (_disposed) return;
         _disposed = true;
 
-        _wifiAuto?.Dispose();
+        if (_wifiAuto is not null) await _wifiAuto.DisposeAsync();
         _wifiAuto = null;
 
         _netWatch?.Dispose();

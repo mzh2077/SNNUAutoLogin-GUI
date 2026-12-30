@@ -74,7 +74,9 @@ jobs:
             VERSION="$VERSION_INPUT"
           fi
           [[ -n "$VERSION" ]] || { echo "无法从 tag $version 读取版本号" >&2; exit 2; }
-          echo "目标 release: $version，版本号 $VERSION"
+          TARGET_SHA="$(gh api "repos/$REPO/commits/$TAG" --jq .sha)"
+          [[ -n "$TARGET_SHA" && "$(read_version_at "$TARGET_SHA")" == "$VERSION" ]] || { echo "tag 与版本号不一致" >&2; exit 2; }
+          echo "目标 release: $version，版本号 $VERSION，提交 $TARGET_SHA"
 
           resolve_run() {
             local workflow="$1"; shift
@@ -82,9 +84,7 @@ jobs:
             while :; do
               while IFS=$'\t' read -r id sha; do
                 [[ -n "$id" ]] || continue
-                local v
-                v="$(read_version_at "$sha")"
-                [[ "$v" == "$VERSION" ]] || continue
+                [[ "$sha" == "$TARGET_SHA" ]] || continue
                 local ok=1 name
                 for name in "$@"; do
                   if ! gh api "repos/$REPO/actions/runs/$id/artifacts" --paginate \
@@ -120,6 +120,75 @@ jobs:
             ANDROID_RUN="$(resolve_run android.yml "SNNUAutoLogin-Android-$VERSION")" \
               || { echo "找不到包含 $VERSION 产物的 Android 成功构建" >&2; exit 1; }
           fi
+          for run in "$LINUX_RUN" "$MACOS_RUN" "$ANDROID_RUN"; do
+            actual="$(gh api "repos/$REPO/actions/runs/$run" --jq '[.head_sha, .conclusion] | @tsv')"
+            [[ "$actual" == "$TARGET_SHA"
+
+          rm -rf staging out
+          mkdir -p staging out
+          gh run download "$LINUX_RUN" -R "$REPO" \
+            -n SNNUAutoLogin-linux-x64-ubuntu-24.04 -D staging/ubuntu
+          gh run download "$LINUX_RUN" -R "$REPO" \
+            -n SNNUAutoLogin-linux-x64-debian-13 -D staging/debian
+          gh run download "$MACOS_RUN" -R "$REPO" \
+            -n "SNNUAutoLogin-macOS-$VERSION" -D staging/macos
+          gh run download "$ANDROID_RUN" -R "$REPO" \
+            -n "SNNUAutoLogin-Android-$VERSION" -D staging/android
+
+          # Linux 便携包与 AppImage 用 Ubuntu 24.04 的构建：glibc 更旧，两个发行版都能跑
+          appimage="$(find staging/ubuntu -maxdepth 2 -name 'SNNUAutoLogin-*-x86_64.AppImage' | head -1)"
+          tarball="$(find staging/ubuntu -maxdepth 2 -name "SNNUAutoLogin-$VERSION-linux-x64.tar.gz" | head -1)"
+          [[ -s "$appimage" && -s "$tarball" ]] || { echo "Linux 产物不完整" >&2; exit 1; }
+          cp "$appimage" "out/SNNUAutoLogin-$VERSION-linux-x64-beta.AppImage"
+          cp "$tarball" "out/SNNUAutoLogin-$VERSION-linux-x64-beta.tar.gz"
+
+          # 两个发行版各自带一份 deb 包，文件名保持 deb 原名，装的时候不会对不上依赖
+          (cd staging/ubuntu && zip -q -j out.zip \
+            snnuautologin_"$VERSION"_amd64.deb snnuautologin-desktop_"$VERSION"_amd64.deb)
+          mv staging/ubuntu/out.zip "out/SNNUAutoLogin-$VERSION-linux-x64-ubuntu24.04-beta.zip"
+          (cd staging/debian && zip -q -j out.zip \
+            snnuautologin_"$VERSION"_amd64.deb snnuautologin-desktop_"$VERSION"_amd64.deb)
+          mv staging/debian/out.zip "out/SNNUAutoLogin-$VERSION-linux-x64-debian13-beta.zip"
+
+          maczip="$(find staging/macos -maxdepth 2 -name "SNNUAutoLogin-$VERSION-macOS-*.zip" | head -1)"
+          [[ -s "$maczip" ]] || { echo "macOS 产物不完整" >&2; exit 1; }
+          cp "$maczip" "out/$(basename "$maczip" .zip)-beta.zip"
+
+          apk="$(find staging/android -maxdepth 2 -name "SNNUAutoLogin-$VERSION-android-beta.apk" | head -1)"
+          [[ -s "$apk" ]] || { echo "Android 产物不完整" >&2; exit 1; }
+          cp "$apk" "out/SNNUAutoLogin-$VERSION-android-beta.apk"
+
+          (cd out && sha256sum * | sort -k2 > SHA256SUMS-beta.txt)
+          ls -lh out
+
+          gh release upload "$TAG" out/* -R "$REPO" --clobber
+          echo "已附加到 https://github.com/$REPO/releases/tag/$TAG"
+
+      # GitHub Release 的代码、tag 和全部资产（安装包、便携包、beta 包）自动同步到 Gitee。
+      # 仓库需配置 Actions secret：GITEE_TOKEN（Gitee 私人令牌，对目标仓库有写权限）。
+      - name: Checkout for Gitee sync
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          path: gitee-src
+
+      - name: Sync code, tags and release to Gitee
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${GITEE_TOKEN:-}" ]; then
+            echo "未配置 GITEE_TOKEN，跳过 Gitee 同步"
+            exit 0
+          fi
+          python3 gitee-src/tools/release/sync_to_gitee.py --only "$TAG"
+          echo "已同步到 https://gitee.com/marike_86/SNNUAutoLogin-GUI/releases/tag/$TAG"
+\t'success ]] || { echo "构建 $run 不属于成功的目标 tag 提交" >&2; exit 1; }
+          done
           echo "Linux run=$LINUX_RUN，macOS run=$MACOS_RUN，Android run=$ANDROID_RUN"
 
           rm -rf staging out

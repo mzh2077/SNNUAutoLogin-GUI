@@ -14,6 +14,7 @@ on:
       - 'tools/release/check_versions.py'
       - '.github/workflows/linux.yml'
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'Directory.Build.props'
       - 'global.json'
@@ -47,7 +48,7 @@ env:
 jobs:
   # PR 阶段直接使用 Ubuntu 24.04 runner 跑回归与编译；发布仍使用干净发行版容器。
   pr-check:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !(github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -73,7 +74,7 @@ jobs:
         run: dotnet build Linux/Agent/SNNUAutoLogin.Linux.csproj -c Release
 
   linux:
-    if: github.event_name != 'pull_request'
+    if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -258,7 +259,7 @@ jobs:
   # 发布用的 deb 是在 Ubuntu 24.04 容器里打的，这里拿同一份产物到 Ubuntu 26.04 上真装一遍，
   # 确认新系统（libicu78 等）能解析依赖、自包含 .NET 后台能起来。
   ubuntu-26-04-install:
-    if: github.event_name != 'pull_request'
+    if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
     needs: linux
     runs-on: ubuntu-24.04
     container: ubuntu:26.04

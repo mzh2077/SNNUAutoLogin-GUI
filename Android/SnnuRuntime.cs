@@ -27,6 +27,7 @@ public sealed class SnnuRuntime
     private readonly object _logGate = new();
     private bool _started;
     private bool _backgroundStopped;
+    private bool _powerPaused;
 
     public static SnnuRuntime Get(Context context)
     {
@@ -154,8 +155,15 @@ public sealed class SnnuRuntime
     {
         if (!_backgroundStopped) return;
         _backgroundStopped = false;
-        Engine.SetPeriodicPaused(false);
+        Engine.SetPeriodicPaused(_powerPaused);
         AddEvent(_context.GetString(Resource.String.event_background_resumed));
+    }
+
+    // 前台服务重建时重新应用实际电源状态，且不能覆盖用户明确停止后台的决定。
+    public void SetPowerPaused(bool paused)
+    {
+        _powerPaused = paused;
+        Engine.SetPeriodicPaused(_backgroundStopped || paused);
     }
 
     public void RunOnMain(Action action)

@@ -12,6 +12,7 @@ on:
       - 'tools/release/check_versions.py'
       - '.github/workflows/android.yml'
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'Directory.Build.props'
       - 'global.json'
@@ -124,24 +125,24 @@ jobs:
         run: dotnet workload install android --skip-manifest-update
       # PR 阶段仅编译校验，合入 main 或手动触发后再签名打包并上传 APK。
       - name: Build Android project (PR check)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && !(github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation'))
         shell: bash
         run: |
           dotnet build Android/SnnuAndroid.csproj -c Release \
             -p:AndroidSdkDirectory="$ANDROID_HOME" \
             -p:JavaSdkDirectory="$JAVA_HOME"
       - name: Build and sign APK
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
         id: build
         shell: bash
         env:
           CONFIGURATION: ${{ steps.meta.outputs.configuration }}
           VERSION: ${{ steps.meta.outputs.version }}
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           cleanup() {
             rm -f "${RUNNER_TEMP}/release.keystore"
@@ -177,7 +178,7 @@ jobs:
 
           dotnet publish "${publish_args[@]}"
       - name: Verify and stage APK
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
         shell: bash
         env:
           CONFIGURATION: ${{ steps.meta.outputs.configuration }}
@@ -229,7 +230,7 @@ jobs:
             echo "- **SHA-256**: \`${apk_sha}\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
-        if: github.event_name != 'pull_request'
+        if: (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation')))
         with:
           name: SNNUAutoLogin-Android-${{ steps.meta.outputs.version }}${{ steps.meta.outputs.configuration == 'Debug' && '-debug' || '' }}
           path: artifacts/android/release/

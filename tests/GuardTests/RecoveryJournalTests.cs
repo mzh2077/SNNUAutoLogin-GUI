@@ -51,6 +51,19 @@ public sealed class RecoveryJournalTests : IDisposable
         Assert.Equal("invalid", File.ReadAllText(History));
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"Events\":null,\"LastExternalRepairAt\":null,\"LastHealthyAt\":null}")]
+    public void StructurallyInvalidJournalBlocksRepair(string json)
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(History, json);
+        var journal = new RecoveryJournal(History);
+        Assert.False(journal.Snapshot().PersistenceHealthy);
+        Assert.False(journal.TryClaimExternalRepair(DateTimeOffset.UnixEpoch, TimeSpan.FromMinutes(5)));
+        Assert.Equal(json, File.ReadAllText(History));
+    }
+
     [Fact]
     public void UnwritableJournalDoesNotAllowAutomaticDisconnect()
     {

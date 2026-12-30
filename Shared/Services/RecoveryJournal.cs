@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace SNNUAutoLogin.Services;
 
@@ -25,7 +26,7 @@ public sealed record RecoveryJournalSnapshot(
 /// <summary>
 /// 单一核心实例拥有的有界恢复日志。仅保存状态、动作及时间，不记录账号、密码、SSID 或门户响应。
 /// </summary>
-public sealed class RecoveryJournal
+public sealed partial class RecoveryJournal
 {
     private const int MaxEvents = 200;
     private const long MaxBytes = 512 * 1024;
@@ -44,10 +45,16 @@ public sealed class RecoveryJournal
     private sealed class StoredState
     {
         public StoredState() { }
+        [JsonRequired]
         public DateTimeOffset? LastExternalRepairAt { get; set; }
+        [JsonRequired]
         public DateTimeOffset? LastHealthyAt { get; set; }
+        [JsonRequired]
         public List<RecoveryEvent>? Events { get; set; }
     }
+
+    [JsonSerializable(typeof(StoredState))]
+    private sealed partial class JournalJsonContext : JsonSerializerContext { }
 
     public RecoveryJournal(string? path = null)
     {
@@ -58,12 +65,14 @@ public sealed class RecoveryJournal
             if (!File.Exists(_path)) return;
             if (new FileInfo(_path).Length > MaxBytes)
                 throw new InvalidDataException("Recovery history exceeds limit.");
-            var state = JsonSerializer.Deserialize<StoredState>(File.ReadAllText(_path))
+            var state = JsonSerializer.Deserialize(File.ReadAllText(_path), JournalJsonContext.Default.StoredState)
                 ?? throw new InvalidDataException("Invalid recovery history.");
+            if (state.Events is null || state.Events.Any(static e => e is null || e.Detail is null
+                || e.Detail.Length > 160 || !Enum.IsDefined(e.Kind)))
+                throw new InvalidDataException("Invalid recovery history events.");
             _lastExternalRepairAt = state.LastExternalRepairAt;
             _lastHealthyAt = state.LastHealthyAt;
-            if (state.Events is not null)
-                _events.AddRange(state.Events.Where(static e => e is not null && e.Detail is not null).TakeLast(MaxEvents));
+            _events.AddRange(state.Events.TakeLast(MaxEvents));
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException
                                    || ex is NotSupportedException || ex is InvalidDataException)
@@ -107,7 +116,7 @@ public sealed class RecoveryJournal
             bool changed = _externalState != state;
             _externalState = state;
             bool checkpoint = state == ExternalHealthState.Reachable &&
-                (_lastHealthyAt is not { } previous || now >= previous + HealthyCheckpoint || changed);
+                (_lastHealthyAt is not { } previous || (now >= previous && now - previous >= HealthyCheckpoint) || changed);
             if (checkpoint && (_lastHealthyAt is not { } lastHealthy || now >= lastHealthy))
                 _lastHealthyAt = now;
             if (changed)
@@ -171,7 +180,7 @@ public sealed class RecoveryJournal
                 LastHealthyAt = _lastHealthyAt,
                 Events = _events
             };
-            File.WriteAllText(temp, JsonSerializer.Serialize(state));
+            File.WriteAllText(temp, JsonSerializer.Serialize(state, JournalJsonContext.Default.StoredState));
             File.Move(temp, _path, overwrite: true);
             _persistenceHealthy = true;
             return true;

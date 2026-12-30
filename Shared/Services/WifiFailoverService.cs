@@ -415,7 +415,8 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         // 探测结果可能已过时；只有拿到共享恢复租约后才改变网络。
         using var recovery = _beginRecovery?.Invoke();
         if ((_beginRecovery is not null && recovery is null) || networkVersion != Volatile.Read(ref _networkVersion)
-            || _isAuthenticating() || _hasPendingCaptcha() || _store.Settings.IsRecoveryPaused(_time.GetUtcNow())) return;
+            || _isAuthenticating() || _hasPendingCaptcha() || _periodicPaused || !_store.Settings.WifiFailoverEnabled
+            || _store.Settings.IsRecoveryPaused(_time.GetUtcNow())) return;
 
         // 阶段一：先在当前 Wi-Fi 上尝试在线设备检测与重新登录；若近期刚由守卫重登过且仍不通则跳过重复重登
         if (_recoverCurrentWifi is not null && !_recentlyReauthenticated())
@@ -559,6 +560,13 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
                 return;
             }
 
+            // 扫描可能耗时；维护暂停/锁屏期间不能再开始新的切换。
+            if (!_store.Settings.WifiFailoverEnabled || _periodicPaused || _store.Settings.IsRecoveryPaused(_time.GetUtcNow()))
+            {
+                SetState(WifiFailoverState.Watching, 0, eligibleCount, "", "已中断自动切换", null);
+                return;
+            }
+
             string targetSsid = target.Rule.Ssid.Trim();
             tried.Add(targetSsid);
             attempt++;
@@ -645,9 +653,9 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         bool associated = false;
         while (_time.GetUtcNow() < associateDeadline)
         {
-            if (!_store.Settings.WifiFailoverEnabled || _periodicPaused || _store.Settings.IsRecoveryPaused(_time.GetUtcNow()))
-                return (SettleOutcome.Aborted, false);
-
+            // ConnectAsync 已发起系统切换。即使之后暂停，也先在有界关联窗口内
+            // 确认目标并通知引擎，避免设备被留在已换网但未认证的状态。
+            ct.ThrowIfCancellationRequested();
             var access = _switcher!.CurrentAccess();
             if (access.Kind == NetworkAccessKind.Wireless
                 && access.SsidReliable
