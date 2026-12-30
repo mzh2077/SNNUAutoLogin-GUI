@@ -17,6 +17,8 @@ namespace SNNUAutoLogin.Services
         public bool AutoStart { get; set; } = true;
         public bool AutoReconnect { get; set; }
         public bool UnattendedRecoveryEnabled { get; set; }
+        public long RecoveryPauseUntilUnixSeconds { get; set; }
+        public bool IsRecoveryPaused(DateTimeOffset now) => RecoveryPauseUntilUnixSeconds > now.ToUnixTimeSeconds();
         public string DeviceGuardExternalProbeTarget { get; set; } = NetworkProbeService.DefaultExternalTarget;
         public string DeviceGuardFallbackExternalProbeTargets { get; set; } = NetworkProbeService.DefaultFallbackExternalTargets;
         public bool DeviceGuardProbeUseProxyFallback { get; set; } = true;
