@@ -197,7 +197,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         Devices.Invalidate();
         Coordinator.InvalidateNetwork();
         // 即使关闭「掉线自动重连」，切换到目标 Wi-Fi 后也必须按对应规则执行一次认证
-        Coordinator.RequestReauthenticate();
+        Coordinator.CompleteRecoveryAuthentication();
         Guard.NotifyNetworkChanged();
     }
 
@@ -242,7 +242,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         RecordAuthenticationAttempt();
         Devices.Invalidate();
         Interlocked.Increment(ref _networkEpoch);
-        Coordinator.RequestReauthenticate();
+        Coordinator.CompleteRecoveryAuthentication();
     }
 
     public async ValueTask DisposeAsync()
