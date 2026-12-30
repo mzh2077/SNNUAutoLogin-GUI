@@ -72,7 +72,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             _periodicHours = hours;
             _periodicAnchor = now;
         }
-        if (hours == 0 || _suppressAuto || _awaitingCaptcha || (_autoRecoveryBusy?.Invoke() ?? false) || !HasEffectiveCredentials()
+        if (hours == 0 || _suppressAuto || RecoveryPaused || _awaitingCaptcha || (_autoRecoveryBusy?.Invoke() ?? false) || !HasEffectiveCredentials()
             || now - _periodicAnchor < TimeSpan.FromHours(hours)) return false;
         // Advance before attempting: failures use normal reconnect backoff, not repeated forced logins.
         _periodicAnchor = now;
@@ -87,6 +87,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
 
     public ConnState State { get; private set; } = ConnState.Idle;
     public PortalHealthState PortalHealth { get; private set; }
+    public bool RecoveryPaused => _store.Settings.IsRecoveryPaused(_time.GetUtcNow());
     public ExternalHealthSnapshot ExternalHealth => _externalMonitor is null || !_store.Settings.UnattendedRecoveryEnabled
         ? new(ExternalHealthState.Disabled, Volatile.Read(ref _healthEpoch), null)
         : _externalMonitor.Snapshot(Volatile.Read(ref _healthEpoch));
@@ -95,7 +96,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         get
         {
             var health = ExternalHealth.State;
-            if (health == ExternalHealthState.Disabled) return null;
+            if (health == ExternalHealthState.Disabled) return RecoveryPaused ? "维护暂停：暂时不执行自动恢复" : null;
             string portal = PortalHealth switch
             {
                 PortalHealthState.Authenticated => "已认证",
@@ -111,7 +112,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 ExternalHealthState.Misconfigured => "探测目标不足",
                 _ => "待验证"
             };
-            return $"门户：{portal} · 外网：{external}";
+            return $"门户：{portal} · 外网：{external}" + (RecoveryPaused ? " · 维护暂停" : "");
         }
     }
 
@@ -210,8 +211,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         _startupLoginPending = launchedAtStartup && store.Settings.AutoStart;
     }
 
-    private bool AutoLoginAllowed => _store.Settings.AutoReconnect
-        || (_startupLoginPending && _store.Settings.AutoStart);
+    private bool AutoLoginAllowed => !RecoveryPaused && (_store.Settings.AutoReconnect
+        || (_startupLoginPending && _store.Settings.AutoStart));
 
     /// <summary>开机认证成功前持续重试；成功后的掉线认证由自动重连开关控制。</summary>
     private bool AutoReady =>
@@ -633,6 +634,17 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         LastCheckAt = _time.GetLocalNow().DateTime;
         PortalHealth = status.Success ? PortalHealthState.Authenticated
             : IsPortalDownMessage(status.Message) ? PortalHealthState.Unreachable : PortalHealthState.Unauthenticated;
+
+        // 维护期间继续观察状态，但丢弃自动恢复请求，不积攒过时的断网动作。
+        if (RecoveryPaused)
+        {
+            _portalDown = PortalHealth == PortalHealthState.Unreachable;
+            if (status.Success) ApplyPortalOnline(status);
+            else if (_awaitingCaptcha) SetState(ConnState.CaptchaRequired, LastResult);
+            else if (ExternalHealth.State == ExternalHealthState.Reachable) SetState(ConnState.Online, status);
+            else SetState(_portalDown ? ConnState.Failed : ConnState.Offline, status);
+            return (true, _portalDown);
+        }
 
         using var recovery = status.Success && !force && ExternalHealth.State == ExternalHealthState.Unreachable
             && !_suppressAuto && AutoLoginAllowed && HasEffectiveCredentials() && !_awaitingCaptcha
