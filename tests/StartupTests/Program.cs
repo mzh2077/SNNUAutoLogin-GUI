@@ -301,6 +301,61 @@ using (var coordinator = new LoginCoordinator(new CredentialStore(), new Dispatc
         "forced relogin survives a network switch during the status check");
 }
 
+// 无人值守：外网健康与门户认证分别观测，并在恢复后重新验证。
+var recoveryStore = new CredentialStore();
+recoveryStore.Settings.AutoReconnect = true;
+recoveryStore.Settings.UnattendedRecoveryEnabled = true;
+var recoveryClock = new RecoveryClock();
+var recoveryProbe = new RecoveryProbe();
+bool recoveryBusy = true;
+using (var coordinator = new LoginCoordinator(recoveryStore, new DispatcherQueue(), null, null,
+    timeProvider: recoveryClock, externalProbe: recoveryProbe,
+    beginRecovery: () => recoveryBusy ? null : new RecoveryTestLease()))
+{
+    PortalClient.Status = ok;
+    PortalClient.Login = ok;
+    PortalClient.LoginCalls = 0;
+    PortalClient.DisconnectCalls = 0;
+    await coordinator.ObserveExternalHealthAsync(CancellationToken.None);
+    await coordinator.RefreshAsync();
+    Check(coordinator.State == ConnState.Checking && coordinator.PortalHealth == PortalHealthState.Authenticated,
+        "portal online alone does not mean external health verified");
+    recoveryClock.Advance();
+    await coordinator.ObserveExternalHealthAsync(CancellationToken.None);
+    recoveryClock.Advance();
+    await coordinator.ObserveExternalHealthAsync(CancellationToken.None);
+    await coordinator.RefreshAsync();
+    Check(coordinator.ExternalHealth.State == ExternalHealthState.Unreachable && PortalClient.DisconnectCalls == 0,
+        "confirmed outage cannot disconnect when recovery lease is busy");
+
+    recoveryBusy = false;
+    await coordinator.RefreshAsync();
+    Check(PortalClient.DisconnectCalls == 1 && PortalClient.LoginCalls == 1
+        && coordinator.State == ConnState.Checking
+        && coordinator.ExternalHealth.State == ExternalHealthState.Unknown,
+        "confirmed false-online repairs once and invalidates stale observation");
+
+    recoveryProbe.Healthy = true;
+    await coordinator.ObserveExternalHealthAsync(CancellationToken.None);
+    await coordinator.RefreshAsync();
+    Check(coordinator.State == ConnState.Online && coordinator.ExternalHealth.State == ExternalHealthState.Reachable,
+        "verified external connectivity completes recovery");
+
+    PortalClient.Status = LoginResult.Fail("Portal 超时");
+    await coordinator.RefreshAsync();
+    Check(coordinator.State == ConnState.Online && coordinator.PortalHealth == PortalHealthState.Unreachable
+        && PortalClient.DisconnectCalls == 1, "portal unavailable does not tear down working egress");
+
+    PortalClient.Status = ok;
+    await coordinator.ManualConnectAsync();
+    Check(coordinator.ExternalHealth.State == ExternalHealthState.Unknown && coordinator.State == ConnState.Checking,
+        "manual authentication requires fresh external verification");
+
+    await coordinator.ObserveExternalHealthAsync(CancellationToken.None);
+    await coordinator.RefreshAsync();
+    Check(coordinator.State == ConnState.Online, "manual authentication is online after fresh verification");
+}
+
 Console.WriteLine($"{checks} checks passed.");
     }
 }
@@ -316,3 +371,22 @@ sealed class OutletRuleResolver : IConnectionProfileResolver
     public void SetDiscoveredPort(int port) { }
 }
 
+
+sealed class RecoveryClock : TimeProvider
+{
+    private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
+    public override DateTimeOffset GetUtcNow() => _now;
+    public void Advance() => _now = _now.AddSeconds(30);
+}
+
+sealed class RecoveryProbe : INetworkProbe
+{
+    public bool Healthy { get; set; }
+    public Task<ProbeResult> ProbeAsync(string target, TimeSpan timeout, CancellationToken ct)
+        => Task.FromResult(new ProbeResult { Success = Healthy });
+}
+
+sealed class RecoveryTestLease : IDisposable
+{
+    public void Dispose() { }
+}
