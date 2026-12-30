@@ -41,7 +41,8 @@ public sealed record AgentStatus(
     string CredentialStatus,
     WifiFailoverStatus? Failover = null,
     PortalHealthState? PortalHealth = null,
-    ExternalHealthSnapshot? ExternalHealth = null);
+    ExternalHealthSnapshot? ExternalHealth = null,
+    string? HealthDetail = null);
 
 public sealed record AgentReply(bool Success, string Message = "")
 {
