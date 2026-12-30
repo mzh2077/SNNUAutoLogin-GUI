@@ -19,6 +19,24 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     private int _networkEpoch;
     private long _lastReauthUtcTicks;
     private bool _disposed;
+    private readonly RecoveryLease _recovery = new();
+
+    // 所有会改变连接的恢复动作都使用同一非阻塞租约，避免互相等待和重复断网。
+    private sealed class RecoveryLease
+    {
+        private int _busy;
+        public bool IsBusy => Volatile.Read(ref _busy) != 0;
+        public IDisposable? TryBegin() => Interlocked.CompareExchange(ref _busy, 1, 0) == 0
+            ? new Handle(this) : null;
+        private sealed class Handle(RecoveryLease owner) : IDisposable
+        {
+            private int _disposed;
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) == 0) Volatile.Write(ref owner._busy, 0);
+            }
+        }
+    }
 
     public PortalClient Portal { get; }
     public PortalPortDiscovery Ports { get; }
@@ -65,7 +83,8 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         Probe = new NetworkProbeService();
         Coordinator = new LoginCoordinator(store, dispatcher, Profiles, Ports, launchedAtStartup, client: Portal, timeProvider: _time,
             externalProbe: Probe,
-            canRecoverExternal: CanRecoverExternal);
+            canRecoverExternal: CanRecoverExternal, beginRecovery: _recovery.TryBegin,
+            authenticationAttempted: RecordAuthenticationAttempt, autoRecoveryBusy: () => _recovery.IsBusy);
         Devices = new DeviceManager(dispatcher, Portal, ownsClient: false);
         Guard = new DeviceGuardService(
             store,
@@ -76,7 +95,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             guardLog ?? (_ => { }),
             CanGuardReauthenticate,
             Coordinator.TryDisconnectForGuardAsync,
-            timeProvider: _time);
+            timeProvider: _time, beginRecovery: _recovery.TryBegin);
         Failover = new WifiFailoverService(
             store,
             Probe,
@@ -88,7 +107,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             isAuthenticating: () => Coordinator.State == ConnState.Connecting,
             hasPendingCaptcha: () => Coordinator.HasPendingCaptcha,
             log: guardLog,
-            timeProvider: _time);
+            timeProvider: _time, beginRecovery: _recovery.TryBegin);
     }
 
     public void Start()
@@ -101,7 +120,8 @@ public sealed class AutoLoginEngine : IAsyncDisposable
 
     /// <summary>当前是否具备守卫重新认证的前置条件（故障转移未在切网、无待输入验证码，且生效档案含账号与密码）。</summary>
     public bool CanGuardReauthenticate()
-        => Failover is not { IsBusy: true } && HasReauthenticateCredentials();
+        => Failover is not { IsBusy: true } && !_recovery.IsBusy
+            && Coordinator.State != ConnState.Connecting && HasReauthenticateCredentials();
 
     private bool CanRecoverExternal()
         => Failover is not { IsBusy: true }
@@ -208,9 +228,12 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         return true;
     }
 
+    private void RecordAuthenticationAttempt()
+        => Interlocked.Exchange(ref _lastReauthUtcTicks, _time.GetUtcNow().UtcTicks);
+
     private void RequestGuardReauthentication()
     {
-        Interlocked.Exchange(ref _lastReauthUtcTicks, _time.GetUtcNow().UtcTicks);
+        RecordAuthenticationAttempt();
         Devices.Invalidate();
         Interlocked.Increment(ref _networkEpoch);
         Coordinator.RequestReauthenticate();
