@@ -90,6 +90,31 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     public ExternalHealthSnapshot ExternalHealth => _externalMonitor is null || !_store.Settings.UnattendedRecoveryEnabled
         ? new(ExternalHealthState.Disabled, Volatile.Read(ref _healthEpoch), null)
         : _externalMonitor.Snapshot(Volatile.Read(ref _healthEpoch));
+    public string? UnattendedHealthText
+    {
+        get
+        {
+            var health = ExternalHealth.State;
+            if (health == ExternalHealthState.Disabled) return null;
+            string portal = PortalHealth switch
+            {
+                PortalHealthState.Authenticated => "已认证",
+                PortalHealthState.Unauthenticated => "未认证",
+                PortalHealthState.Unreachable => "不可达",
+                _ => "待确认"
+            };
+            string external = health switch
+            {
+                ExternalHealthState.Reachable => "可达",
+                ExternalHealthState.Unreachable => "持续不可达",
+                ExternalHealthState.SuspectedOutage => "异常待确认",
+                ExternalHealthState.Misconfigured => "探测目标不足",
+                _ => "待验证"
+            };
+            return $"门户：{portal} · 外网：{external}";
+        }
+    }
+
     public Operator ActiveOperator
     {
         get
