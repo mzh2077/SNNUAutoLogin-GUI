@@ -359,7 +359,7 @@ public sealed partial class MainActivity
                 string rhythm = _runtime.Store.Settings.AutoReconnect
                     ? Str(Resource.String.state_connected_auto)
                     : Str(Resource.String.state_connected_normal);
-                return new StateView(Str(Resource.String.state_connected), rhythm,
+                return new StateView(Str(Resource.String.state_connected), _runtime.Coordinator.UnattendedHealthText ?? rhythm,
                     Resource.Attribute.colorPrimary, Resource.Drawable.ic_status_connected, false);
             case ConnState.Connecting:
                 return new StateView(Str(Resource.String.state_connecting),
@@ -367,7 +367,7 @@ public sealed partial class MainActivity
                     Resource.Attribute.colorPrimary, Resource.Drawable.ic_status_connecting, true);
             case ConnState.Checking:
                 return new StateView(Str(Resource.String.state_checking),
-                    Str(Resource.String.state_checking_sub),
+                    _runtime.Coordinator.UnattendedHealthText ?? Str(Resource.String.state_checking_sub),
                     Resource.Attribute.colorPrimary, Resource.Drawable.ic_status_connecting, true);
             case ConnState.CaptchaRequired:
                 return new StateView(Str(Resource.String.state_auth_captcha),
