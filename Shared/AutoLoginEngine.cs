@@ -24,16 +24,21 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     // 所有会改变连接的恢复动作都使用同一非阻塞租约，避免互相等待和重复断网。
     private sealed class RecoveryLease
     {
-        private int _busy;
-        public bool IsBusy => Volatile.Read(ref _busy) != 0;
-        public IDisposable? TryBegin() => Interlocked.CompareExchange(ref _busy, 1, 0) == 0
-            ? new Handle(this) : null;
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        public bool IsBusy => _gate.CurrentCount == 0;
+        public IDisposable? TryBegin() => _gate.Wait(0) ? new Handle(this) : null;
+        public async Task<IDisposable?> WaitAsync(CancellationToken ct)
+        {
+            try { await _gate.WaitAsync(ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
+            return new Handle(this);
+        }
         private sealed class Handle(RecoveryLease owner) : IDisposable
         {
             private int _disposed;
             public void Dispose()
             {
-                if (Interlocked.Exchange(ref _disposed, 1) == 0) Volatile.Write(ref owner._busy, 0);
+                if (Interlocked.Exchange(ref _disposed, 1) == 0) owner._gate.Release();
             }
         }
     }
@@ -95,7 +100,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             guardLog ?? (_ => { }),
             CanGuardReauthenticate,
             Coordinator.TryDisconnectForGuardAsync,
-            timeProvider: _time, beginRecovery: _recovery.TryBegin);
+            timeProvider: _time, beginRecovery: _recovery.TryBegin, waitRecovery: _recovery.WaitAsync);
         Failover = new WifiFailoverService(
             store,
             Probe,
