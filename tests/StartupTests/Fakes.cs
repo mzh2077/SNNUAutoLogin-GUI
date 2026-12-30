@@ -16,6 +16,10 @@ namespace SNNUAutoLogin.Services
     {
         public bool AutoStart { get; set; } = true;
         public bool AutoReconnect { get; set; }
+        public bool UnattendedRecoveryEnabled { get; set; }
+        public string DeviceGuardExternalProbeTarget { get; set; } = NetworkProbeService.DefaultExternalTarget;
+        public string DeviceGuardFallbackExternalProbeTargets { get; set; } = NetworkProbeService.DefaultFallbackExternalTargets;
+        public bool DeviceGuardProbeUseProxyFallback { get; set; } = true;
         public string Account { get; set; } = "test";
         public Operator Operator { get; set; }
         public int CheckIntervalSeconds { get; set; } = 8;
