@@ -26,9 +26,12 @@ public static class PhysicalNetworkSelector
     {
         "wi-fi direct", "wireless direct", "bluetooth", "hyper-v", "vmware",
         "virtualbox", "vethernet", "loopback", "tunnel", "tap-windows", "npcap",
-        "wintun", "wireguard", "clash", "mihomo", "sing-box", "openvpn",
-        "zerotier", "tailscale", "anyconnect", "fortinet", "sangfor",
-        "easyconnect", "vpn", "virtual", "docker", "wsl"
+        "wintun", "wireguard", "clash", "mihomo", "flclash", "sing-box", "nekobox",
+        "nekoray", "v2ray", "xray", "hiddify", "shadowsocks", "proxifier", "surge",
+        "outline", "openvpn", "zerotier", "tailscale", "cloudflare", "warp",
+        "mullvad", "proton", "softether", "hamachi", "radmin", "anyconnect",
+        "fortinet", "sangfor", "easyconnect", "utun", "(tun)", " tun", "tun ",
+        "vpn", "virtual", "docker", "wsl"
     };
 
     public static bool IsVirtualAdapterDescription(string? description)

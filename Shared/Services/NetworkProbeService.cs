@@ -72,16 +72,25 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
     public const string DefaultExternalTarget = "www.baidu.com";
 
     /// <summary>
-    /// 默认外网探测备用端点（国内高可用 HTTPS 204 连通性检测地址，无大页面与反爬重定向）。
-    /// 用户可在设置中自由修改或留空关闭备用探测。
+    /// 旧版默认外网备用端点（仅国内 204，全局/TUN 代理下易误判）。
+    /// 用于识别「未自定义过」的老配置并平滑迁移到国内外双栈默认值。
+    /// </summary>
+    public const string LegacyFallbackExternalTargets =
+        "https://connect.rom.miui.com/generate_204, https://connectivitycheck.platform.hicloud.com/generate_204";
+
+    /// <summary>
+    /// 默认外网探测备用端点（国内外双栈高可用 HTTPS 204 连通性检测地址，无大页面与反爬重定向）。
+    /// 兼顾直连与全局/TUN/系统代理场景；用户可在设置中自由修改或留空关闭备用探测。
     /// </summary>
     public const string DefaultFallbackExternalTargets =
-        "https://connect.rom.miui.com/generate_204, https://connectivitycheck.platform.hicloud.com/generate_204";
+        "https://connect.rom.miui.com/generate_204, https://connectivitycheck.platform.hicloud.com/generate_204, https://cp.cloudflare.com/generate_204, https://www.gstatic.com/generate_204";
 
     public static readonly System.Collections.Generic.IReadOnlyList<string> FallbackExternalTargets =
     [
         "https://connect.rom.miui.com/generate_204",
-        "https://connectivitycheck.platform.hicloud.com/generate_204"
+        "https://connectivitycheck.platform.hicloud.com/generate_204",
+        "https://cp.cloudflare.com/generate_204",
+        "https://www.gstatic.com/generate_204"
     ];
 
     private static readonly char[] TargetListSeparators = [',', ';', '\r', '\n'];
@@ -110,6 +119,21 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
         => string.Join(", ", ParseTargetList(raw));
 
     /// <summary>
+    /// 加载配置时规整备用外网探测目标：null 或与旧版纯国内默认值一致时自动升级到国内外双栈默认值，
+    /// 用户主动清空（""）或自定义的内容原样保留。
+    /// </summary>
+    public static string NormalizeOrMigrateFallbackTargets(string? raw)
+    {
+        if (raw is null)
+            return DefaultFallbackExternalTargets;
+
+        string normalized = NormalizeTargetList(raw);
+        return string.Equals(normalized, LegacyFallbackExternalTargets, StringComparison.OrdinalIgnoreCase)
+            ? DefaultFallbackExternalTargets
+            : normalized;
+    }
+
+    /// <summary>
     /// 旧版默认探测目标（公网 DNS）。留着只为识别「还没自定义过」的老配置，
     /// 迁移到 <see cref="DefaultTarget"/> 后就不再出现。
     /// </summary>
@@ -118,11 +142,15 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
     /// <summary>默认探测超时（秒）。</summary>
     public const int DefaultTimeoutSeconds = 3;
 
+    /// <summary>系统代理兜底路径的最小超时：经代理节点 TLS 握手时避免 3 秒预算过早误判。</summary>
+    private static readonly TimeSpan ProxyFallbackMinTimeout = TimeSpan.FromSeconds(5);
+
     private const string ProbeUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
     private readonly HttpClient _http;
     private readonly HttpClient? _proxyHttp;
+    private readonly Func<Uri, bool> _hasSystemProxy;
     private bool _disposed;
 
     public NetworkProbeService() : this(
@@ -137,14 +165,17 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
         new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
-            UseProxy = true,              // 仅用于公网目标直连失败时的系统代理兜底，与浏览器行为对齐
+            UseProxy = true,              // 仅用于公网目标的系统代理竞速与兜底，与浏览器行为对齐
             ConnectTimeout = Timeout.InfiniteTimeSpan,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(1)
+            PooledConnectionLifetime = TimeSpan.FromSeconds(15)
         })
     {
     }
 
-    internal NetworkProbeService(HttpMessageHandler handler, HttpMessageHandler? proxyHandler = null)
+    internal NetworkProbeService(
+        HttpMessageHandler handler,
+        HttpMessageHandler? proxyHandler = null,
+        Func<Uri, bool>? hasSystemProxy = null)
     {
         _http = new HttpClient(handler)
         {
@@ -160,6 +191,8 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
             };
             _proxyHttp.DefaultRequestHeaders.UserAgent.ParseAdd(ProbeUserAgent);
         }
+
+        _hasSystemProxy = hasSystemProxy ?? HasSystemProxyForUri;
     }
 
     /// <summary>
@@ -279,31 +312,61 @@ public sealed class NetworkProbeService : INetworkProbe, IDisposable
             return new ProbeResult { Transport = ProbeTransport.Http, Detail = "探测地址无效" };
         }
 
-        var direct = await ProbeHttpWithClientAsync(_http, uri, timeout, ct).ConfigureAwait(false);
-        if (direct.Success || ct.IsCancellationRequested)
-            return direct;
-
-        // 公网目标直连失败时，若用户允许且配置了系统代理，再通过系统代理兜底一次（与浏览器能打开网页的真实路径一致）。
+        // 公网目标且用户允许系统代理兜底、且当前存在指向该目标的系统代理时：
+        // 并发探测直连与系统代理两条路径，任一成功立即返回，与浏览器真实出网路径对齐。
         // 校内域名（*.snnu.edu.cn）与 IP 目标不走代理兜底，避免内网误判。
         if (allowProxyFallback && _proxyHttp is not null && ShouldTryProxyFallback(uri))
         {
-            var viaProxy = await ProbeHttpWithClientAsync(_proxyHttp, uri, timeout, ct).ConfigureAwait(false);
-            if (viaProxy.Success)
-                return viaProxy with { Detail = $"代理 {viaProxy.Detail}" };
+            var proxyTimeout = timeout >= TimeSpan.FromSeconds(1) && timeout < ProxyFallbackMinTimeout
+                ? ProxyFallbackMinTimeout
+                : timeout;
+
+            using var raceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var directTask = ProbeHttpWithClientAsync(_http, uri, timeout, raceCts.Token);
+            var proxyTask = ProbeHttpWithClientAsync(_proxyHttp, uri, proxyTimeout, raceCts.Token);
+
+            var firstDone = await Task.WhenAny(directTask, proxyTask).ConfigureAwait(false);
+            var firstResult = await firstDone.ConfigureAwait(false);
+            if (firstResult.Success)
+            {
+                await raceCts.CancelAsync().ConfigureAwait(false);
+                var loser = ReferenceEquals(firstDone, directTask) ? proxyTask : directTask;
+                _ = loser.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                return ReferenceEquals(firstDone, proxyTask)
+                    ? firstResult with { Detail = $"代理 {firstResult.Detail}" }
+                    : firstResult;
+            }
+
+            if (ct.IsCancellationRequested)
+                return firstResult;
+
+            var secondTask = ReferenceEquals(firstDone, directTask) ? proxyTask : directTask;
+            var secondResult = await secondTask.ConfigureAwait(false);
+            if (secondResult.Success)
+            {
+                return ReferenceEquals(secondTask, proxyTask)
+                    ? secondResult with { Detail = $"代理 {secondResult.Detail}" }
+                    : secondResult;
+            }
+
+            return ReferenceEquals(firstDone, directTask) ? firstResult : secondResult;
         }
 
-        return direct;
+        return await ProbeHttpWithClientAsync(_http, uri, timeout, ct).ConfigureAwait(false);
     }
 
-    private static bool ShouldTryProxyFallback(Uri uri)
+    private bool ShouldTryProxyFallback(Uri uri)
     {
         if (System.Net.IPAddress.TryParse(uri.IdnHost, out _)) return false;
         if (uri.IdnHost.EndsWith(".snnu.edu.cn", StringComparison.OrdinalIgnoreCase)
             || string.Equals(uri.IdnHost, "snnu.edu.cn", StringComparison.OrdinalIgnoreCase))
             return false;
-        return System.Net.Http.HttpClient.DefaultProxy.GetProxy(uri) is { } proxyUri
-               && !Uri.Equals(proxyUri, uri);
+        return _hasSystemProxy(uri);
     }
+
+    private static bool HasSystemProxyForUri(Uri uri)
+        => System.Net.Http.HttpClient.DefaultProxy.GetProxy(uri) is { } proxyUri
+           && !Uri.Equals(proxyUri, uri);
 
     private static bool IsSafeSameSiteHttpsRedirect(Uri original, Uri redirect)
     {

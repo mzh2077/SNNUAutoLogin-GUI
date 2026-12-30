@@ -116,9 +116,8 @@ internal sealed class MacCredentials : IAgentCredentials
         if (settings.DeviceGuardThreshold is < 1 or > 50) throw new InvalidOperationException("设备数阈值应为 1–50");
         settings.DeviceGuardProbeTarget = ValidateProbeTarget(settings.DeviceGuardProbeTarget);
         settings.DeviceGuardExternalProbeTarget = ValidateProbeTarget(settings.DeviceGuardExternalProbeTarget);
-        settings.DeviceGuardFallbackExternalProbeTargets = settings.DeviceGuardFallbackExternalProbeTargets is null
-            ? NetworkProbeService.DefaultFallbackExternalTargets
-            : NetworkProbeService.NormalizeTargetList(settings.DeviceGuardFallbackExternalProbeTargets);
+        settings.DeviceGuardFallbackExternalProbeTargets =
+            NetworkProbeService.NormalizeOrMigrateFallbackTargets(settings.DeviceGuardFallbackExternalProbeTargets);
         if (settings.DeviceGuardProbeTimeoutSeconds is < 1 or > 30)
             throw new InvalidOperationException("探测超时应为 1–30 秒");
         if (settings.WifiFailoverRounds is < WifiFailoverService.MinRounds or > WifiFailoverService.MaxRounds)

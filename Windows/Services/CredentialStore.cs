@@ -211,9 +211,7 @@ public sealed class CredentialStore : ICredentialSource
         Settings.DeviceGuardExternalProbeTarget = NetworkProbeService.IsValidTarget(Settings.DeviceGuardExternalProbeTarget)
             ? Settings.DeviceGuardExternalProbeTarget.Trim() : NetworkProbeService.DefaultExternalTarget;
         Settings.DeviceGuardFallbackExternalProbeTargets =
-            Settings.DeviceGuardFallbackExternalProbeTargets is null
-                ? NetworkProbeService.DefaultFallbackExternalTargets
-                : NetworkProbeService.NormalizeTargetList(Settings.DeviceGuardFallbackExternalProbeTargets);
+            NetworkProbeService.NormalizeOrMigrateFallbackTargets(Settings.DeviceGuardFallbackExternalProbeTargets);
 
         if (Settings.DeviceGuardProbeTimeoutSeconds is < 1 or > 30)
             Settings.DeviceGuardProbeTimeoutSeconds = NetworkProbeService.DefaultTimeoutSeconds;

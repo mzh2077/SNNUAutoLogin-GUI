@@ -618,4 +618,144 @@ public sealed class WifiFailoverTests
         Assert.Equal(ExpectedSwitchB, switcher.ConnectAttempts);
         Assert.Equal(WifiFailoverState.Recovered, service.Status.State);
     }
+
+    private sealed class AsyncStubHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => handler(request, cancellationToken);
+    }
+
+    [Fact]
+    public void FallbackTargets_IncludeGlobal204Endpoints_AndMigrateLegacyDefaults()
+    {
+        Assert.Contains("https://cp.cloudflare.com/generate_204", NetworkProbeService.FallbackExternalTargets);
+        Assert.Contains("https://www.gstatic.com/generate_204", NetworkProbeService.FallbackExternalTargets);
+
+        Assert.Equal(
+            NetworkProbeService.DefaultFallbackExternalTargets,
+            NetworkProbeService.NormalizeOrMigrateFallbackTargets(null));
+        Assert.Equal(
+            NetworkProbeService.DefaultFallbackExternalTargets,
+            NetworkProbeService.NormalizeOrMigrateFallbackTargets(NetworkProbeService.LegacyFallbackExternalTargets));
+        Assert.Equal("", NetworkProbeService.NormalizeOrMigrateFallbackTargets(""));
+        Assert.Equal("https://custom.test/204", NetworkProbeService.NormalizeOrMigrateFallbackTargets(" https://custom.test/204 "));
+    }
+
+    [Fact]
+    public async Task NetworkProbe_RacesDirectAndSystemProxy_AndSkipsProxyForCampusHost()
+    {
+        int proxyCalls = 0;
+        using var slowDirect = new AsyncStubHttpHandler(async (req, ct) =>
+        {
+            if (req.RequestUri?.Host == "www.baidu.com")
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri("https://wappass.baidu.com/static/captcha/tuxing.html");
+                return redirect;
+            }
+            if (req.RequestUri?.Host == "www.snnu.edu.cn")
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        });
+        using var fastProxy = new AsyncStubHttpHandler((_, _) =>
+        {
+            Interlocked.Increment(ref proxyCalls);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        });
+
+        using var probe = new NetworkProbeService(slowDirect, fastProxy, hasSystemProxy: _ => true);
+
+        // 直连慢/被墙时，系统代理 204 竞速胜出且无需干等直连 5 秒超时
+        var viaProxy = await probe.ProbeAsync(
+            "https://cp.cloudflare.com/generate_204",
+            TimeSpan.FromSeconds(2),
+            allowProxyFallback: true,
+            CancellationToken.None);
+        Assert.True(viaProxy.Success);
+        Assert.Contains("代理", viaProxy.Detail);
+        Assert.True(viaProxy.LatencyMs < 1500, $"Expected fast proxy race win, got {viaProxy.LatencyMs} ms");
+
+        // 校内域名绝不走系统代理兜底
+        int beforeCampus = Volatile.Read(ref proxyCalls);
+        var campus = await probe.ProbeAsync(
+            "https://www.snnu.edu.cn",
+            TimeSpan.FromSeconds(2),
+            allowProxyFallback: true,
+            CancellationToken.None);
+        Assert.False(campus.Success);
+        Assert.Equal(beforeCampus, Volatile.Read(ref proxyCalls));
+
+        // 关闭代理兜底开关时，不走系统代理
+        int beforeDisabled = Volatile.Read(ref proxyCalls);
+        var disabled = await probe.ProbeAsync(
+            "https://www.baidu.com",
+            TimeSpan.FromSeconds(2),
+            allowProxyFallback: false,
+            CancellationToken.None);
+        Assert.False(disabled.Success);
+        Assert.Equal(beforeDisabled, Volatile.Read(ref proxyCalls));
+    }
+
+    [Fact]
+    public async Task Service_DoesNotSwitchWifi_WhenProxyActiveAndOnlyGlobalFallback204Succeeds()
+    {
+        var store = new MemoryCredentialSource
+        {
+            Settings = new AppSettings
+            {
+                WifiFailoverEnabled = true,
+                WifiFailoverRounds = 2,
+                DeviceGuardExternalProbeTarget = NetworkProbeService.DefaultExternalTarget,
+                DeviceGuardFallbackExternalProbeTargets = NetworkProbeService.DefaultFallbackExternalTargets,
+                ConnectionRules = new List<ConnectionRule>
+                {
+                    SsidRule("r1", "SNNU-A"),
+                    SsidRule("r2", "SNNU-B")
+                }
+            }
+        };
+
+        // 模拟全局/TUN 代理：国内站点全部超时或 302 失败，仅海外 204 通过
+        var probe = new FakeNetworkProbe
+        {
+            ResultForTarget = target => string.Equals(target, "https://cp.cloudflare.com/generate_204", StringComparison.OrdinalIgnoreCase)
+        };
+        var switcher = new FakeWifiSwitcher
+        {
+            Available = new List<AvailableWifiNetwork> { Net("SNNU-A", isConnected: true), Net("SNNU-B") }
+        };
+        int recoverCalls = 0;
+
+        await using var service = new WifiFailoverService(
+            store,
+            probe,
+            switcher,
+            () => { },
+            recoverCurrentWifi: _ => { recoverCalls++; return Task.FromResult(true); },
+            timeProvider: new FastForwardTimeProvider());
+
+        await service.EvaluateAsync();
+        await service.EvaluateAsync();
+        await service.EvaluateAsync();
+
+        Assert.Equal(0, recoverCalls);
+        Assert.Empty(switcher.ConnectAttempts);
+        Assert.Equal(0, service.Status.FailedRounds);
+        Assert.Equal(WifiFailoverState.Watching, service.Status.State);
+    }
+
+    [Fact]
+    public void VirtualAdapterHints_FilterModernProxyTunAdapters_WithoutBlockingPhysicalNics()
+    {
+        Assert.True(PhysicalNetworkSelector.IsVirtualAdapterDescription("FlClash TUN"));
+        Assert.True(PhysicalNetworkSelector.IsVirtualAdapterDescription("NekoBox Tunnel"));
+        Assert.True(PhysicalNetworkSelector.IsVirtualAdapterDescription("Hiddify Next TUN"));
+        Assert.True(PhysicalNetworkSelector.IsVirtualAdapterDescription("Cloudflare WARP"));
+        Assert.True(PhysicalNetworkSelector.IsVirtualAdapterDescription("utun3"));
+        Assert.False(PhysicalNetworkSelector.IsVirtualAdapterDescription("MediaTek Wi-Fi 6E MT7922 (RZ616) 160MHz Wireless LAN Card"));
+        Assert.False(PhysicalNetworkSelector.IsVirtualAdapterDescription("Intel(R) Wi-Fi 6 AX201 160MHz"));
+        Assert.False(PhysicalNetworkSelector.IsVirtualAdapterDescription("Realtek PCIe GbE Family Controller"));
+    }
 }
