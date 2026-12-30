@@ -91,6 +91,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
     private readonly Action _requestReauthenticate;
     private readonly Action<string> _log;
     private readonly Func<bool> _canEvaluate;
+    private readonly Func<IDisposable?>? _beginRecovery;
     private readonly Func<int, CancellationToken, Task<bool?>>? _disconnect;
     private readonly TimeProvider _time;
 
@@ -148,7 +149,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         Action requestReauthenticate,
         Action<string> log, Func<bool>? canEvaluate = null,
         Func<int, CancellationToken, Task<bool?>>? disconnect = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null, Func<IDisposable?>? beginRecovery = null)
     {
         _store = store;
         _portal = portal;
@@ -157,6 +158,7 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
         _requestReauthenticate = requestReauthenticate;
         _log = log;
         _canEvaluate = canEvaluate ?? (() => true);
+        _beginRecovery = beginRecovery;
         _disconnect = disconnect;
         _time = timeProvider ?? TimeProvider.System;
     }
@@ -522,6 +524,9 @@ public sealed class DeviceGuardService : IDisposable, IAsyncDisposable
             || networkVersion != Volatile.Read(ref _networkVersion) || port != _effectivePort()))
             return false;
 
+        using var recovery = _beginRecovery?.Invoke();
+        if (_beginRecovery is not null && recovery is null) return false;
+        if (!manual && networkVersion != Volatile.Read(ref _networkVersion)) return false;
         SetState(DeviceGuardState.Disposing, $"正在断开本机连接（端口 {port}）");
 
         bool? disconnectResult = false;
