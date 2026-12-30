@@ -97,6 +97,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var autoStart: Bool = true
     public var autoReconnect: Bool = true
     public var unattendedRecoveryEnabled: Bool = false
+    public var recoveryPauseUntilUnixSeconds: Int64 = 0
     public var minimizeToTray: Bool = true
     public var keepAliveOnLock: Bool = true
     public var checkIntervalSeconds: Int = 8
@@ -117,7 +118,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var connectionRules: [ConnectionRule] = []
 
     enum CodingKeys: String, CodingKey {
-        case account, operatorValue = "operator", autoStart, autoReconnect, unattendedRecoveryEnabled, minimizeToTray,
+        case account, operatorValue = "operator", autoStart, autoReconnect, unattendedRecoveryEnabled, recoveryPauseUntilUnixSeconds, minimizeToTray,
              keepAliveOnLock, checkIntervalSeconds, reauthenticateIntervalHours,
              deviceGuardEnabled, deviceGuardThreshold, deviceGuardProbeTarget,
              deviceGuardExternalProbeTarget, deviceGuardFallbackExternalProbeTargets,
@@ -136,6 +137,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         autoStart = try c.decodeIfPresent(Bool.self, forKey: .autoStart) ?? true
         autoReconnect = try c.decodeIfPresent(Bool.self, forKey: .autoReconnect) ?? true
         unattendedRecoveryEnabled = try c.decodeIfPresent(Bool.self, forKey: .unattendedRecoveryEnabled) ?? false
+        recoveryPauseUntilUnixSeconds = try c.decodeIfPresent(Int64.self, forKey: .recoveryPauseUntilUnixSeconds) ?? 0
         minimizeToTray = try c.decodeIfPresent(Bool.self, forKey: .minimizeToTray) ?? true
         keepAliveOnLock = try c.decodeIfPresent(Bool.self, forKey: .keepAliveOnLock) ?? true
         checkIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .checkIntervalSeconds) ?? 8
