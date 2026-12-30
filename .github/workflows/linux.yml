@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'Directory.Build.props'
+      - '.github/workflows/beta_packages.yml'
       - 'global.json'
       - 'Directory.Packages.props'
       - 'Linux/**'
@@ -17,6 +18,7 @@ on:
     types: [opened, synchronize, reopened, labeled]
     paths:
       - 'Directory.Build.props'
+      - '.github/workflows/beta_packages.yml'
       - 'global.json'
       - 'Directory.Packages.props'
       - 'Linux/**'
@@ -46,6 +48,27 @@ env:
   GIT_CONFIG_VALUE_0: main
 
 jobs:
+  workflow-syntax:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate workflow YAML and release Bash scripts
+        shell: bash
+        run: |
+          ruby -ryaml -e '
+            Dir.glob(".github/workflows/*.yml").each do |path|
+              YAML.parse_file(path)
+              puts "YAML OK: #{path}"
+            end
+            YAML.load_file(".github/workflows/beta_packages.yml").fetch("jobs").fetch("attach").fetch("steps").each do |step|
+              next unless step["shell"] == "bash"
+              IO.popen(["bash", "-n"], "w") { |io| io.write(step.fetch("run")) }
+              abort "Invalid release script: #{step["name"]}" unless $?.success?
+              puts "Bash OK: #{step["name"]}"
+            end
+          '
   # PR 阶段直接使用 Ubuntu 24.04 runner 跑回归与编译；发布仍使用干净发行版容器。
   pr-check:
     if: github.event_name == 'pull_request' && !(github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'release-validation'))
