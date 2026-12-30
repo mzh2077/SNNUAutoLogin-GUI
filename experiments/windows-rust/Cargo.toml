@@ -1,9 +1,9 @@
 [package]
 name = "snnuautologin-rs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
-description = "SNNUAutoLogin 的 Rust + GPUI 可行性实验（实验分支）"
+description = "SNNUAutoLogin 的 Rust + GPUI 实验客户端（实验分支）"
 
 [dependencies]
 gpui = { version = "0.3.0", default-features = false }
@@ -19,4 +19,5 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Security_Cryptography",
     "Win32_NetworkManagement_WiFi",
+    "Win32_NetworkManagement_Ndis",
 ] }

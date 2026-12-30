@@ -1,4 +1,7 @@
 mod config;
+mod engine;
+mod netprobe;
+mod platform;
 mod portal;
 mod ui;
 mod wifi;
@@ -6,9 +9,7 @@ mod wifi;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{
-    App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
-};
+use gpui::{App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use gpui_platform_windows::WindowsPlatform;
 
 use crate::ui::AppView;
@@ -19,9 +20,19 @@ fn main() {
         selftest();
         return;
     }
+    let start_hidden = args.iter().any(|a| a == "--tray");
+
+    // 单实例：已有实例在跑就广播唤醒消息并退出
+    if !platform::acquire_single_instance() {
+        platform::broadcast_wake();
+        return;
+    }
+
+    platform::start_tray();
+    platform::start_session_monitor();
 
     let platform = WindowsPlatform::new(false).expect("无法创建 GPUI Windows 平台");
-    Application::with_platform(Rc::new(platform)).run(|cx: &mut App| {
+    Application::with_platform(Rc::new(platform)).run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -42,7 +53,13 @@ fn main() {
                 }),
                 ..Default::default()
             },
-            |_, cx| cx.new(AppView::new),
+            move |window, cx| {
+                let view = cx.new(|cx| AppView::new(cx, start_hidden));
+                // 记住主窗口句柄，供托盘「显示主窗口」/ 最小化到托盘时还原
+                platform::remember_main_window();
+                let _ = window;
+                view
+            },
         )
         .detach_and_log_err(cx);
         cx.activate(true);
@@ -50,15 +67,24 @@ fn main() {
 }
 
 fn selftest() {
+    println!("SNNUAutoLogin Rust 实验版 v{}", env!("CARGO_PKG_VERSION"));
+    println!("data dir: {}", config::data_dir().display());
     match config::load_settings() {
-        Ok(s) => println!(
-            "settings: account={} operator={}({}) interval={}s port={} auto_reconnect={}",
+        Ok((s, imported)) => println!(
+            "settings: {} account={} operator={}({}) interval={}s port={} auto_reconnect={} rules={} auto_start={} minimize_to_tray={} keep_alive_on_lock={} guard={} failover={}",
+            if imported { "imported" } else { "own" },
             s.account,
             s.operator,
             s.operator_label(),
             s.check_interval_seconds,
             s.default_port,
-            s.auto_reconnect
+            s.auto_reconnect,
+            s.connection_rules.len(),
+            s.auto_start,
+            s.minimize_to_tray,
+            s.keep_alive_on_lock,
+            s.device_guard_enabled,
+            s.wifi_failover_enabled
         ),
         Err(e) => println!("settings error: {e}"),
     }
@@ -70,14 +96,30 @@ fn selftest() {
         Ok(ssid) => println!("wifi ssid: {ssid}"),
         Err(e) => println!("wifi error: {e}"),
     }
-    let portal = portal::Portal::new();
+    match wifi::available_ssids() {
+        Ok(list) => println!(
+            "wifi available: {}",
+            list.iter().take(6).map(|(s, q)| format!("{s}({q})")).collect::<Vec<_>>().join(", ")
+        ),
+        Err(e) => println!("wifi list error: {e}"),
+    }
+    let mut portal = portal::PortalClient::new();
     let discovered = portal.discover_port();
     println!("discovered port: {discovered:?}");
-    let settings = config::load_settings().unwrap_or_default();
+    let settings = config::load_settings().map(|(s, _)| s).unwrap_or_default();
     let port = discovered.unwrap_or(settings.default_port);
     match portal.status(port) {
         portal::ProbeResult::Online(info) => println!("status on {port}: ONLINE {info:?}"),
         portal::ProbeResult::Offline => println!("status on {port}: OFFLINE"),
         portal::ProbeResult::Unreachable(e) => println!("status on {port}: UNREACHABLE {e}"),
     }
+    match portal.online_devices(port, None) {
+        Ok(res) => println!("devices on {}: {} online {}", res.port, res.devices.len(), res.devices.iter().map(|d| format!("{}({})", d.ip, if d.is_current { "本机" } else { "其他" })).collect::<Vec<_>>().join(", ")),
+        Err(e) => println!("devices error: {e}"),
+    }
+    for t in [settings.device_guard_probe_target.as_str(), settings.device_guard_external_probe_target.as_str()] {
+        println!("probe {t}: {}", netprobe::probe_target(t, 3, false));
+    }
+    println!("autostart enabled: {}", platform::auto_start_enabled());
+    println!("ffi sanity: {}", platform::ffi_sanity());
 }
