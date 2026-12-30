@@ -8,6 +8,9 @@ public sealed class AppSettings
     public Operator Operator { get; set; } = Operator.Mobile;
     public bool AutoStart { get; set; } = true;
     public bool AutoReconnect { get; set; } = true;
+
+    /// <summary>无人值守外网健康监测与受控恢复。默认关闭，启用后需配置至少两个外网探测目标。</summary>
+    public bool UnattendedRecoveryEnabled { get; set; }
     public bool MinimizeToTray { get; set; } = true;
 
     /// <summary>锁屏时保持在线：阻止系统因空闲进入睡眠，并在解锁 / 唤醒后立刻补认证。</summary>
@@ -86,6 +89,7 @@ public sealed class AppSettings
             Operator = Operator,
             AutoStart = AutoStart,
             AutoReconnect = AutoReconnect,
+            UnattendedRecoveryEnabled = UnattendedRecoveryEnabled,
             MinimizeToTray = MinimizeToTray,
             KeepAliveOnLock = KeepAliveOnLock,
             CheckIntervalSeconds = CheckIntervalSeconds,
