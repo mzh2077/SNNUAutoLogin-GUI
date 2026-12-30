@@ -356,6 +356,27 @@ using (var coordinator = new LoginCoordinator(recoveryStore, new DispatcherQueue
     Check(coordinator.State == ConnState.Online, "manual authentication is online after fresh verification");
 }
 
+// 维护暂停应覆盖自动重连、定时认证和过时的强制重认证请求，但允许人工恢复。
+var pauseStore = new CredentialStore();
+var pauseClock = new RecoveryClock();
+pauseStore.Settings.AutoReconnect = true;
+pauseStore.Settings.RecoveryPauseUntilUnixSeconds = pauseClock.GetUtcNow().AddSeconds(30).ToUnixTimeSeconds();
+PortalClient.Status = offline;
+PortalClient.Login = ok;
+PortalClient.LoginCalls = 0;
+using (var coordinator = new LoginCoordinator(pauseStore, new DispatcherQueue(), null, null, timeProvider: pauseClock))
+{
+    coordinator.RequestReauthenticate();
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 0 && coordinator.RecoveryPaused, "maintenance pause blocks auto and forced recovery");
+    await coordinator.ManualConnectAsync();
+    Check(PortalClient.LoginCalls == 1, "maintenance pause still allows explicit manual login");
+    pauseClock.Advance();
+    await coordinator.RefreshAsync();
+    Check(PortalClient.LoginCalls == 2 && !coordinator.RecoveryPaused && !PortalClient.LastForce,
+        "maintenance expiration restores normal auto reconnect without stale forced request");
+}
+
 Console.WriteLine($"{checks} checks passed.");
     }
 }
