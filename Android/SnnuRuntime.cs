@@ -74,7 +74,8 @@ public sealed class SnnuRuntime
             allowDefaultRulePassword: true,
             launchedAtStartup: false,
             guardLog: text => AddEvent(_context.GetString(Resource.String.event_guard_prefix) + (text ?? "")),
-            wifiSwitcher: new AndroidWifiSwitcher(Access));
+            wifiSwitcher: new AndroidWifiSwitcher(Access),
+            recoveryJournalPath: demoMode ? null : System.IO.Path.Combine(context.FilesDir!.AbsolutePath, "recovery-history.json"));
 
         Coordinator.StateChanged += (_, _) => StateChanged?.Invoke();
         Coordinator.CaptchaChanged += () => CaptchaChanged?.Invoke();
@@ -84,7 +85,11 @@ public sealed class SnnuRuntime
         Guard.Changed += status => RunOnMain(() => GuardChanged?.Invoke(status));
 
         if (!demoMode)
+        {
+            foreach (var item in Engine.Journal.Snapshot().Events)
+                AddEvent($"[恢复历史 {item.At.ToLocalTime():MM-dd HH:mm}] {item.Detail}");
             AddEvent(_context.GetString(Resource.String.event_app_start));
+        }
     }
 
     public AndroidCredentials Store { get; }

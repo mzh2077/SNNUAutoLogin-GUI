@@ -44,6 +44,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         }
     }
 
+    public RecoveryJournal Journal { get; }
     public PortalClient Portal { get; }
     public PortalPortDiscovery Ports { get; }
     public ConnectionProfileResolver Profiles { get; }
@@ -77,12 +78,13 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         Action<string>? guardLog = null,
         PortalClient? portal = null,
         TimeProvider? timeProvider = null,
-        IWifiSwitcher? wifiSwitcher = null)
+        IWifiSwitcher? wifiSwitcher = null, string? recoveryJournalPath = null)
     {
         _store = store;
         _access = access;
         _wifiSwitcher = wifiSwitcher;
         _time = timeProvider ?? TimeProvider.System;
+        Journal = new RecoveryJournal(recoveryJournalPath);
         Portal = portal ?? new PortalClient();
         Ports = new PortalPortDiscovery(Portal);
         Profiles = new ConnectionProfileResolver(store, access, Ports, allowDefaultRulePassword);
@@ -90,7 +92,8 @@ public sealed class AutoLoginEngine : IAsyncDisposable
         Coordinator = new LoginCoordinator(store, dispatcher, Profiles, Ports, launchedAtStartup, client: Portal, timeProvider: _time,
             externalProbe: Probe,
             canRecoverExternal: CanRecoverExternal, beginRecovery: _recovery.TryBegin,
-            authenticationAttempted: RecordAuthenticationAttempt, autoRecoveryBusy: () => _recovery.IsBusy);
+            authenticationAttempted: RecordAuthenticationAttempt, autoRecoveryBusy: () => _recovery.IsBusy,
+            recoveryJournal: Journal);
         Devices = new DeviceManager(dispatcher, Portal, ownsClient: false);
         Guard = new DeviceGuardService(
             store,
@@ -191,6 +194,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
 
     private void OnFailoverTargetConnected()
     {
+        Journal.Record(_time.GetUtcNow(), RecoveryEventKind.WifiRecoveryRequested, "无线网络切换后请求认证");
         Interlocked.Increment(ref _networkEpoch);
         if (_wifiSwitcher?.InvalidateAccessOnSwitch != false)
             _access.Invalidate();
@@ -236,11 +240,17 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     }
 
     private void RecordAuthenticationAttempt()
-        => Interlocked.Exchange(ref _lastReauthUtcTicks, _time.GetUtcNow().UtcTicks);
+    {
+        var now = _time.GetUtcNow();
+        Interlocked.Exchange(ref _lastReauthUtcTicks, now.UtcTicks);
+        Journal.Record(now, RecoveryEventKind.AuthenticationAttempted, "开始认证恢复");
+    }
 
     private void RequestGuardReauthentication()
     {
-        RecordAuthenticationAttempt();
+        var now = _time.GetUtcNow();
+        Interlocked.Exchange(ref _lastReauthUtcTicks, now.UtcTicks);
+        Journal.Record(now, RecoveryEventKind.GuardRecoveryRequested, "守卫或无线恢复请求认证");
         Devices.Invalidate();
         Interlocked.Increment(ref _networkEpoch);
         Coordinator.CompleteRecoveryAuthentication();

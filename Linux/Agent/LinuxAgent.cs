@@ -29,6 +29,7 @@ internal sealed class LinuxAgent : IAsyncDisposable
         public string LogTag => "LinuxAgent";
         public string RuntimeDirectory => AgentPaths.RuntimeDirectory;
         public string SocketPath => AgentPaths.SocketPath;
+        public string RecoveryJournalPath => System.IO.Path.Combine(AgentPaths.ConfigDirectory, "recovery-history.json");
         public IAgentCredentials Credentials { get; } = new LinuxCredentials();
         public IAgentNetworkAccess Network { get; }
         public IWifiSwitcher? WifiSwitcher { get; }

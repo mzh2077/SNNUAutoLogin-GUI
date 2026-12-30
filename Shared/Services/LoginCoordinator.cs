@@ -32,6 +32,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private readonly IEventDispatcher _dispatcher;
     private readonly TimeProvider _time;
     private readonly ExternalConnectivityMonitor? _externalMonitor;
+    private readonly RecoveryJournal? _journal;
     private readonly Func<bool>? _canRecoverExternal;
     private readonly Func<IDisposable?>? _beginRecovery;
     private readonly Action? _authenticationAttempted;
@@ -88,7 +89,17 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private readonly IPortalPortDiscovery? _ports;
 
     public ConnState State { get; private set; } = ConnState.Idle;
-    public PortalHealthState PortalHealth { get; private set; }
+    private volatile PortalHealthState _portalHealth;
+    public PortalHealthState PortalHealth
+    {
+        get => _portalHealth;
+        private set
+        {
+            if (_portalHealth == value) return;
+            _portalHealth = value;
+            _journal?.ObservePortal(_time.GetUtcNow(), value);
+        }
+    }
     public bool RecoveryPaused => _store.Settings.IsRecoveryPaused(_time.GetUtcNow());
     public ExternalHealthSnapshot ExternalHealth => _externalMonitor is null || !_store.Settings.UnattendedRecoveryEnabled
         ? new(ExternalHealthState.Disabled, Volatile.Read(ref _healthEpoch), null)
@@ -114,7 +125,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 ExternalHealthState.Misconfigured => "探测目标不足",
                 _ => "待验证"
             };
-            return $"门户：{portal} · 外网：{external}" + (RecoveryPaused ? " · 维护暂停" : "");
+            return $"门户：{portal} · 外网：{external}" + (RecoveryPaused ? " · 维护暂停" : "")
+                + (_journal?.Snapshot(0).PersistenceHealthy == false ? " · 恢复记录不可写" : "");
         }
     }
 
@@ -193,7 +205,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         bool launchedAtStartup = false, PortalClient? client = null,
         TimeProvider? timeProvider = null, INetworkProbe? externalProbe = null,
         Func<bool>? canRecoverExternal = null, Func<IDisposable?>? beginRecovery = null,
-        Action? authenticationAttempted = null, Func<bool>? autoRecoveryBusy = null)
+        Action? authenticationAttempted = null, Func<bool>? autoRecoveryBusy = null,
+        RecoveryJournal? recoveryJournal = null)
     {
         _client = client ?? new PortalClient();
         _client.Diagnostics += ForwardDiagnostic;
@@ -201,7 +214,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         _store = store;
         _dispatcher = dispatcher;
         _time = timeProvider ?? TimeProvider.System;
-        _externalMonitor = externalProbe is null ? null : new ExternalConnectivityMonitor(externalProbe);
+        _journal = recoveryJournal;
+        _externalMonitor = externalProbe is null ? null : new ExternalConnectivityMonitor(externalProbe, recoveryJournal);
         _canRecoverExternal = canRecoverExternal;
         _beginRecovery = beginRecovery;
         _authenticationAttempted = authenticationAttempted;
@@ -344,8 +358,11 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         int epoch = Volatile.Read(ref _healthEpoch);
         var previous = ExternalHealth.State;
         await _externalMonitor.ObserveAsync(_store.Settings, epoch, _time.GetUtcNow(), ct).ConfigureAwait(false);
-        if (epoch == Volatile.Read(ref _healthEpoch) && previous != ExternalHealth.State)
-            RequestImmediateCheck();
+        if (epoch == Volatile.Read(ref _healthEpoch))
+        {
+            _journal?.ObserveExternal(_time.GetUtcNow(), ExternalHealth.State);
+            if (previous != ExternalHealth.State) RequestImmediateCheck();
+        }
     }
 
     private async Task<bool> WaitForExternalCheckAsync(CancellationToken ct)
@@ -408,6 +425,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private void ReportAuthenticationSucceeded(LoginResult result)
     {
         PortalHealth = PortalHealthState.Authenticated;
+        _journal?.Record(_time.GetUtcNow(), RecoveryEventKind.AuthenticationSucceeded, "认证成功，外网状态需独立核验");
         // 新会话不能继承旧会话的健康观测结果。
         if (ExternalHealth.State != ExternalHealthState.Disabled)
             InvalidateExternalHealth();
@@ -646,6 +664,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         PortalHealth = status.Success ? PortalHealthState.Authenticated
             : IsPortalDownMessage(status.Message) ? PortalHealthState.Unreachable : PortalHealthState.Unauthenticated;
 
+        _journal?.ObserveMaintenance(_time.GetUtcNow(), RecoveryPaused);
         // 维护期间继续观察状态，但丢弃自动恢复请求，不积攒过时的断网动作。
         if (RecoveryPaused && !completeInFlight)
         {
@@ -687,6 +706,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 }
                 if (!disconnected)
                 {
+                    _journal?.Record(_time.GetUtcNow(), RecoveryEventKind.ExternalDisconnectFailed, "断开本机认证失败");
                     SetState(ConnState.Failed, LoginResult.Fail("恢复失败：未能断开本机原认证会话"));
                     return (false, false);
                 }

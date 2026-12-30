@@ -135,7 +135,8 @@ public sealed class AppRuntime : IAsyncDisposable
             allowDefaultRulePassword: true,
             launchedAtStartup: launchedAtStartup,
             guardLog: AddLog,
-            wifiSwitcher: uiTest ? null : new WindowsWifiSwitcher(Access));
+            wifiSwitcher: uiTest ? null : new WindowsWifiSwitcher(Access),
+            recoveryJournalPath: uiTest ? null : Store.RecoveryJournalPath);
 
         Coordinator.StateChanged += OnStateChanged;
         Coordinator.Log += AddLog;
@@ -145,6 +146,9 @@ public sealed class AppRuntime : IAsyncDisposable
         if (!string.IsNullOrWhiteSpace(Store.LastNotice))
             AddLog(Store.LastNotice);
 
+        if (!uiTest)
+            foreach (var item in Engine.Journal.Snapshot().Events)
+                AddLog($"[恢复历史 {item.At.ToLocalTime():MM-dd HH:mm}] {item.Detail}");
         AddLog("程序启动");
         AddLog(Store.Settings.AutoStart && StartupManager.IsEnabled()
             ? "开机自启已注册"

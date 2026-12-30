@@ -20,6 +20,7 @@ internal sealed class ExternalConnectivityMonitor
     private static readonly TimeSpan ProbeInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RepairCooldown = TimeSpan.FromMinutes(5);
     private readonly INetworkProbe _probe;
+    private readonly RecoveryJournal? _journal;
     private readonly object _gate = new();
     private DateTimeOffset? _lastProbe;
     private DateTimeOffset? _lastRepair;
@@ -27,7 +28,11 @@ internal sealed class ExternalConnectivityMonitor
     private int _failedRounds;
     private ExternalHealthState _state = ExternalHealthState.Unknown;
 
-    public ExternalConnectivityMonitor(INetworkProbe probe) => _probe = probe;
+    public ExternalConnectivityMonitor(INetworkProbe probe, RecoveryJournal? journal = null)
+    {
+        _probe = probe;
+        _journal = journal;
+    }
 
     public ExternalHealthSnapshot Snapshot(int epoch)
     {
@@ -166,6 +171,7 @@ internal sealed class ExternalConnectivityMonitor
         // 网络变化不重置修复冷却，避免抖动绕过限频。
         if (_lastRepair is { } last && (now < last || now - last < RepairCooldown))
             return false;
+        if (_journal is not null && !_journal.TryClaimExternalRepair(now, RepairCooldown)) return false;
         _lastRepair = now;
         return true;
     }

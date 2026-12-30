@@ -42,7 +42,8 @@ public sealed record AgentStatus(
     WifiFailoverStatus? Failover = null,
     PortalHealthState? PortalHealth = null,
     ExternalHealthSnapshot? ExternalHealth = null,
-    string? HealthDetail = null);
+    string? HealthDetail = null,
+    RecoveryJournalSnapshot? RecoveryHistory = null);
 
 public sealed record AgentReply(bool Success, string Message = "")
 {
