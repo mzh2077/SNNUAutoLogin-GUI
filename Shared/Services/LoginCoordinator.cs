@@ -269,9 +269,14 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     /// 守卫那边正拿着自己的锁，如果这里去取协调器的锁就会形成「守卫等协调器、协调器等守卫」的环，
     /// 无锁唤醒从根上避免了这种死锁。
     /// </summary>
-    public void RequestReauthenticate()
+    public void RequestReauthenticate() => QueueReauthentication(completeInFlight: false);
+
+    // 已经执行断开/切网的恢复事务必须完成认证，即使此时用户开启维护暂停。
+    internal void CompleteRecoveryAuthentication() => QueueReauthentication(completeInFlight: true);
+
+    private void QueueReauthentication(bool completeInFlight)
     {
-        Interlocked.Exchange(ref _forceRelogin, 1);
+        Interlocked.Or(ref _forceRelogin, completeInFlight ? 2 : 1);
         Interlocked.Exchange(ref _pendingCheck, 1);
         Volatile.Read(ref _wake)?.TrySetResult(null);
     }
@@ -614,14 +619,16 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         int port = profile.Port;
 
         bool periodic = PeriodicReauthenticationDue();
-        bool forced = Interlocked.Exchange(ref _forceRelogin, 0) == 1;
+        int request = Interlocked.Exchange(ref _forceRelogin, 0);
+        bool forced = request != 0;
+        bool completeInFlight = (request & 2) != 0;
         bool force = forced || periodic;
 
         // 强制重登的意图还没被执行就提前返回时（网络切换、Portal 不可达、等验证码……），
         // 把标志放回去，否则「守卫要求重新认证」会在这一轮里悄悄丢掉。
         void RestoreForce()
         {
-            if (forced) Interlocked.Exchange(ref _forceRelogin, 1);
+            if (forced) Interlocked.Or(ref _forceRelogin, request);
         }
 
         var status = await _client.GetStatusAsync(port, ct).ConfigureAwait(false);
@@ -636,7 +643,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             : IsPortalDownMessage(status.Message) ? PortalHealthState.Unreachable : PortalHealthState.Unauthenticated;
 
         // 维护期间继续观察状态，但丢弃自动恢复请求，不积攒过时的断网动作。
-        if (RecoveryPaused)
+        if (RecoveryPaused && !completeInFlight)
         {
             _portalDown = PortalHealth == PortalHealthState.Unreachable;
             if (status.Success) ApplyPortalOnline(status);
