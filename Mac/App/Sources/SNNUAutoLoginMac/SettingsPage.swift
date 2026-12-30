@@ -27,6 +27,7 @@ struct SettingsPage: View {
             Section("自动化") {
                 Toggle("用户登录后自动启动", isOn: $model.autoStart)
                 Toggle("断线自动重连", isOn: $model.autoReconnect)
+                Toggle("无人值守外网恢复", isOn: $model.unattendedRecoveryEnabled)
                 Stepper("巡检间隔（秒）：\(model.checkInterval)", value: $model.checkInterval, in: 4...120)
                 HStack {
                     Spacer()
