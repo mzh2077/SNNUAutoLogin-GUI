@@ -101,6 +101,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
     private readonly Func<bool> _shouldSkipRound;
     private readonly Func<bool> _isAuthenticating;
     private readonly Func<bool> _hasPendingCaptcha;
+    private readonly Func<IDisposable?>? _beginRecovery;
     private readonly Action<string> _log;
     private readonly TimeProvider _time;
 
@@ -175,7 +176,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         Func<bool>? isAuthenticating = null,
         Func<bool>? hasPendingCaptcha = null,
         Action<string>? log = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null, Func<IDisposable?>? beginRecovery = null)
     {
         _store = store;
         _probe = probe;
@@ -186,6 +187,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         _shouldSkipRound = shouldSkipRound ?? (() => false);
         _isAuthenticating = isAuthenticating ?? (() => false);
         _hasPendingCaptcha = hasPendingCaptcha ?? (() => false);
+        _beginRecovery = beginRecovery;
         _log = log ?? (_ => { });
         _time = timeProvider ?? TimeProvider.System;
         _eligibleRuleCount = WifiFailoverPlanner.CountEligibleRules(_store.Settings.ConnectionRules);
@@ -409,6 +411,11 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
             SetState(WifiFailoverState.Watching, failed, eligibleCount, "", $"外网不可达（{failed}/{requiredRounds} 轮）", null);
             return;
         }
+
+        // 探测结果可能已过时；只有拿到共享恢复租约后才改变网络。
+        using var recovery = _beginRecovery?.Invoke();
+        if ((_beginRecovery is not null && recovery is null) || networkVersion != Volatile.Read(ref _networkVersion)
+            || _isAuthenticating() || _hasPendingCaptcha()) return;
 
         // 阶段一：先在当前 Wi-Fi 上尝试在线设备检测与重新登录；若近期刚由守卫重登过且仍不通则跳过重复重登
         if (_recoverCurrentWifi is not null && !_recentlyReauthenticated())
