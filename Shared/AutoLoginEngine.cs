@@ -22,7 +22,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
     private readonly RecoveryLease _recovery = new();
 
     // 所有会改变连接的恢复动作都使用同一非阻塞租约，避免互相等待和重复断网。
-    private sealed class RecoveryLease
+    private sealed class RecoveryLease : IDisposable
     {
         private readonly SemaphoreSlim _gate = new(1, 1);
         public bool IsBusy => _gate.CurrentCount == 0;
@@ -33,6 +33,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
             return new Handle(this);
         }
+        public void Dispose() => _gate.Dispose();
         private sealed class Handle(RecoveryLease owner) : IDisposable
         {
             private int _disposed;
@@ -262,6 +263,7 @@ public sealed class AutoLoginEngine : IAsyncDisposable
             Ports.Dispose();
             Probe.Dispose();
             Portal.Dispose();
+            _recovery.Dispose();
         }
     }
 }
