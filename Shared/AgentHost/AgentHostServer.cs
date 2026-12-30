@@ -319,7 +319,8 @@ public sealed class AgentHostServer : IAsyncDisposable
                     : "密码可用",
             _engine.Failover.Status,
             _engine.Coordinator.PortalHealth,
-            _engine.Coordinator.ExternalHealth);
+            _engine.Coordinator.ExternalHealth,
+            _engine.Coordinator.UnattendedHealthText);
     }
 
     private AgentReply StatusReply(bool success = true, string message = "") =>
