@@ -317,7 +317,9 @@ public sealed class AgentHostServer : IAsyncDisposable
                 : profile.Password.Length == 0
                     ? _platform.MissingPasswordStatusText
                     : "密码可用",
-            _engine.Failover.Status);
+            _engine.Failover.Status,
+            _engine.Coordinator.PortalHealth,
+            _engine.Coordinator.ExternalHealth);
     }
 
     private AgentReply StatusReply(bool success = true, string message = "") =>
