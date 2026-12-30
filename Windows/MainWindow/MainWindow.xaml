@@ -1066,6 +1066,30 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
+                                            <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE895;" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                Style="{StaticResource RowTitleStyle}"
+                                                Text="无人值守外网恢复" />
+                                            <StackPanel
+                                                Grid.Column="2"
+                                                HorizontalAlignment="Right"
+                                                Orientation="Horizontal"
+                                                Spacing="8">
+                                                <TextBlock x:Name="UnattendedRecoveryState" Style="{StaticResource ToggleLabelStyle}" Text="关" />
+                                                <ToggleSwitch x:Name="UnattendedRecoverySwitch" Style="{StaticResource RowToggleStyle}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <Border Style="{StaticResource SettingsCardStyle}">
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
                                             <FontIcon Style="{StaticResource SectionIconStyle}" Glyph="&#xE7E8;" />
                                             <TextBlock
                                                 Grid.Column="1"
