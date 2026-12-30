@@ -29,6 +29,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
     private readonly ICredentialSource _store;
     private readonly IEventDispatcher _dispatcher;
     private readonly TimeProvider _time;
+    private readonly ExternalConnectivityMonitor? _externalMonitor;
+    private readonly Func<bool>? _canRecoverExternal;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     private readonly OperationLifetime _operations = new();
@@ -143,7 +145,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         IConnectionProfileResolver? resolver,
         IPortalPortDiscovery? ports,
         bool launchedAtStartup = false, PortalClient? client = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null, INetworkProbe? externalProbe = null,
+        Func<bool>? canRecoverExternal = null)
     {
         _client = client ?? new PortalClient();
         _client.Diagnostics += ForwardDiagnostic;
@@ -151,6 +154,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         _store = store;
         _dispatcher = dispatcher;
         _time = timeProvider ?? TimeProvider.System;
+        _externalMonitor = externalProbe is null ? null : new ExternalConnectivityMonitor(externalProbe);
+        _canRecoverExternal = canRecoverExternal;
         _periodicHours = Math.Clamp(store.Settings.ReauthenticateIntervalHours, 0, 8760);
         _periodicAnchor = _time.GetUtcNow();
         _resolver = resolver;
@@ -477,14 +482,55 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         }
         LastCheckAt = _time.GetLocalNow().DateTime;
 
+        bool externalRepair = false;
+        if (!status.Success) _externalMonitor?.ResetObservation();
         if (status.Success && !force)
         {
             _startupLoginPending = false;
             NoteIdleReason(null);
             if (_awaitingCaptcha) ClearCaptcha();   // 用户在浏览器里登上了，面板该收起来
             _portalDown = false;
-            SetState(ConnState.Online, status);
-            return (true, false);
+            if (_externalMonitor is not null && _store.Settings.UnattendedRecoveryEnabled)
+            {
+                bool? reachable = await _externalMonitor.ObserveAsync(
+                    _store.Settings, networkVersion, _time.GetUtcNow(), ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                if (networkVersion != Volatile.Read(ref _networkVersion)) return (true, false);
+
+                if (reachable == false)
+                {
+                    var outage = LoginResult.Fail(_externalMonitor.ConfirmedOutage
+                        ? "门户已认证，但外网连续不可达" : "门户已认证，外网连通性正在确认");
+                    SetState(_externalMonitor.ConfirmedOutage ? ConnState.Failed : ConnState.Checking, outage);
+                    bool canRepair = !_suppressAuto && AutoLoginAllowed && HasEffectiveCredentials()
+                        && !_awaitingCaptcha && (_canRecoverExternal?.Invoke() ?? true);
+                    if (!canRepair || !_externalMonitor.TryClaimRepair(_time.GetUtcNow()))
+                        return (!_externalMonitor.ConfirmedOutage, false);
+
+                    SetState(ConnState.Connecting, outage);
+                    LogLine("外网连续不可达，尝试恢复本机认证会话…");
+                    bool disconnected = await _client.DisconnectAsync(port, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    if (networkVersion != Volatile.Read(ref _networkVersion))
+                    {
+                        AbortConnecting();
+                        return (true, false);
+                    }
+                    if (!disconnected)
+                    {
+                        SetState(ConnState.Failed, LoginResult.Fail("恢复失败：未能断开本机原认证会话"));
+                        return (false, false);
+                    }
+                    externalRepair = true;
+                    force = true;
+                }
+            }
+
+            if (!externalRepair)
+            {
+                SetState(ConnState.Online, status);
+                return (true, false);
+            }
         }
 
         if (periodic && status.Success && !_awaitingCaptcha)
@@ -563,8 +609,18 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
             _startupLoginPending = false;
             _periodicAnchor = _time.GetUtcNow();
             _portalDown = false;
-            SetState(ConnState.Online, r);
-            LogLine($"登录成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
+            if (externalRepair)
+            {
+                _externalMonitor?.ResetObservation();
+                SetState(ConnState.Checking, r);
+                LogLine("重新认证完成，等待外网连通性验证");
+                RequestImmediateCheck();
+            }
+            else
+            {
+                SetState(ConnState.Online, r);
+                LogLine($"登录成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
+            }
             return (true, false);
         }
 
