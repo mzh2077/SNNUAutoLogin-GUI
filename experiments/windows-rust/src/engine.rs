@@ -85,10 +85,12 @@ pub struct Snapshot {
     pub captcha: Option<CaptchaView>,
     pub devices: DevicesView,
     pub paused_reason: &'static str,
+    #[allow(dead_code)]
     pub next_reauth_ms: Option<u64>,
     pub effective_account: String,
     pub effective_operator: u8,
     pub effective_rule: Option<String>,
+    #[allow(dead_code)]
     pub external_ok: Option<bool>,
 }
 
@@ -121,7 +123,6 @@ pub enum Command {
     Disconnect,
     SubmitCaptcha(String),
     RefreshCaptcha,
-    CancelCaptcha,
     TestConnectivity,
     Shutdown,
 }
@@ -591,14 +592,6 @@ impl Engine {
                     let view = self.make_captcha_view(port, prev_msg);
                     self.captcha = Some(view);
                     self.log(Level::Info, "已刷新验证码图片");
-                    self.emit();
-                }
-            }
-            Command::CancelCaptcha => {
-                if self.pending_captcha.take().is_some() || self.captcha.take().is_some() {
-                    self.state = ConnState::Offline;
-                    self.portal_down = false;
-                    self.log(Level::Info, "已取消验证码输入");
                     self.emit();
                 }
             }
