@@ -223,11 +223,12 @@ fn wts_register_session(hwnd: Hwnd) {
     }
 }
 
-/// 主窗口毛玻璃（系统亚克力）是否启用成功；界面据此决定根背景用半透明还是实色兜底。
-static GLASS_OK: AtomicBool = AtomicBool::new(false);
+/// 主窗口的 Mica 背景是否启用成功（对应原版 WinUI 的 `SystemBackdrop = new MicaBackdrop()`）；
+/// 界面据此决定根背景是透出 Mica 还是退回实色兜底。
+static MICA_OK: AtomicBool = AtomicBool::new(false);
 
-pub fn glass_enabled() -> bool {
-    GLASS_OK.load(Ordering::SeqCst)
+pub fn mica_enabled() -> bool {
+    MICA_OK.load(Ordering::SeqCst)
 }
 
 /// 运行时从 dwmapi.dll 取 DwmSetWindowAttribute（mingw 自带的运行库里没有 libdwmapi.a）。
@@ -247,56 +248,13 @@ fn dwm_set_attr(hwnd: Hwnd, attr: u32, data: *const c_void, size: u32) -> bool {
     }
 }
 
-#[repr(C)]
-struct AccentPolicy {
-    state: i32,
-    flags: i32,
-    gradient_color: u32,
-    animation_id: i32,
-}
-
-#[repr(C)]
-struct WindowCompositionAttribData {
-    attrib: i32,
-    pv_data: *mut c_void,
-    cb_data: usize,
-}
-
-/// 旧式亚克力（SetWindowCompositionAttribute + ACCENT_ENABLE_ACRYLICBLURBEHIND），
-/// Win10 1803+ / Win11 21H2 都能用，颜色按 AABBGGRR 排。
-fn set_acrylic_accent(hwnd: Hwnd, gradient_color: u32) -> bool {
-    unsafe {
-        let dll = LoadLibraryW(wide("user32.dll").as_ptr());
-        if dll == 0 {
-            return false;
-        }
-        let sym = GetProcAddress(dll, b"SetWindowCompositionAttribute\0".as_ptr());
-        if sym.is_null() {
-            return false;
-        }
-        let func: unsafe extern "system" fn(Hwnd, *mut WindowCompositionAttribData) -> i32 =
-            std::mem::transmute(sym);
-        let mut policy = AccentPolicy {
-            state: 4,
-            flags: 0,
-            gradient_color,
-            animation_id: 0,
-        };
-        let mut data = WindowCompositionAttribData {
-            attrib: 19,
-            pv_data: &mut policy as *mut AccentPolicy as *mut c_void,
-            cb_data: std::mem::size_of::<AccentPolicy>(),
-        };
-        func(hwnd, &mut data) != 0
-    }
-}
-
-/// 给主窗口加毛玻璃背景。
+/// 给主窗口加系统 Mica 背景。
 ///
-/// Win11 22H2+ 首选系统亚克力（DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW = 3），
-/// 它带圆角和系统噪声；失败就退回旧式亚克力。界面目前是浅色主题，所以把窗口按浅色材质设。
-/// 都失败时返回 false，界面把根背景画成不透明色，不会露出黑底。
-pub fn enable_window_glass() -> bool {
+/// 跟原版 WinUI 3 的 `MicaBackdrop` 一样，设 `DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW(2)`
+/// （Win11 才支持），再设浅色材质（属性 20）和圆角（属性 33）；界面是浅色主题所以强制浅色。
+/// 系统不支持时返回 false，界面把根背景画成 SolidBackgroundFillColorBase（#F3F3F3），
+/// 跟原版 WinUI 的 ApplyBackdropFallbackBackground 行为一致。
+pub fn enable_window_mica() -> bool {
     remember_main_window();
     let h = MAIN_HWND.load(Ordering::SeqCst);
     if h == 0 {
@@ -306,12 +264,9 @@ pub fn enable_window_glass() -> bool {
     let _ = dwm_set_attr(h, 20, &light as *const i32 as *const c_void, 4);
     let corner: i32 = 2;
     let _ = dwm_set_attr(h, 33, &corner as *const i32 as *const c_void, 4);
-    let backdrop: i32 = 3;
-    let mut ok = dwm_set_attr(h, 38, &backdrop as *const i32 as *const c_void, 4);
-    if !ok {
-        ok = set_acrylic_accent(h, 0xE6F5F7FA);
-    }
-    GLASS_OK.store(ok, Ordering::SeqCst);
+    let backdrop: i32 = 2;
+    let ok = dwm_set_attr(h, 38, &backdrop as *const i32 as *const c_void, 4);
+    MICA_OK.store(ok, Ordering::SeqCst);
     ok
 }
 

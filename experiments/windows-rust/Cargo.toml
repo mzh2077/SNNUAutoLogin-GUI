@@ -1,6 +1,6 @@
 [package]
 name = "snnuautologin-rs"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 publish = false
 description = "SNNUAutoLogin 的 Rust + GPUI 实验客户端（实验分支）"

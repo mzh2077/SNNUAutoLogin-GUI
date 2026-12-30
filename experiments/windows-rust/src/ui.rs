@@ -11,11 +11,11 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, Animation, AnimationExt, Background, BoxShadow, ClickEvent, ClipboardItem,
-    Context, CursorStyle, Div, ElementId, FocusHandle, FontWeight, Image, ImageFormat,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Rgba, SharedString,
-    SpringAnimation, SpringConfig, Stateful, Window, WindowControlArea, anchored, canvas, deferred,
-    div, img, linear_color_stop, linear_gradient, point, px, relative, rgb, solid_background,
+    Anchor, AnyElement, Animation, AnimationExt, BoxShadow, ClickEvent, ClipboardItem, Context,
+    CursorStyle, Div, ElementId, FocusHandle, FontWeight, Image, ImageFormat, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Rgba, SharedString, SpringAnimation,
+    SpringConfig, Stateful, Window, WindowControlArea, anchored, canvas, deferred, div, img,
+    point, px, relative, rgb,
 };
 
 use crate::config::{self, ConnectionRule, Settings};
@@ -30,71 +30,71 @@ use crate::portal::OnlineInfo;
 const FONT: &str = "Microsoft YaHei UI";
 const ICON_FONT: &str = "Segoe Fluent Icons";
 
+/// SolidBackgroundFillColorBase：系统不支持 Mica（Win10）时的兜底底色，跟原版
+/// WinUI 的 ApplyBackdropFallbackBackground 一样退回纯色。
 const BG: u32 = 0xF3F3F3;
 const TEXT: u32 = 0x1A1A1A;
 const TEXT_2: u32 = 0x5C5C5C;
 const TEXT_3: u32 = 0x8A8A8A;
 const ACCENT: u32 = 0x0067C0;
+/// AccentFillColorSecondary / Tertiary：90% / 80% 的强调色叠在浅色底上
 const ACCENT_HOVER: u32 = 0x1975C5;
+const ACCENT_PRESSED: u32 = 0x3183CA;
 const SUCCESS: u32 = 0x0F7B0F;
 const CAUTION: u32 = 0x9D5D00;
 const CRITICAL: u32 = 0xC42B1C;
 const NEUTRAL: u32 = 0x5C5C5C;
 
-// ────────────────────────── 玻璃材质层（系统亚克力/Mica 之上） ──────────────────────────
-//
-// 窗口背后由系统画模糊（platform::enable_window_glass），界面里每一层都只用半透明表面：
-//   模糊底 → 内容面板（较透）→ 卡片（略亮）→ 输入框/按钮 → 菜单（最实，保证可读）。
-// 任何一处都不能写不透明底色，否则会把后面的模糊盖住。
-
+// WinUI 3 浅色主题的画刷：界面所有表面都是半透明白 / 黑叠在窗口的 Mica 上，
+// 颜色值照抄 WinUI 的 ThemeResource（斜杠后面是资源名）。
 fn white_a(a: f32) -> Rgba {
     rgb(0xFFFFFF).opacity(a)
 }
 
 fn ink_a(a: f32) -> Rgba {
-    rgb(0x0F1A2A).opacity(a)
+    rgb(0x000000).opacity(a)
 }
 
-/// 卡片：上亮下略暗的薄玻璃，带一点竖向高光。
-fn glass_card_bg() -> Background {
-    linear_gradient(
-        180.,
-        linear_color_stop(white_a(0.74), 0.0),
-        linear_color_stop(white_a(0.52), 1.0),
-    )
+/// CardBackgroundFillColorDefault（#B3FFFFFF）
+fn card_bg() -> Rgba {
+    white_a(0.70)
 }
 
-/// 内容面板：比卡片更透，让模糊背景透出来。
-fn glass_pane_bg() -> Background {
-    linear_gradient(
-        170.,
-        linear_color_stop(white_a(0.52), 0.0),
-        linear_color_stop(white_a(0.36), 1.0),
-    )
+/// ControlFillColorDefault（#B3FFFFFF）：输入框、按钮、下拉框的底
+fn control_bg() -> Rgba {
+    white_a(0.70)
 }
 
-/// 浮层（菜单、下拉、抽屉）：无法模糊后面的界面内容，所以白得更实一些。
-fn glass_raised_bg() -> Background {
-    linear_gradient(
-        180.,
-        linear_color_stop(rgb(0xFCFDFF).opacity(0.96), 0.0),
-        linear_color_stop(rgb(0xF3F6FB).opacity(0.92), 1.0),
-    )
+/// ControlFillColorSecondary（#80FFFFFF）：悬停
+fn control_hover() -> Rgba {
+    white_a(0.50)
 }
 
-/// 导航抽屉：盖在内容上方，要更实一些才不晃眼。
-fn glass_drawer_bg() -> Background {
-    linear_gradient(
-        180.,
-        linear_color_stop(rgb(0xFBFCFE).opacity(0.985), 0.0),
-        linear_color_stop(rgb(0xF4F6FA).opacity(0.96), 1.0),
-    )
+/// ControlFillColorTertiary（#4DFFFFFF）：按下
+fn control_pressed() -> Rgba {
+    white_a(0.30)
 }
 
-/// 输入框、小按钮、下拉框的底。
-fn glass_fill() -> Rgba {
-    white_a(0.56)
+/// ControlStrokeColorDefault（#0F000000）
+fn stroke() -> Rgba {
+    ink_a(0.06)
 }
+
+/// ControlStrokeColorSecondary（#29000000）
+fn stroke_strong() -> Rgba {
+    ink_a(0.16)
+}
+
+/// DividerStrokeColorDefault（#0F000000）
+fn divider() -> Rgba {
+    ink_a(0.06)
+}
+
+/// SubtleFillColorSecondary（#09000000）：导航项、菜单项悬停
+fn subtle_hover() -> Rgba {
+    ink_a(0.035)
+}
+
 
 // ────────────────────────── 状态与数据 ──────────────────────────
 
@@ -398,13 +398,10 @@ fn icon(glyph: &'static str, size: f32, color: u32) -> Div {
 
 fn card() -> Div {
     div()
-        .bg(glass_card_bg())
+        .bg(card_bg())
         .border_1()
-        .border_color(white_a(0.60))
-        .rounded(px(10.))
-        .shadow(vec![
-            BoxShadow::new(px(0.), px(2.), rgb(0x0B1B33).opacity(0.06).into()).blur_radius(px(12.))
-        ])
+        .border_color(stroke())
+        .rounded(px(8.))
 }
 
 fn settings_card() -> Div {
@@ -472,9 +469,7 @@ fn pill(glyph: &'static str, label: &str, fg: u32, bg: u32) -> Div {
         .items_center()
         .gap(px(4.))
         .rounded_full()
-        .bg(rgb(bg).opacity(0.62))
-        .border_1()
-        .border_color(rgb(fg).opacity(0.16))
+        .bg(rgb(bg))
         .child(icon(glyph, 10., fg))
         .child(
             div()
@@ -493,9 +488,9 @@ fn detail_box() -> Div {
         .px(px(16.))
         .py(px(12.))
         .mb(px(4.))
-        .bg(ink_a(0.035))
+        .bg(card_bg())
         .border_1()
-        .border_color(ink_a(0.05))
+        .border_color(stroke())
         .rounded(px(8.))
 }
 
@@ -616,15 +611,15 @@ fn step_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
-        .bg(glass_fill())
+        .rounded(px(4.))
+        .bg(control_bg())
         .border_1()
-        .border_color(ink_a(0.12))
-        .child(icon(glyph, 10., if enabled { TEXT_2 } else { 0xB8B8B8 }));
+        .border_color(stroke())
+        .child(icon(glyph, 10., if enabled { TEXT_2 } else { TEXT_3 }));
     if enabled {
         base.cursor_pointer()
-            .hover(|s| s.bg(white_a(0.80)))
-            .active(|s| s.bg(white_a(0.62)))
+            .hover(|s| s.bg(control_hover()).border_color(stroke_strong()))
+            .active(|s| s.bg(control_pressed()))
             .on_click(handler)
     } else {
         base.opacity(0.55)
@@ -694,24 +689,11 @@ pub struct AppView {
     last_tick_sec: u64,
     title_icon: Arc<Image>,
     logo: Arc<Image>,
-    /// 主窗口的系统毛玻璃材质是否已启用（没启用就用实色兜底）
-    glass: bool,
+    /// 系统 Mica 是否可用；不可用时根背景退回实色（原版 WinUI 在不支持 Mica 时也是纯色）
+    mica: bool,
 }
 
 impl AppView {
-    /// 根背景：玻璃材质生效时只罩一层很淡的冷色渐变（不挡模糊），否则退回不透明底色。
-    fn root_background(&self) -> Background {
-        if self.glass {
-            linear_gradient(
-                160.,
-                linear_color_stop(white_a(0.22), 0.0),
-                linear_color_stop(rgb(0xDCE9FB).opacity(0.08), 1.0),
-            )
-        } else {
-            solid_background(rgb(BG))
-        }
-    }
-
     pub fn new(cx: &mut Context<Self>, start_hidden: bool) -> Self {
         let (mut settings, imported) = match config::load_settings() {
             Ok((s, imported)) => (s, imported),
@@ -810,7 +792,7 @@ impl AppView {
                 ImageFormat::Png,
                 include_bytes!("../assets/app-logo.png").to_vec(),
             )),
-            glass: platform::glass_enabled(),
+            mica: platform::mica_enabled(),
         };
 
         if imported {
@@ -1758,22 +1740,17 @@ impl AppView {
             .items_center()
             .justify_center()
             .gap(px(8.))
-            .rounded(px(6.))
+            .rounded(px(4.))
             .text_size(px(14.))
             .font_weight(FontWeight::MEDIUM)
-            .bg(if enabled { rgb(ACCENT) } else { rgb(0x9DBFE3).opacity(0.55) })
-            .when(enabled, |el| {
-                el.shadow(vec![
-                    BoxShadow::new(px(0.), px(4.), rgb(ACCENT).opacity(0.28).into()).blur_radius(px(12.))
-                ])
-            })
-            .text_color(rgb(0xFFFFFF))
-            .child(icon(glyph, 12., 0xFFFFFF))
+            .bg(if enabled { rgb(ACCENT) } else { ink_a(0.215) })
+            .text_color(if enabled { rgb(0xFFFFFF) } else { white_a(0.60) })
+            .child(icon(glyph, 12., if enabled { 0xFFFFFF } else { 0xE6E6E6 }))
             .child(label);
         if enabled {
             base.cursor_pointer()
                 .hover(|s| s.bg(rgb(ACCENT_HOVER)))
-                .active(|s| s.opacity(0.86))
+                .active(|s| s.bg(rgb(ACCENT_PRESSED)))
                 .on_click(handler)
         } else {
             base
@@ -1795,21 +1772,16 @@ impl AppView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.))
+            .rounded(px(4.))
             .text_size(px(12.))
             .font_weight(FontWeight::MEDIUM)
-            .bg(if enabled { rgb(ACCENT) } else { rgb(0x9DBFE3).opacity(0.55) })
-            .when(enabled, |el| {
-                el.shadow(vec![
-                    BoxShadow::new(px(0.), px(3.), rgb(ACCENT).opacity(0.26).into()).blur_radius(px(10.))
-                ])
-            })
-            .text_color(rgb(0xFFFFFF))
+            .bg(if enabled { rgb(ACCENT) } else { ink_a(0.215) })
+            .text_color(if enabled { rgb(0xFFFFFF) } else { white_a(0.60) })
             .child(label);
         if enabled {
             base.cursor_pointer()
                 .hover(|s| s.bg(rgb(ACCENT_HOVER)))
-                .active(|s| s.opacity(0.86))
+                .active(|s| s.bg(rgb(ACCENT_PRESSED)))
                 .on_click(handler)
         } else {
             base
@@ -1831,17 +1803,17 @@ impl AppView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.))
-            .bg(glass_fill())
+            .rounded(px(4.))
+            .bg(control_bg())
             .border_1()
-            .border_color(ink_a(0.12))
+            .border_color(stroke())
             .text_size(px(12.))
             .text_color(rgb(if enabled { TEXT } else { TEXT_3 }))
             .child(label.into());
         if enabled {
             base.cursor_pointer()
-                .hover(|s| s.bg(white_a(0.80)))
-                .active(|s| s.bg(white_a(0.62)))
+                .hover(|s| s.bg(control_hover()).border_color(stroke_strong()))
+                .active(|s| s.bg(control_pressed()))
                 .on_click(handler)
         } else {
             base.opacity(0.6)
@@ -1875,17 +1847,15 @@ impl AppView {
             SpringAnimation::new(spring_toggle()).to(target),
             move |el, v| {
                 let v = v.clamp(0.0, 1.0);
-                // 关：半透墨色玻璃轨道 + 白滑块；开：强调色实心轨道
-                let track = lerp_color(0xC9D0DA, ACCENT, v);
-                let track_alpha = if enabled { 0.42 + 0.58 * v } else { 0.30 + 0.25 * v };
-                let border = lerp_color(0x8792A0, ACCENT, v);
+                // WinUI ToggleSwitch：关 = 透明底 + 45% 黑描边 + 深灰滑块；开 = 强调色底 + 白滑块
+                let border = lerp_color(0x000000, ACCENT, v);
                 let knob_size = 12.0 + 2.0 * v;
                 let knob_left = 3.0 + v * 18.0;
                 let knob_top = (18.0 - knob_size) * 0.5;
-                let knob_color = if enabled { 0xFFFFFF } else { 0xF1F3F6 };
-                el.bg(rgb(track).opacity(track_alpha))
+                let knob_color = lerp_color(0x5C5C5C, 0xFFFFFF, v);
+                el.bg(rgb(ACCENT).opacity(v))
                     .border_1()
-                    .border_color(rgb(border).opacity(0.30 + 0.50 * v))
+                    .border_color(rgb(border).opacity(0.45 + 0.55 * v))
                     .child(
                         div()
                             .absolute()
@@ -1893,11 +1863,7 @@ impl AppView {
                             .top(px(knob_top))
                             .size(px(knob_size))
                             .rounded_full()
-                            .bg(rgb(knob_color))
-                            .shadow(vec![
-                                BoxShadow::new(px(0.), px(1.), rgb(0x0B1B33).opacity(0.28).into())
-                                    .blur_radius(px(3.))
-                            ]),
+                            .bg(rgb(knob_color)),
                     )
             },
         )
@@ -1928,12 +1894,12 @@ impl AppView {
             .flex()
             .items_center()
             .gap(px(2.))
-            .bg(glass_fill())
-            .rounded(px(6.))
+            .bg(control_bg())
+            .rounded(px(4.))
             .border_1()
-            .border_color(if focused { rgb(ACCENT) } else { ink_a(0.12) })
+            .border_color(if focused { rgb(ACCENT) } else { stroke() })
             .cursor(CursorStyle::IBeam)
-            .hover(move |s| s.border_color(if focused { rgb(ACCENT) } else { ink_a(0.26) }))
+            .hover(move |s| s.border_color(if focused { rgb(ACCENT) } else { stroke_strong() }))
             .track_focus(self.focus_of(field))
             .on_mouse_down(
                 MouseButton::Left,
@@ -2011,7 +1977,7 @@ impl AppView {
             .rounded(px(4.))
             .cursor_pointer()
             .occlude()
-            .hover(|s| s.bg(white_a(0.45)))
+            .hover(|s| s.bg(ink_a(0.06)))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_password = !this.show_password;
                 cx.notify();
@@ -2062,7 +2028,7 @@ impl AppView {
                     .w_full()
                     .h(px(4.))
                     .rounded_full()
-                    .bg(ink_a(0.12))
+                    .bg(ink_a(0.36))
                     .child(
                         div()
                             .relative()
@@ -2131,7 +2097,7 @@ impl AppView {
         base = base.child(label);
         if enabled {
             base.cursor_pointer()
-                .hover(|s| s.bg(ink_a(0.06)))
+                .hover(|s| s.bg(subtle_hover()))
                 .on_click(handler)
         } else {
             base
@@ -2160,13 +2126,13 @@ impl AppView {
             .flex()
             .flex_col()
             .p(px(4.))
-            .bg(glass_raised_bg())
+            .bg(rgb(0xF9F9F9))
             .border_1()
-            .border_color(white_a(0.75))
-            .rounded(px(10.))
+            .border_color(stroke())
+            .rounded(px(8.))
             .shadow(vec![
-                BoxShadow::new(px(0.), px(10.), rgb(0x0B1B33).opacity(0.20).into()).blur_radius(px(30.)),
-                BoxShadow::new(px(0.), px(1.), rgb(0x0B1B33).opacity(0.10).into()).blur_radius(px(3.)),
+                BoxShadow::new(px(0.), px(8.), gpui::black().opacity(0.14)).blur_radius(px(24.)),
+                BoxShadow::new(px(0.), px(1.), gpui::black().opacity(0.08)).blur_radius(px(3.)),
             ])
             .occlude()
     }
@@ -2224,6 +2190,7 @@ impl AppView {
     // ────────────────────────── 外壳：标题栏 / 导航 ──────────────────────────
 
     fn render_titlebar(&self) -> Div {
+        // Win11 标题栏按钮：46×32，悬停浅灰，关闭按钮悬停红底白字
         let caption = |id: &'static str, glyph: &'static str, area: WindowControlArea| {
             div()
                 .id(id)
@@ -2233,10 +2200,30 @@ impl AppView {
                 .items_center()
                 .justify_center()
                 .window_control_area(area)
-                .rounded(px(6.))
-                .hover(|s| s.bg(white_a(0.36)))
+                .hover(|s| s.bg(ink_a(0.06)))
+                .active(|s| s.bg(ink_a(0.04)))
                 .child(icon(glyph, 10., TEXT))
         };
+        let close_caption = div()
+            .id("cap-close")
+            .group("cap-close")
+            .w(px(46.))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .window_control_area(WindowControlArea::Close)
+            .hover(|s| s.bg(rgb(CRITICAL)))
+            .active(|s| s.bg(rgb(0xB22A1C)))
+            .child(
+                div()
+                    .font_family(ICON_FONT)
+                    .text_size(px(10.))
+                    .line_height(px(11.5))
+                    .text_color(rgb(TEXT))
+                    .group_hover("cap-close", |s| s.text_color(rgb(0xFFFFFF)))
+                    .child("\u{E8BB}"),
+            );
         div()
             .h(px(32.))
             .flex_none()
@@ -2294,7 +2281,7 @@ impl AppView {
             )
             .child(caption("cap-min", "\u{E921}", WindowControlArea::Min))
             .child(caption("cap-max", "\u{E922}", WindowControlArea::Max))
-            .child(caption("cap-close", "\u{E8BB}", WindowControlArea::Close))
+            .child(close_caption)
     }
 
     fn nav_item(
@@ -2323,18 +2310,13 @@ impl AppView {
                 div()
                     .w(px(40.))
                     .h(px(32.))
-                    .rounded(px(8.))
+                    .rounded(px(4.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(selected, |el| {
-                        el.bg(white_a(0.58)).shadow(vec![
-                            BoxShadow::new(px(0.), px(1.), rgb(0x0B1B33).opacity(0.08).into())
-                                .blur_radius(px(4.))
-                        ])
-                    })
-                    .hover(|s| s.bg(white_a(0.34)))
-                    .child(icon(glyph, 16., if selected { ACCENT } else { 0x2E2E2E })),
+                    .when(selected, |el| el.bg(ink_a(0.045)))
+                    .hover(|s| s.bg(subtle_hover()))
+                    .child(icon(glyph, 16., TEXT)),
             );
         let key_sel = page as usize;
         let indicator = div()
@@ -2374,8 +2356,7 @@ impl AppView {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .rounded(px(8.))
-                    .hover(|s| s.bg(white_a(0.34)))
+                    .hover(|s| s.bg(subtle_hover()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.nav_open = !this.nav_open;
                         if this.nav_open {
@@ -2425,21 +2406,16 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .rounded(px(8.))
+                    .rounded(px(4.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(ink_a(0.05)))
-                    .when(selected, |el| el.bg(rgb(ACCENT).opacity(0.14)))
+                    .hover(|s| s.bg(subtle_hover()))
+                    .when(selected, |el| el.bg(ink_a(0.045)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.goto_page(page);
                         cx.notify();
                     }))
-                    .child(icon(glyph, 16., if selected { ACCENT } else { TEXT }))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .text_color(rgb(if selected { ACCENT } else { TEXT }))
-                            .child(label),
-                    )
+                    .child(icon(glyph, 16., TEXT))
+                    .child(div().text_size(px(14.)).text_color(rgb(TEXT)).child(label))
                     .when(selected, |el| {
                         el.child(
                             div()
@@ -2476,10 +2452,10 @@ impl AppView {
             .flex()
             .items_center()
             .gap(px(12.))
-            .bg(rgb(bg).opacity(0.72))
+            .bg(rgb(bg))
             .border_1()
-            .border_color(rgb(border).opacity(0.9))
-            .rounded(px(8.))
+            .border_color(rgb(border))
+            .rounded(px(4.))
             .child(icon(glyph, 16., tone))
             .child(
                 div()
@@ -2712,13 +2688,13 @@ impl AppView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(6.))
-            .bg(glass_fill())
+            .rounded(px(4.))
+            .bg(control_bg())
             .border_1()
-            .border_color(ink_a(0.12))
+            .border_color(stroke())
             .text_color(rgb(TEXT))
             .cursor_pointer()
-            .hover(|s| s.bg(white_a(0.80)))
+            .hover(|s| s.bg(control_hover()).border_color(stroke_strong()))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.more_open = !this.more_open;
                 this.operator_open = false;
@@ -2802,7 +2778,7 @@ impl AppView {
                     cx.notify();
                 }),
             ))
-            .child(div().my(px(4.)).h(px(1.)).bg(ink_a(0.08)))
+            .child(div().my(px(4.)).h(px(1.)).bg(divider()))
             .child(self.menu_item(
                 "more-disconnect",
                 None,
@@ -2847,12 +2823,12 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .rounded(px(6.))
+                    .rounded(px(4.))
                     .text_size(px(14.))
                     .text_color(rgb(TEXT))
-                    .when(selected, |el| el.bg(rgb(ACCENT).opacity(0.14)))
+                    .when(selected, |el| el.bg(ink_a(0.045)))
                     .cursor_pointer()
-                    .hover(|s| s.bg(ink_a(0.06)))
+                    .hover(|s| s.bg(subtle_hover()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         match source {
                             OpSource::Rule => {
@@ -2931,11 +2907,11 @@ impl AppView {
                 .w(px(112.))
                 .h(px(40.))
                 .flex_none()
-                .rounded(px(6.))
+                .rounded(px(4.))
                 .overflow_hidden()
                 .border_1()
-                .border_color(ink_a(0.10))
-                .bg(white_a(0.80))
+                .border_color(stroke())
+                .bg(rgb(0xFFFFFF))
                 .child(img(image.clone()).w(px(112.)).h(px(40.)))
                 .with_animation(("captcha-img", self.captcha_id as usize), anim_in(220), |el, t| {
                     el.opacity(t)
@@ -2945,7 +2921,7 @@ impl AppView {
                 .w(px(112.))
                 .h(px(40.))
                 .flex_none()
-                .rounded(px(6.))
+                .rounded(px(4.))
                 .bg(ink_a(0.05))
                 .flex()
                 .items_center()
@@ -3053,12 +3029,12 @@ impl AppView {
             .flex()
             .items_center()
             .justify_between()
-            .rounded(px(6.))
-            .bg(glass_fill())
+            .rounded(px(4.))
+            .bg(control_bg())
             .border_1()
-            .border_color(ink_a(0.12))
+            .border_color(stroke())
             .cursor_pointer()
-            .hover(|s| s.bg(white_a(0.80)))
+            .hover(|s| s.bg(control_hover()).border_color(stroke_strong()))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.operator_open = !this.operator_open;
                 this.operator_source = OpSource::Quick;
@@ -3161,7 +3137,7 @@ impl AppView {
             .gap(px(12.))
             .rounded(px(8.))
             .cursor_pointer()
-            .hover(|s| s.bg(ink_a(0.035)))
+            .hover(|s| s.bg(ink_a(0.03)))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_devices = !this.show_devices;
                 if this.show_devices
@@ -3211,7 +3187,7 @@ impl AppView {
                 .pb(px(12.))
                 .pt(px(8.))
                 .border_t_1()
-                .border_color(ink_a(0.08))
+                .border_color(divider())
                 .flex()
                 .flex_col();
             if !online && d.devices.is_empty() && d.error.is_none() {
@@ -3326,13 +3302,13 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .when(i > 0, |el| el.border_t_1().border_color(ink_a(0.06)))
+                    .when(i > 0, |el| el.border_t_1().border_color(divider()))
                     .child(
                         div()
                             .flex_none()
                             .size(px(30.))
                             .rounded_full()
-                            .bg(if dev.is_current { rgb(SUCCESS).opacity(0.14) } else { ink_a(0.06) })
+                            .bg(if dev.is_current { rgb(SUCCESS).opacity(0.16) } else { ink_a(0.06) })
                             .flex()
                             .items_center()
                             .justify_center()
@@ -3401,7 +3377,7 @@ impl AppView {
             .gap(px(8.))
             .rounded(px(8.))
             .cursor_pointer()
-            .hover(|s| s.bg(ink_a(0.035)))
+            .hover(|s| s.bg(ink_a(0.03)))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_logs = !this.show_logs;
                 cx.notify();
@@ -3437,7 +3413,7 @@ impl AppView {
                 .px(px(16.))
                 .pb(px(8.))
                 .border_t_1()
-                .border_color(ink_a(0.08))
+                .border_color(divider())
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -3562,12 +3538,12 @@ impl AppView {
             .flex()
             .items_center()
             .justify_between()
-            .rounded(px(6.))
-            .bg(glass_fill())
+            .rounded(px(4.))
+            .bg(control_bg())
             .border_1()
-            .border_color(ink_a(0.12))
+            .border_color(stroke())
             .cursor_pointer()
-            .hover(|s| s.bg(white_a(0.80)))
+            .hover(|s| s.bg(control_hover()).border_color(stroke_strong()))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.operator_open = !this.operator_open;
                 this.operator_source = OpSource::Settings;
@@ -4166,10 +4142,10 @@ impl AppView {
             .w_full()
             .mb(px(4.))
             .p(px(12.))
-            .bg(ink_a(0.04))
+            .bg(rgb(0xF7F7F7))
             .border_1()
-            .border_color(ink_a(0.08))
-            .rounded(px(8.))
+            .border_color(rgb(0xE0E0E0))
+            .rounded(px(6.))
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -4193,11 +4169,17 @@ impl AppView {
                     .rounded(px(4.))
                     .cursor_pointer()
                     .border_1()
-                    .border_color(if selected { rgb(ACCENT) } else { ink_a(0.12) })
-                    .bg(if selected { rgb(ACCENT).opacity(0.14) } else { glass_fill() })
+                    .border_color(if selected { rgb(ACCENT) } else { stroke() })
+                    .bg(if selected { rgb(ACCENT) } else { control_bg() })
                     .text_size(px(12.))
-                    .text_color(rgb(if selected { ACCENT } else { TEXT }))
-                    .hover(|s| s.bg(white_a(0.72)))
+                    .text_color(if selected { rgb(0xFFFFFF) } else { rgb(TEXT) })
+                    .hover(move |s| {
+                        if selected {
+                            s.bg(rgb(ACCENT_HOVER))
+                        } else {
+                            s.bg(control_hover()).border_color(stroke_strong())
+                        }
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(e) = this.rule_edit.as_mut() {
                             e.match_type = mt;
@@ -4230,12 +4212,12 @@ impl AppView {
             .flex()
             .items_center()
             .justify_between()
-            .rounded(px(6.))
-            .bg(glass_fill())
+            .rounded(px(4.))
+            .bg(control_bg())
             .border_1()
-            .border_color(ink_a(0.12))
+            .border_color(stroke())
             .cursor_pointer()
-            .hover(|s| s.bg(white_a(0.80)))
+            .hover(|s| s.bg(control_hover()).border_color(stroke_strong()))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.operator_open = !this.operator_open;
                 this.operator_source = OpSource::Rule;
@@ -4731,10 +4713,6 @@ impl Render for AppView {
                 div().h_full().flex_1().min_w(px(0.)).pl(px(8.)).child(
                     div()
                         .size_full()
-                        .bg(glass_pane_bg())
-                        .border_1()
-                        .border_color(white_a(0.55))
-                        .rounded_tl(px(12.))
                         .overflow_hidden()
                         .child(self.render_page(&*window, cx)),
                 ),
@@ -4791,11 +4769,11 @@ impl Render for AppView {
                         .h_full()
                         .w(px(200.))
                         .occlude()
-                        .bg(glass_drawer_bg())
+                        .bg(rgb(0xF9F9F9))
                         .border_r_1()
-                        .border_color(ink_a(0.08))
+                        .border_color(stroke())
                         .shadow(vec![
-                            BoxShadow::new(px(4.), px(0.), gpui::black().opacity(0.10))
+                            BoxShadow::new(px(4.), px(0.), gpui::black().opacity(0.12))
                                 .blur_radius(px(16.))
                         ])
                         .child(self.render_nav_pane(cx))
@@ -4810,7 +4788,7 @@ impl Render for AppView {
             .font_family(FONT)
             .text_size(px(14.))
             .text_color(rgb(TEXT))
-            .bg(self.root_background())
+            .when(!self.mica, |el| el.bg(rgb(BG)))
             .size_full()
             .flex()
             .flex_col()
