@@ -695,6 +695,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
     /// </summary>
     internal static LoginPage ParseLoginPage(string html, Uri? baseUri)
     {
+        if (RustBackend.TryParseLoginPage(html, baseUri, out var rustPage))
+            return rustPage;
+        return ParseLoginPageLegacy(html, baseUri);
+    }
+
+    private static LoginPage ParseLoginPageLegacy(string html, Uri? baseUri)
+    {
         string? formAction = null;
         bool hasPassword = false;
         string? captchaField = null;
@@ -816,6 +823,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
 
     private static string? ExtractDeviceFrameUrl(string html)
     {
+        if (RustBackend.TryExtractDeviceFrameUrl(html, out var rustUrl))
+            return rustUrl;
+        return ExtractDeviceFrameUrlLegacy(html);
+    }
+
+    private static string? ExtractDeviceFrameUrlLegacy(string html)
+    {
         if (string.IsNullOrEmpty(html)) return null;
 
         string? firstCandidate = null;
@@ -883,7 +897,14 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
         return list;
     }
 
-    private static (string? Account, string? Ip, string? Time) ExtractOnlineFields(string html) =>
+    private static (string? Account, string? Ip, string? Time) ExtractOnlineFields(string html)
+    {
+        if (RustBackend.TryExtractOnlineFields(html, out var rustFields))
+            return rustFields;
+        return ExtractOnlineFieldsLegacy(html);
+    }
+
+    private static (string? Account, string? Ip, string? Time) ExtractOnlineFieldsLegacy(string html) =>
         (Match(html, @"当前登录账号[：:]\s*(?:<[^>]+>\s*)*([^<\s]+)"),
          Match(html, @"当前IP[：:]\s*(?:<[^>]+>\s*)*([0-9]{1,3}(?:\.[0-9]{1,3}){3})"),
          Match(html, @"登录时间[：:]\s*(?:<[^>]+>\s*)*([0-9]{4}-[0-9]{2}-[0-9]{2}\s+[0-9]{2}:[0-9]{2}:[0-9]{2})"));
@@ -896,6 +917,13 @@ public sealed class PortalClient : IDisposable, IOnlineDevicePortal
 
     /// <summary>从 Portal 返回的页面里提取人话错误信息。</summary>
     private static string? ExtractError(string html)
+    {
+        if (RustBackend.TryExtractError(html, out var rustError))
+            return rustError;
+        return ExtractErrorLegacy(html);
+    }
+
+    private static string? ExtractErrorLegacy(string html)
     {
         if (string.IsNullOrEmpty(html)) return null;
 

@@ -1,0 +1,14 @@
+[package]
+name = "snnu_core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "SNNUAutoLogin 的 Rust 后端核心（先覆盖门户/设备页解析与规则引擎）"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -78,6 +78,15 @@ public static class ConnectionRuleSet
     public static string? Validate(ConnectionRule rule, IReadOnlyList<ConnectionRule> all)
     {
         if (rule is null) return "规则为空";
+        // Rust 后端可用时由 Rust 计算；原生库缺失或解析失败时回退到下面的 C# 实现。
+        if (RustBackend.TryValidateRule(rule, all, out var rustError))
+            return rustError.Length == 0 ? null : rustError;
+        return ValidateLegacy(rule, all);
+    }
+
+    private static string? ValidateLegacy(ConnectionRule rule, IReadOnlyList<ConnectionRule> all)
+    {
+        if (rule is null) return "规则为空";
 
         if (string.IsNullOrWhiteSpace(rule.Id)) return "规则缺少标识";
 

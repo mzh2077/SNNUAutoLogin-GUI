@@ -135,6 +135,14 @@ public static class DeviceListParser
     /// <param name="currentIp">本机当前出口 IP；与它相同的行标记为「当前设备」。</param>
     public static List<OnlineDevice> Parse(string html, string? currentIp)
     {
+        // Rust 后端可用时走 Rust 解析；原生库缺失（非 Windows 构建）时回退到 C# 实现。
+        if (RustBackend.TryParseDeviceList(html, currentIp, out var rustDevices))
+            return rustDevices;
+        return ParseLegacy(html, currentIp);
+    }
+
+    private static List<OnlineDevice> ParseLegacy(string html, string? currentIp)
+    {
         var list = new List<OnlineDevice>();
         if (string.IsNullOrEmpty(html)) return list;
 
@@ -195,6 +203,13 @@ public static class DeviceListParser
     /// </summary>
     public static string BuildForceOfflineUrl(string frameUrl, string sessionId)
     {
+        if (RustBackend.TryBuildForceOfflineUrl(frameUrl, sessionId, out var rustUrl))
+            return rustUrl;
+        return BuildForceOfflineUrlLegacy(frameUrl, sessionId);
+    }
+
+    private static string BuildForceOfflineUrlLegacy(string frameUrl, string sessionId)
+    {
         int q = frameUrl.IndexOf('?');
         string path = q >= 0 ? frameUrl[..q] : frameUrl;
         string query = q >= 0 ? frameUrl[(q + 1)..] : "";
@@ -214,6 +229,13 @@ public static class DeviceListParser
     ///   &lt;a href="logoff"&gt;&lt;img src="image/duankai.gif" …&gt;&lt;/a&gt;
     /// 断开的是**本机当前这条会话**，不是设备表格里的任意一行。
     /// </summary>
-    public static string BuildDisconnectUrl(string portalRoot) =>
+    public static string BuildDisconnectUrl(string portalRoot)
+    {
+        if (RustBackend.TryBuildDisconnectUrl(portalRoot, out var rustUrl))
+            return rustUrl;
+        return BuildDisconnectUrlLegacy(portalRoot);
+    }
+
+    private static string BuildDisconnectUrlLegacy(string portalRoot) =>
         portalRoot.TrimEnd('/') + "/logoff";
 }

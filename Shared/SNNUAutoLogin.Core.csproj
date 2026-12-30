@@ -2,7 +2,13 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <DefaultItemExcludes>$(DefaultItemExcludes);AgentHost/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);AgentHost/**;RustBackend/**</DefaultItemExcludes>
+    <RustBackendDir>$(MSBuildThisFileDirectory)RustBackend\</RustBackendDir>
+    <RustBackendManifest>$(RustBackendDir)Cargo.toml</RustBackendManifest>
+    <RustBackendOutput>$(RustBackendDir)target\release\snnu_core.dll</RustBackendOutput>
+    <!-- 优先用本机 cargo 的绝对路径；没有就交给 PATH。可用 -p:RustCargoCommand=... 覆盖。 -->
+    <RustCargoCommand Condition="'$(RustCargoCommand)' == '' and Exists('$(USERPROFILE)\.cargo\bin\cargo.exe')">"$(USERPROFILE)\.cargo\bin\cargo.exe"</RustCargoCommand>
+    <RustCargoCommand Condition="'$(RustCargoCommand)' == ''">cargo</RustCargoCommand>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="SNNUAutoLogin" />
@@ -13,5 +19,18 @@
     <InternalsVisibleTo Include="GuardTests" />
     <InternalsVisibleTo Include="LinuxCoreTests" />
     <InternalsVisibleTo Include="PortalDiagnosticsTests" />
+  </ItemGroup>
+
+  <!--
+    Rust 后端核心：Windows 构建前先执行 cargo release 编译，把 snnu_core.dll 放进 Core 输出目录，
+    由引用了 Core 的项目自动拷到各自输出目录。其它平台（Linux/macOS CI）跳过，C# 侧自动回退到
+    原有实现，不改变这些平台的构建链路。
+  -->
+  <Target Name="BuildRustBackend" BeforeTargets="BeforeBuild"
+          Condition="'$(OS)' == 'Windows_NT' and '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="$(RustCargoCommand) build --release --quiet --manifest-path &quot;$(RustBackendManifest)&quot;" />
+  </Target>
+  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+    <None Include="$(RustBackendOutput)" Link="snnu_core.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
