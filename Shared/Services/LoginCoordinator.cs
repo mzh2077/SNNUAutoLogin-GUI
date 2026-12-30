@@ -60,6 +60,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
 
     /// <summary>有守卫要求强制重新认证：下一轮不能走「已在线」的快捷路径。</summary>
     private int _forceRelogin;
+    private int _forcedRecoveryActive;
+    public bool RecoveryAuthenticationPending => Volatile.Read(ref _forceRelogin) != 0 || Volatile.Read(ref _forcedRecoveryActive) != 0;
     private DateTimeOffset _periodicAnchor;
     private int _periodicHours;
 
@@ -605,6 +607,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         }
         finally
         {
+            Volatile.Write(ref _forcedRecoveryActive, 0);
             _gate.Release();
         }
     }
@@ -621,6 +624,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         bool periodic = PeriodicReauthenticationDue();
         int request = Interlocked.Exchange(ref _forceRelogin, 0);
         bool forced = request != 0;
+        if (forced) Volatile.Write(ref _forcedRecoveryActive, 1);
         bool completeInFlight = (request & 2) != 0;
         bool force = forced || periodic;
 
@@ -911,6 +915,8 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
                 _portalDown = false;
                 ClearCaptcha();
                 _periodicAnchor = _time.GetUtcNow();
+                // 用户显式完成当前网络的认证后，无须再执行旧的排队重登。
+                Interlocked.Exchange(ref _forceRelogin, 0);
                 ReportAuthenticationSucceeded(r);
                 LogLine(r.AlreadyOnline ? "当前已在线" : $"登录成功 · {r.Account ?? account} · {r.Ip ?? "IP 未知"}");
             }
@@ -1169,6 +1175,7 @@ public sealed class LoginCoordinator : IDisposable, IAsyncDisposable
         catch (OperationCanceledException) { }
         finally
         {
+            Volatile.Write(ref _forcedRecoveryActive, 0);
             _gate.Release();
         }
     }
