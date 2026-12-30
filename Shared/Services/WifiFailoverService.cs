@@ -305,7 +305,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
     /// <summary>执行一轮评估（单飞）；供后台循环、设置保存与单元测试调用。</summary>
     public async Task EvaluateAsync()
     {
-        if (_disposed || _periodicPaused) return;
+        if (_disposed || _periodicPaused || _store.Settings.IsRecoveryPaused(_time.GetUtcNow())) return;
         using var operation = _operations.TryEnter();
         if (operation is null) return;
         var ct = operation.Token;
@@ -415,7 +415,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         // 探测结果可能已过时；只有拿到共享恢复租约后才改变网络。
         using var recovery = _beginRecovery?.Invoke();
         if ((_beginRecovery is not null && recovery is null) || networkVersion != Volatile.Read(ref _networkVersion)
-            || _isAuthenticating() || _hasPendingCaptcha()) return;
+            || _isAuthenticating() || _hasPendingCaptcha() || _store.Settings.IsRecoveryPaused(_time.GetUtcNow())) return;
 
         // 阶段一：先在当前 Wi-Fi 上尝试在线设备检测与重新登录；若近期刚由守卫重登过且仍不通则跳过重复重登
         if (_recoverCurrentWifi is not null && !_recentlyReauthenticated())
@@ -506,7 +506,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         while (!ct.IsCancellationRequested)
         {
             // 若用户在中途关闭了开关或进入暂停，立刻收手
-            if (!_store.Settings.WifiFailoverEnabled || _periodicPaused)
+            if (!_store.Settings.WifiFailoverEnabled || _periodicPaused || _store.Settings.IsRecoveryPaused(_time.GetUtcNow()))
             {
                 SetState(WifiFailoverState.Disabled, 0, eligibleCount, "", "已中断自动切换", null);
                 return;
@@ -645,7 +645,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         bool associated = false;
         while (_time.GetUtcNow() < associateDeadline)
         {
-            if (!_store.Settings.WifiFailoverEnabled || _periodicPaused)
+            if (!_store.Settings.WifiFailoverEnabled || _periodicPaused || _store.Settings.IsRecoveryPaused(_time.GetUtcNow()))
                 return (SettleOutcome.Aborted, false);
 
             var access = _switcher!.CurrentAccess();
@@ -693,7 +693,7 @@ public sealed class WifiFailoverService : IDisposable, IAsyncDisposable
         {
             ct.ThrowIfCancellationRequested();
 
-            if (!_store.Settings.WifiFailoverEnabled || _periodicPaused)
+            if (!_store.Settings.WifiFailoverEnabled || _periodicPaused || _store.Settings.IsRecoveryPaused(_time.GetUtcNow()))
                 return SettleOutcome.Aborted;
 
             if (_hasPendingCaptcha())
