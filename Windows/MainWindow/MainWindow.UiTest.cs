@@ -24,6 +24,7 @@ public sealed partial class MainWindow
         CheckWindowIcon(sb);
         await CheckDialogAndCaptchaLifetimeAsync(sb);
         await CheckDisplayRestoreAsync(sb);
+        await CheckTrayLifecycleAsync(sb);
         await CheckDevicesAndCurrentOperatorAsync(sb);
         CheckRawDiagnosticLog(sb);
 
@@ -191,6 +192,76 @@ public sealed partial class MainWindow
             _appWindow.Resize(originalSize);
             _appWindow.Move(originalPosition);
             RefreshDisplayLayout();
+        }
+    }
+
+    private async Task CheckTrayLifecycleAsync(StringBuilder report)
+    {
+        var originalAccount = AccountBox.Text;
+        var originalPassword = PwdBox.Password;
+        var originalReconnect = _rt.Store.Settings.AutoReconnect;
+        var originalContent = Content;
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        try
+        {
+            // Change credentials immediately before closing, while their
+            // normal debounce timer is still pending.
+            AccountBox.Text = "tray-lifecycle-test";
+            PwdBox.Password = "tray-test-password";
+            QueueDisplayLayoutRefresh();
+            HideWindowToTray();
+            if (!_hiddenToTray || !_uiBuilt || !ReferenceEquals(Content, originalContent)
+                || IsWindowVisible(hwnd) || _uiClock?.IsRunning == true)
+                throw new InvalidOperationException("Tray hide must keep XAML during the display quiet period and pause the UI clock");
+            var reloaded = new CredentialStore(System.IO.Path.GetDirectoryName(_rt.Store.RecoveryJournalPath)!);
+            reloaded.Load();
+            if (reloaded.Settings.Account != AccountBox.Text || reloaded.LoadPassword() != PwdBox.Password)
+                throw new InvalidOperationException("Tray hide lost a pending credential save");
+            if (!OnCloseRequested() || _closeQueued || _rt.Exiting)
+                throw new InvalidOperationException("A repeated close while hidden must not request process exit");
+
+            RestoreFromTray();
+            await Task.Delay(TrayTeardownDelayMs + 250);
+            if (_hiddenToTray || !_uiBuilt || !ReferenceEquals(Content, originalContent)
+                || !IsWindowVisible(hwnd) || _uiClock?.IsRunning != true)
+                throw new InvalidOperationException("Quick tray recall did not cancel pending teardown");
+
+            var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "托盘回归检查", CloseButtonText = "关闭" };
+            var opened = ShowDialogAsync(dialog);
+            await Task.Delay(250);
+            HideWindowToTray();
+            long firstDue = _trayTeardownDueAt;
+            await Task.Delay(75);
+            QueueDisplayLayoutRefresh();
+            if (!_hiddenToTray || !_uiBuilt || _trayTeardownDueAt <= firstDue)
+                throw new InvalidOperationException("A display update while hidden did not extend the quiet period");
+            if (await opened != ContentDialogResult.None)
+                throw new InvalidOperationException("Tray hide must dismiss its pending dialog");
+
+            // A tray-side setting change must not be overwritten by a late
+            // save from the still-attached (but hidden) content tree.
+            _rt.Store.Settings.AutoReconnect = !originalReconnect;
+            _rt.Store.Save();
+            PersistToStore();
+            if (_rt.Store.Settings.AutoReconnect == originalReconnect)
+                throw new InvalidOperationException("Hidden controls overwrote runtime settings");
+
+            for (int i = 0; i < 80 && _uiBuilt; i++) await Task.Delay(50);
+            if (_uiBuilt || Content is not null || !_hiddenToTray)
+                throw new InvalidOperationException("Settled tray window did not release its content tree");
+            RestoreFromTray();
+            if (!_uiBuilt || _hiddenToTray || ReferenceEquals(Content, originalContent)
+                || AccountBox.Text != "tray-lifecycle-test" || AutoReconnectSwitch.IsOn == originalReconnect)
+                throw new InvalidOperationException("Tray recall did not rebuild from persisted runtime state");
+            report.AppendLine("PASS tray hide saves credentials, dismisses dialog, defers teardown and restores safely");
+        }
+        finally
+        {
+            if (_hiddenToTray) RestoreFromTray();
+            AccountBox.Text = originalAccount;
+            PwdBox.Password = originalPassword;
+            AutoReconnectSwitch.IsOn = originalReconnect;
+            PersistToStore();
         }
     }
 

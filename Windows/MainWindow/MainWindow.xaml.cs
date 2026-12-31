@@ -66,6 +66,9 @@ public sealed partial class MainWindow : Window
     private bool _windowClosed;
     private bool _closeQueued;
     private DispatcherQueueTimer? _displayRefreshTimer;
+    private const int TrayTeardownDelayMs = 750;
+    private DispatcherQueueTimer? _trayTeardownTimer;
+    private long _trayTeardownDueAt;
     private bool _titleBarLayoutQueued;
     private bool _titleBarRegionQueued;
     private bool _settingsInputLayoutQueued;
@@ -199,7 +202,14 @@ public sealed partial class MainWindow : Window
 
     private void QueueDisplayLayoutRefresh()
     {
-        if (_hiddenToTray || _windowClosed || _rt.Exiting) return;
+        if (_windowClosed || _rt.Exiting) return;
+        if (_hiddenToTray)
+        {
+            // A display/DPI notification can arrive after Hide(). Restart the
+            // quiet period without moving or resizing the hidden window.
+            QueueTrayTeardown();
+            return;
+        }
         try
         {
             if (_displayRefreshTimer is null)
@@ -974,11 +984,14 @@ public sealed partial class MainWindow : Window
     /// <summary>从托盘召回：内容树在就只显示，不在就重建后再显示。</summary>
     public void RestoreFromTray()
     {
-        _edgeDock?.SetEnabled(true);
+        bool resumeClock = _hiddenToTray && _uiBuilt;
+        _trayTeardownTimer?.Stop();
         _hiddenToTray = false;
         _edgeDock?.Reveal();
+        _edgeDock?.SetEnabled(true);
 
         BuildUi();
+        if (resumeClock) StartUiClock();
 
         try { _appWindow?.Show(); } catch { }
         Activate();
@@ -993,24 +1006,90 @@ public sealed partial class MainWindow : Window
 
     private void HideToTray()
     {
-        if (_rt.Tray?.IsVisible != true || _hiddenToTray) return;
-        // During resolution or DPI transitions WinUI can still have native layout
-        // callbacks pending. Keep the content tree alive while hiding the window.
-        // It is reused on restore instead of being torn down under those callbacks.
+        if (_rt.Tray?.IsVisible != true) return;
+        HideWindowToTray();
+    }
+
+    // Kept separate so the isolated UI self-test can exercise the native window
+    // lifetime without registering a real notification-area icon.
+    private void HideWindowToTray()
+    {
+        if (_hiddenToTray || _windowClosed || _rt.Exiting || _appWindow is null) return;
+
+        // Flush the debounced settings/password save while the controls are
+        // still authoritative; the tray/runtime owns settings after hiding.
+        PersistToStore();
+        _saveTimer.Stop();
+
+        _edgeDock?.Reveal();
+        _edgeDock?.SetEnabled(false);
         _hiddenToTray = true;
         try { _displayRefreshTimer?.Stop(); } catch { }
-        _edgeDock?.SetEnabled(false);
-        _saveTimer.Stop();
-        try { _appWindow?.Hide(); }
+        try { _appWindow.Hide(); }
         catch (Exception ex)
         {
             _hiddenToTray = false;
             _edgeDock?.SetEnabled(true);
             _rt.AddDiagnostic("TRAY-HIDE " + ex);
+            QueueDisplayLayoutRefresh();
             return;
         }
 
+        try { _shownDialog?.Hide(); }
+        catch (Exception ex) { _rt.AddDiagnostic("TRAY-DIALOG " + ex); }
+        _uiClock?.Stop();
+
+        // Hide immediately, but detach XAML only after display/DPI work has
+        // had a quiet interval. A quick recall cancels the pending teardown.
+        QueueTrayTeardown();
         _rt.AddLog("窗口已收进托盘");
+    }
+
+    private void QueueTrayTeardown()
+    {
+        if (!_hiddenToTray || !_uiBuilt || _windowClosed || _rt.Exiting) return;
+        try
+        {
+            if (_trayTeardownTimer is null)
+            {
+                _trayTeardownTimer = DispatcherQueue.CreateTimer();
+                _trayTeardownTimer.IsRepeating = false;
+                _trayTeardownTimer.Tick += OnTrayTeardownTick;
+            }
+            _trayTeardownDueAt = Environment.TickCount64 + TrayTeardownDelayMs;
+            _trayTeardownTimer.Stop();
+            _trayTeardownTimer.Interval = TimeSpan.FromMilliseconds(TrayTeardownDelayMs);
+            _trayTeardownTimer.Start();
+        }
+        catch (Exception ex) { _rt.AddDiagnostic("TRAY-TEARDOWN-QUEUE " + ex); }
+    }
+
+    private void OnTrayTeardownTick(DispatcherQueueTimer sender, object args)
+    {
+        try
+        {
+            sender.Stop();
+            if (!_hiddenToTray || !_uiBuilt || _windowClosed || _rt.Exiting) return;
+
+            // A timer tick already queued before a display change may still
+            // arrive. Do not let it cut short the latest quiet period.
+            long remaining = _trayTeardownDueAt - Environment.TickCount64;
+            if (remaining > 0)
+            {
+                sender.Interval = TimeSpan.FromMilliseconds(remaining);
+                sender.Start();
+                return;
+            }
+            if (_shownDialog is not null)
+            {
+                QueueTrayTeardown();
+                return;
+            }
+
+            TeardownUi();
+            _rt.AddLog("托盘驻留界面资源已释放");
+        }
+        catch (Exception ex) { _rt.AddDiagnostic("TRAY-TEARDOWN " + ex); }
     }
 
     /// <summary>返回 true 表示已转成驻留托盘，窗口不关闭。</summary>
@@ -1018,7 +1097,7 @@ public sealed partial class MainWindow : Window
     {
         Trace($"close-requested exiting={_rt.Exiting} tray={(_rt.Store.Settings.MinimizeToTray ? 1 : 0)}");
 
-        if (_rt.Exiting) return true;
+        if (_rt.Exiting) return !_rt.ShutdownComplete;
         if (_closeQueued) return true;
         if (_hiddenToTray)
         {
@@ -2066,7 +2145,7 @@ public sealed partial class MainWindow : Window
 
     private void OnUiClockTick(DispatcherQueueTimer sender, object args)
     {
-        if (!_uiBuilt)
+        if (!_uiBuilt || _hiddenToTray)
         {
             try { sender.Stop(); } catch { }
             return;
@@ -2091,7 +2170,7 @@ public sealed partial class MainWindow : Window
 
     private void ScheduleSave()
     {
-        if (!_uiReady) return;
+        if (!_uiReady || _hiddenToTray) return;
         _saveTimer.Stop();
         _saveTimer.Start();
     }
@@ -2121,7 +2200,7 @@ public sealed partial class MainWindow : Window
     public void PersistToStore()
     {
         if (_rt.Exiting) return;
-        if (!_uiBuilt) return;
+        if (!_uiBuilt || _hiddenToTray) return;
 
         var s = _rt.Store.Settings;
         bool trayChanged = s.AutoReconnect != AutoReconnectSwitch.IsOn
@@ -2201,6 +2280,8 @@ public sealed partial class MainWindow : Window
         try { _uiClock?.Stop(); } catch { }
         try { _displayRefreshTimer?.Stop(); } catch { }
         _displayRefreshTimer = null;
+        try { _trayTeardownTimer?.Stop(); } catch { }
+        _trayTeardownTimer = null;
         _uiBuilt = false;
 
         _theme.Changed -= OnThemeChanged;

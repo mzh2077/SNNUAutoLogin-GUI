@@ -41,7 +41,7 @@ public sealed partial class MainWindow
     {
         // WinUI permits one ContentDialog per window. A second async event used to throw
         // from ShowAsync and terminate the process; closing to tray also invalidates XamlRoot.
-        if (!_uiBuilt || _rt.Exiting || _shownDialog is not null) return ContentDialogResult.None;
+        if (!_uiBuilt || _hiddenToTray || _rt.Exiting || _shownDialog is not null) return ContentDialogResult.None;
         var root = Root;
         _openDialogs++;
         _shownDialog = dialog;
@@ -65,7 +65,7 @@ public sealed partial class MainWindow
             dialog.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1);
             dialog.Resources["ComboBoxBorderThemeThicknessFocused"] = new Thickness(1);
             var result = await dialog.ShowAsync();
-            return _uiBuilt && !_rt.Exiting && ReferenceEquals(root, Root)
+            return _uiBuilt && !_hiddenToTray && !_rt.Exiting && ReferenceEquals(root, Root)
                 ? result : ContentDialogResult.None;
         }
         catch (Exception ex)
