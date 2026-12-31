@@ -30,6 +30,7 @@ foreach ($theme in @('light', 'dark')) {
     foreach ($check in @('PASS explicit taskbar icons and outlet switch menu',
         'PASS concurrent dialogs, dialog teardown and late captcha decoding',
         'PASS display changes, reduced work area and rebuilt view layout',
+        'PASS tray hide saves credentials, dismisses dialog, defers teardown and restores safely',
         'PASS native close defers view teardown after display changes',
         'PASS expanded online devices, reload after reconnect and current operator',
         'PASS raw diagnostics retain more than 40 entries, duplicates, milliseconds and stack traces',
