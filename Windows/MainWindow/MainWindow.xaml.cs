@@ -974,9 +974,9 @@ public sealed partial class MainWindow : Window
     /// <summary>从托盘召回：内容树在就只显示，不在就重建后再显示。</summary>
     public void RestoreFromTray()
     {
-        _edgeDock?.Reveal();
         _edgeDock?.SetEnabled(true);
         _hiddenToTray = false;
+        _edgeDock?.Reveal();
 
         BuildUi();
 
