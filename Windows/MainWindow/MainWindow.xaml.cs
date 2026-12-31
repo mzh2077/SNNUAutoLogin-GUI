@@ -994,17 +994,33 @@ public sealed partial class MainWindow : Window
     private void HideToTray()
     {
         if (_rt.Tray?.IsVisible != true) return;
-        _edgeDock?.Reveal();
-        _edgeDock?.SetEnabled(false);
-
+        // Hide first and defer unloading the XAML tree until all native display/DPI
+        // notifications and their queued layout callbacks have finished.
         _hiddenToTray = true;
-        _saveTimer.Stop();
         try { _displayRefreshTimer?.Stop(); } catch { }
+        _edgeDock?.SetEnabled(false);
+        _saveTimer.Stop();
+        try { _appWindow?.Hide(); }
+        catch (Exception ex)
+        {
+            _hiddenToTray = false;
+            _edgeDock?.SetEnabled(true);
+            _rt.AddDiagnostic("TRAY-HIDE " + ex);
+            return;
+        }
 
-        try { _appWindow?.Hide(); } catch { }
-
-        TeardownUi();
-        _rt.AddLog("窗口已收进托盘，界面资源已释放");
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!_hiddenToTray || _windowClosed || _rt.Exiting) return;
+            try
+            {
+                // The edge-dock must not manipulate this HWND while XAML is unloading.
+                TeardownUi();
+                _rt.AddLog("窗口已收进托盘，界面资源已释放");
+            }
+            catch (Exception ex) { _rt.AddDiagnostic("TRAY-TEARDOWN " + ex); }
+        }))
+            _rt.AddDiagnostic("TRAY-TEARDOWN enqueue failed");
     }
 
     /// <summary>返回 true 表示已转成驻留托盘，窗口不关闭。</summary>
@@ -1012,8 +1028,8 @@ public sealed partial class MainWindow : Window
     {
         Trace($"close-requested exiting={_rt.Exiting} tray={(_rt.Store.Settings.MinimizeToTray ? 1 : 0)}");
 
-        if (_rt.Exiting) return !_rt.ShutdownComplete;
-        if (_closeQueued) return true;
+        if (_rt.Exiting) return true;
+        if (_hiddenToTray || _closeQueued) return true;
         // Unload XAML after the native close/display/DPI message stack has unwound.
         _closeQueued = true;
         bool queued = DispatcherQueue.TryEnqueue(() =>
