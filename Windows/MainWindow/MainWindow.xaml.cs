@@ -65,6 +65,7 @@ public sealed partial class MainWindow : Window
     private bool _hiddenToTray;
     private bool _windowClosed;
     private bool _closeQueued;
+    private int _trayHideGeneration;
     private DispatcherQueueTimer? _displayRefreshTimer;
     private bool _titleBarLayoutQueued;
     private bool _titleBarRegionQueued;
@@ -977,6 +978,7 @@ public sealed partial class MainWindow : Window
         _edgeDock?.Reveal();
         _edgeDock?.SetEnabled(true);
         _hiddenToTray = false;
+        _trayHideGeneration++; // Cancel deferred teardown if tray wake reopens the window.
 
         BuildUi();
 
@@ -1009,9 +1011,10 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        int generation = ++_trayHideGeneration;
         if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (!_hiddenToTray || _windowClosed || _rt.Exiting) return;
+            if (!_hiddenToTray || generation != _trayHideGeneration || _windowClosed || _rt.Exiting) return;
             try
             {
                 // The edge-dock must not manipulate this HWND while XAML is unloading.
