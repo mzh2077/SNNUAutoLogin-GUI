@@ -65,7 +65,6 @@ public sealed partial class MainWindow : Window
     private bool _hiddenToTray;
     private bool _windowClosed;
     private bool _closeQueued;
-    private int _trayHideGeneration;
     private DispatcherQueueTimer? _displayRefreshTimer;
     private bool _titleBarLayoutQueued;
     private bool _titleBarRegionQueued;
@@ -978,7 +977,6 @@ public sealed partial class MainWindow : Window
         _edgeDock?.Reveal();
         _edgeDock?.SetEnabled(true);
         _hiddenToTray = false;
-        _trayHideGeneration++; // Cancel deferred teardown if tray wake reopens the window.
 
         BuildUi();
 
@@ -995,10 +993,12 @@ public sealed partial class MainWindow : Window
 
     private void HideToTray()
     {
-        if (_rt.Tray?.IsVisible != true) return;
-        // Hide first and defer unloading the XAML tree until all native display/DPI
-        // notifications and their queued layout callbacks have finished.
+        if (_rt.Tray?.IsVisible != true || _hiddenToTray) return;
+        // During resolution or DPI transitions WinUI can still have native layout
+        // callbacks pending. Keep the content tree alive while hiding the window.
+        // It is reused on restore instead of being torn down under those callbacks.
         _hiddenToTray = true;
+        _trayHideGeneration++;
         try { _displayRefreshTimer?.Stop(); } catch { }
         _edgeDock?.SetEnabled(false);
         _saveTimer.Stop();
@@ -1011,20 +1011,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        int generation = ++_trayHideGeneration;
-        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        {
-            if (!_hiddenToTray || generation != _trayHideGeneration || _windowClosed || _rt.Exiting) return;
-            try
-            {
-                // Keep the XAML tree alive while display/DPI notifications are in flight.
-                // Unloading it on a close notification can terminate WinUI after a
-                // resolution change. The hidden window is safe to reuse on restore.
-                _rt.AddLog("窗口已收进托盘");
-            }
-            catch (Exception ex) { _rt.AddDiagnostic("TRAY-HIDE-COMPLETE " + ex); }
-        }))
-            _rt.AddDiagnostic("TRAY-HIDE enqueue failed");
+        _rt.AddLog("窗口已收进托盘");
     }
 
     /// <summary>返回 true 表示已转成驻留托盘，窗口不关闭。</summary>
