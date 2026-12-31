@@ -998,7 +998,6 @@ public sealed partial class MainWindow : Window
         // callbacks pending. Keep the content tree alive while hiding the window.
         // It is reused on restore instead of being torn down under those callbacks.
         _hiddenToTray = true;
-        _trayHideGeneration++;
         try { _displayRefreshTimer?.Stop(); } catch { }
         _edgeDock?.SetEnabled(false);
         _saveTimer.Stop();
@@ -1026,7 +1025,7 @@ public sealed partial class MainWindow : Window
             // A second close on a hidden window must never turn into process exit.
             return true;
         }
-        // Unload XAML after the native close/display/DPI message stack has unwound.
+        // Defer handling until the native close/display/DPI message stack has unwound.
         _closeQueued = true;
         bool queued = DispatcherQueue.TryEnqueue(() =>
         {
