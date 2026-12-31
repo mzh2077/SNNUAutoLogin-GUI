@@ -1017,13 +1017,14 @@ public sealed partial class MainWindow : Window
             if (!_hiddenToTray || generation != _trayHideGeneration || _windowClosed || _rt.Exiting) return;
             try
             {
-                // The edge-dock must not manipulate this HWND while XAML is unloading.
-                TeardownUi();
-                _rt.AddLog("窗口已收进托盘，界面资源已释放");
+                // Keep the XAML tree alive while display/DPI notifications are in flight.
+                // Unloading it on a close notification can terminate WinUI after a
+                // resolution change. The hidden window is safe to reuse on restore.
+                _rt.AddLog("窗口已收进托盘");
             }
-            catch (Exception ex) { _rt.AddDiagnostic("TRAY-TEARDOWN " + ex); }
+            catch (Exception ex) { _rt.AddDiagnostic("TRAY-HIDE-COMPLETE " + ex); }
         }))
-            _rt.AddDiagnostic("TRAY-TEARDOWN enqueue failed");
+            _rt.AddDiagnostic("TRAY-HIDE enqueue failed");
     }
 
     /// <summary>返回 true 表示已转成驻留托盘，窗口不关闭。</summary>
