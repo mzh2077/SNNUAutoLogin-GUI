@@ -1020,7 +1020,12 @@ public sealed partial class MainWindow : Window
         Trace($"close-requested exiting={_rt.Exiting} tray={(_rt.Store.Settings.MinimizeToTray ? 1 : 0)}");
 
         if (_rt.Exiting) return true;
-        if (_hiddenToTray || _closeQueued) return true;
+        if (_closeQueued) return true;
+        if (_hiddenToTray)
+        {
+            // A second close on a hidden window must never turn into process exit.
+            return true;
+        }
         // Unload XAML after the native close/display/DPI message stack has unwound.
         _closeQueued = true;
         bool queued = DispatcherQueue.TryEnqueue(() =>
